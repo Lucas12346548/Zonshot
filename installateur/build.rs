@@ -3,8 +3,14 @@ use std::path::PathBuf;
 
 fn main() {
     let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
-    // target/<cible éventuelle>/<profil>/build/<paquet>/out
-    let profile = out.ancestors().nth(3).unwrap().to_path_buf();
+    // Le programme est dans target/<cible éventuelle>/<profil>. Selon la version de Rust,
+    // OUT_DIR est à une profondeur différente : on remonte jusqu'au dossier qui contient « build ».
+    let profile = out
+        .ancestors()
+        .skip_while(|p| p.file_name().is_none_or(|n| n != "build"))
+        .nth(1)
+        .expect("dossier de compilation")
+        .to_path_buf();
     let exe = std::env::var("ZONSHOT_EXE").map(PathBuf::from).unwrap_or_else(|_| profile.join("zonshot.exe"));
     println!("cargo:rerun-if-env-changed=ZONSHOT_EXE");
     println!("cargo:rerun-if-changed={}", exe.display());

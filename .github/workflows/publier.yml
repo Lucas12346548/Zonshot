@@ -15,15 +15,16 @@ jobs:
     runs-on: ubuntu-24.04
     env:
       CIBLE: x86_64-pc-windows-gnu
+      # Version de Rust avec laquelle Zonshot est testé.
+      RUST: 1.97.0
     steps:
       - uses: actions/checkout@v4
       - name: Outils de compilation
         run: |
           sudo apt-get update
           sudo apt-get install -y mingw-w64
-          rustup update stable --no-self-update
-          rustup default stable
-          rustup target add "$CIBLE"
+          rustup toolchain install "$RUST" --profile minimal --target "$CIBLE" --no-self-update
+          rustup default "$RUST"
       # L'ordre compte : l'installateur contient le programme.
       - name: Compiler
         run: |
