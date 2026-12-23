@@ -1,0 +1,55 @@
+# Compile Zonshot à chaque envoi et publie la version dans Releases si son numéro est nouveau.
+name: Publier
+
+on:
+  push:
+    branches: [main]
+    paths: ['src/**', 'installateur/**', 'assets/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/publier.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  publier:
+    runs-on: ubuntu-24.04
+    env:
+      CIBLE: x86_64-pc-windows-gnu
+    steps:
+      - uses: actions/checkout@v4
+      - name: Outils de compilation
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y mingw-w64
+          rustup update stable --no-self-update
+          rustup default stable
+          rustup target add "$CIBLE"
+      # L'ordre compte : l'installateur contient le programme.
+      - name: Compiler
+        run: |
+          cargo build --release --locked --target "$CIBLE"
+          cargo build --release --locked --target "$CIBLE" -p zonshot-installateur
+          mkdir sortie
+          cp "target/$CIBLE/release/zonshot-installateur.exe" sortie/Zonshot-Installateur.exe
+          cp "target/$CIBLE/release/zonshot.exe" sortie/Zonshot.exe
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zonshot
+          path: sortie/*.exe
+          if-no-files-found: error
+      - name: Publier si la version est nouvelle
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          if [ "$version" != "$(grep -m1 '^version' installateur/Cargo.toml | cut -d'"' -f2)" ]; then
+            echo "Le numéro de version n'est pas le même dans Cargo.toml et installateur/Cargo.toml."
+            exit 1
+          fi
+          if gh release view "v$version" >/dev/null 2>&1; then
+            echo "La version $version est déjà publiée."
+            exit 0
+          fi
+          # Les notes sont la partie "## Version X" de CHANGEMENTS.md
+          awk -v titre="## Version $version" '{ sub(/\r$/, "") } $0 == titre { dedans = 1; next } /^## / { dedans = 0 } dedans' CHANGEMENTS.md > notes.md
+          gh release create "v$version" --target "$GITHUB_SHA" --title "Zonshot $version" --notes-file notes.md sortie/Zonshot-Installateur.exe sortie/Zonshot.exe

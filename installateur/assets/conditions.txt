@@ -1,0 +1,13 @@
+Zonshot est gratuit, pour un usage personnel ou professionnel.
+
+Le logiciel est fourni tel quel, sans garantie. Pense à garder une copie de tes images importantes.
+
+Tes captures restent sur ton ordinateur. Zonshot n'envoie aucune statistique et aucune donnée sur toi.
+
+Une image part sur Internet seulement si tu le demandes : avec le bouton « Créer un lien », ou en la déposant dans la page Liens. Elle va vers l'hébergeur choisi dans les paramètres (Catbox, Litterbox ou Uguu), ou vers un des deux autres s'il est en panne. Leurs propres conditions s'appliquent.
+
+Un lien est public pour toute personne qui le possède. Zonshot ne peut pas retirer une image déjà en ligne.
+
+Tu es responsable de ce que tu captures et de ce que tu partages.
+
+Tu peux désinstaller Zonshot à tout moment depuis les paramètres de Windows. Tes captures ne sont jamais supprimées.

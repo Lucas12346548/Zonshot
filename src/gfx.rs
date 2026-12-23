@@ -1,0 +1,1034 @@
+//! Dessin avec Direct2D et DirectWrite, les moteurs graphiques natifs de Windows.
+use crate::imaging::Pixels;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ffi::c_void;
+use windows::core::{s, w, Interface, Result, GUID, HRESULT, PCWSTR};
+use windows::Win32::Foundation::HWND;
+use windows::Win32::Graphics::Direct2D::Common::*;
+use windows::Win32::Graphics::Direct2D::*;
+use windows::Win32::Graphics::DirectWrite::*;
+use windows::Win32::Graphics::Dxgi::Common::*;
+use windows::Win32::Graphics::Gdi::*;
+use windows_numerics::{Matrix3x2, Vector2};
+
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct R {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+}
+
+pub fn r(x: f32, y: f32, w: f32, h: f32) -> R {
+    R { x, y, w, h }
+}
+
+impl R {
+    pub fn right(&self) -> f32 {
+        self.x + self.w
+    }
+    pub fn bottom(&self) -> f32 {
+        self.y + self.h
+    }
+    pub fn has(&self, p: (f32, f32)) -> bool {
+        p.0 >= self.x && p.0 < self.right() && p.1 >= self.y && p.1 < self.bottom()
+    }
+    pub fn grow(&self, n: f32) -> R {
+        r(self.x - n, self.y - n, self.w + 2.0 * n, self.h + 2.0 * n)
+    }
+    pub fn inter(&self, o: &R) -> R {
+        let (x, y) = (self.x.max(o.x), self.y.max(o.y));
+        r(x, y, (self.right().min(o.right()) - x).max(0.0), (self.bottom().min(o.bottom()) - y).max(0.0))
+    }
+    pub fn dy(&self, d: f32) -> R {
+        r(self.x, self.y + d, self.w, self.h)
+    }
+    pub fn mid(&self) -> (f32, f32) {
+        (self.x + self.w / 2.0, self.y + self.h / 2.0)
+    }
+    pub fn lerp(&self, o: &R, t: f32) -> R {
+        let f = |a: f32, b: f32| a + (b - a) * t;
+        r(f(self.x, o.x), f(self.y, o.y), f(self.w, o.w), f(self.h, o.h))
+    }
+    fn d2d(&self) -> D2D_RECT_F {
+        D2D_RECT_F { left: self.x, top: self.y, right: self.right(), bottom: self.bottom() }
+    }
+}
+
+pub type C = D2D1_COLOR_F;
+pub const fn rgb(v: u32) -> C {
+    rgba(v, 1.0)
+}
+pub const fn rgba(v: u32, a: f32) -> C {
+    C {
+        r: (v >> 16 & 255) as f32 / 255.0,
+        g: (v >> 8 & 255) as f32 / 255.0,
+        b: (v & 255) as f32 / 255.0,
+        a,
+    }
+}
+pub fn fade(c: C, a: f32) -> C {
+    C { a: c.a * a, ..c }
+}
+pub fn blend(a: C, b: C, t: f32) -> C {
+    let f = |x: f32, y: f32| x + (y - x) * t;
+    C { r: f(a.r, b.r), g: f(a.g, b.g), b: f(a.b, b.b), a: f(a.a, b.a) }
+}
+
+pub const BG: C = rgb(0x0F172A);
+pub const SIDE: C = rgb(0x0B1222);
+pub const CARD: C = rgb(0x172238);
+pub const CARD_HI: C = rgb(0x1F2C47);
+pub const WELL: C = rgb(0x0A1020);
+pub const LINE: C = rgba(0xFFFFFF, 0.08);
+pub const TEXT: C = rgb(0xF5F8FE);
+pub const SOFT: C = rgb(0xA9B6CE);
+pub const VIOLET: C = rgb(0x8B2CF5);
+pub const BLUE: C = rgb(0x4287FF);
+pub const CYAN: C = rgb(0x08C9E8);
+pub const RED: C = rgb(0xFF6B81);
+pub const AMBER: C = rgb(0xFFC15E);
+
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Al {
+    L,
+    M,
+    Rt,
+}
+
+/// Objets partagés, créés à l'ouverture de la fenêtre et libérés quand elle est masquée.
+pub struct Fonts {
+    pub d2d: ID2D1Factory,
+    dw: IDWriteFactory,
+    round: ID2D1StrokeStyle,
+    family: PCWSTR,
+    fmts: RefCell<HashMap<(u32, u32, Al, bool), IDWriteTextFormat>>,
+}
+
+impl Fonts {
+    pub fn new() -> Result<Fonts> {
+        unsafe {
+            // Chargés ici et non au lancement : le gardien n'en a jamais besoin.
+            type D2d = unsafe extern "system" fn(i32, *const GUID, *const c_void, *mut *mut c_void) -> HRESULT;
+            type Dw = unsafe extern "system" fn(i32, *const GUID, *mut *mut c_void) -> HRESULT;
+            let f: D2d = std::mem::transmute(crate::sys::system_fn(w!("d2d1.dll"), s!("D2D1CreateFactory"))?);
+            let mut p = std::ptr::null_mut();
+            f(D2D1_FACTORY_TYPE_SINGLE_THREADED.0, &ID2D1Factory::IID, std::ptr::null(), &mut p).ok()?;
+            let d2d = ID2D1Factory::from_raw(p);
+            let f: Dw = std::mem::transmute(crate::sys::system_fn(w!("dwrite.dll"), s!("DWriteCreateFactory"))?);
+            let mut p = std::ptr::null_mut();
+            f(DWRITE_FACTORY_TYPE_SHARED.0, &IDWriteFactory::IID, &mut p).ok()?;
+            let dw = IDWriteFactory::from_raw(p);
+            let round = d2d.CreateStrokeStyle(
+                &D2D1_STROKE_STYLE_PROPERTIES {
+                    startCap: D2D1_CAP_STYLE_ROUND,
+                    endCap: D2D1_CAP_STYLE_ROUND,
+                    dashCap: D2D1_CAP_STYLE_ROUND,
+                    lineJoin: D2D1_LINE_JOIN_ROUND,
+                    miterLimit: 10.0,
+                    dashStyle: D2D1_DASH_STYLE_SOLID,
+                    dashOffset: 0.0,
+                },
+                None,
+            )?;
+            Ok(Fonts { d2d, dw, round, family: w!("Segoe UI"), fmts: Default::default() })
+        }
+    }
+
+    fn format(&self, size: f32, weight: u32, al: Al, wrap: bool) -> Result<IDWriteTextFormat> {
+        let key = ((size * 10.0) as u32, weight, al, wrap);
+        if let Some(f) = self.fmts.borrow().get(&key) {
+            return Ok(f.clone());
+        }
+        unsafe {
+            let f = self.dw.CreateTextFormat(
+                self.family,
+                None,
+                DWRITE_FONT_WEIGHT(weight as i32),
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                size,
+                w!("fr-FR"),
+            )?;
+            f.SetTextAlignment(match al {
+                Al::L => DWRITE_TEXT_ALIGNMENT_LEADING,
+                Al::M => DWRITE_TEXT_ALIGNMENT_CENTER,
+                Al::Rt => DWRITE_TEXT_ALIGNMENT_TRAILING,
+            })?;
+            if wrap {
+                f.SetWordWrapping(DWRITE_WORD_WRAPPING_WRAP)?;
+                f.SetLineSpacing(DWRITE_LINE_SPACING_METHOD_UNIFORM, size * 1.5, size * 1.15)?;
+            } else {
+                f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+                f.SetParagraphAlignment(DWRITE_PARAGRAPH_ALIGNMENT_CENTER)?;
+                if let Ok(sign) = self.dw.CreateEllipsisTrimmingSign(&f) {
+                    let t = DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, delimiter: 0, delimiterCount: 0 };
+                    let _ = f.SetTrimming(&t, &sign);
+                }
+            }
+            self.fmts.borrow_mut().insert(key, f.clone());
+            Ok(f)
+        }
+    }
+
+    fn free_layout(&self, s: &str, size: f32, font: &str) -> Result<IDWriteTextLayout> {
+        unsafe {
+            let f = self.dw.CreateTextFormat(
+                &windows::core::HSTRING::from(font),
+                None,
+                DWRITE_FONT_WEIGHT_SEMI_BOLD,
+                DWRITE_FONT_STYLE_NORMAL,
+                DWRITE_FONT_STRETCH_NORMAL,
+                size,
+                w!("fr-FR"),
+            )?;
+            f.SetWordWrapping(DWRITE_WORD_WRAPPING_NO_WRAP)?;
+            let v: Vec<u16> = s.encode_utf16().collect();
+            self.dw.CreateTextLayout(&v, &f, 1.0e6, 1.0e6)
+        }
+    }
+
+    pub fn free_measure(&self, s: &str, size: f32, font: &str) -> (f32, f32) {
+        unsafe {
+            let mut m = DWRITE_TEXT_METRICS::default();
+            match self.free_layout(s, size, font).and_then(|l| l.GetMetrics(&mut m)) {
+                Ok(()) => (m.widthIncludingTrailingWhitespace, m.height),
+                Err(_) => (s.len() as f32 * size * 0.55, size * 1.33),
+            }
+        }
+    }
+
+    pub fn has_font(&self, name: &str) -> bool {
+        unsafe {
+            let mut col = None;
+            if self.dw.GetSystemFontCollection(&mut col, false).is_err() {
+                return false;
+            }
+            let (mut i, mut ok) = (0, windows::core::BOOL(0));
+            col.is_some_and(|c| c.FindFamilyName(&windows::core::HSTRING::from(name), &mut i, &mut ok).is_ok()) && ok.as_bool()
+        }
+    }
+
+    pub fn measure(&self, s: &str, size: f32, weight: u32, wrap: Option<f32>) -> (f32, f32) {
+        unsafe {
+            let v: Vec<u16> = s.encode_utf16().collect();
+            let go = || -> Result<(f32, f32)> {
+                let f = self.format(size, weight, Al::L, wrap.is_some())?;
+                let l = self.dw.CreateTextLayout(&v, &f, wrap.unwrap_or(4000.0), 2000.0)?;
+                let mut m = DWRITE_TEXT_METRICS::default();
+                l.GetMetrics(&mut m)?;
+                Ok((m.widthIncludingTrailingWhitespace, m.height))
+            };
+            go().unwrap_or((s.len() as f32 * size * 0.55, size * 1.5))
+        }
+    }
+}
+
+pub fn window_target(f: &Fonts, hwnd: HWND, w: u32, h: u32, dpi: f32) -> Result<ID2D1HwndRenderTarget> {
+    unsafe {
+        f.d2d.CreateHwndRenderTarget(
+            &D2D1_RENDER_TARGET_PROPERTIES { dpiX: dpi, dpiY: dpi, ..Default::default() },
+            &D2D1_HWND_RENDER_TARGET_PROPERTIES {
+                hwnd,
+                pixelSize: D2D_SIZE_U { width: w, height: h },
+                presentOptions: D2D1_PRESENT_OPTIONS_NONE,
+            },
+        )
+    }
+}
+
+/// Vide les réserves de Direct2D (copies d'images, surfaces de travail). Il les refait au besoin.
+pub fn trim_target(rt: &ID2D1HwndRenderTarget) {
+    use windows::core::Interface;
+    if let Ok(c) = rt.cast::<ID2D1DeviceContext>() {
+        unsafe {
+            if let Ok(d) = c.GetDevice() {
+                d.ClearResources(0);
+            }
+        }
+    }
+}
+
+/// Cible logicielle pour les notifications : aucun pilote graphique chargé en arrière-plan.
+pub fn dc_target(f: &Fonts, dpi: f32) -> Result<ID2D1DCRenderTarget> {
+    unsafe {
+        f.d2d.CreateDCRenderTarget(&D2D1_RENDER_TARGET_PROPERTIES {
+            r#type: D2D1_RENDER_TARGET_TYPE_SOFTWARE,
+            pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+            dpiX: dpi,
+            dpiY: dpi,
+            ..Default::default()
+        })
+    }
+}
+
+/// Pinceaux créés une seule fois par cible, puis réutilisés pour chaque élément et chaque image.
+#[derive(Clone)]
+pub struct Kit {
+    rt: ID2D1RenderTarget,
+    solid: ID2D1SolidColorBrush,
+    grad: ID2D1LinearGradientBrush,
+}
+
+impl Kit {
+    pub fn new(rt: ID2D1RenderTarget) -> Result<Kit> {
+        unsafe {
+            let solid = rt.CreateSolidColorBrush(&TEXT, None)?;
+            let g = |position, color| D2D1_GRADIENT_STOP { position, color };
+            let stops = rt.CreateGradientStopCollection(
+                &[g(0.0, VIOLET), g(0.55, BLUE), g(1.0, CYAN)],
+                D2D1_GAMMA_2_2,
+                D2D1_EXTEND_MODE_CLAMP,
+            )?;
+            let grad = rt.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default(), None, &stops)?;
+            Ok(Kit { rt, solid, grad })
+        }
+    }
+}
+
+/// Surface transparente pour une fenêtre aux bords libres : notifications, installateur.
+pub struct Canvas {
+    pub size: (i32, i32),
+    pub dc: HDC,
+    bmp: HBITMAP,
+    old: HGDIOBJ,
+    pub fonts: Fonts,
+    pub rt: ID2D1DCRenderTarget,
+    pub kit: Kit,
+}
+
+impl Canvas {
+    pub fn new(k: f32, w: i32, h: i32) -> Option<Canvas> {
+        unsafe {
+            let fonts = Fonts::new().ok()?;
+            let rt = dc_target(&fonts, 96.0 * k).ok()?;
+            let kit = Kit::new(as_rt(&rt).ok()?).ok()?;
+            let bi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER {
+                    biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32,
+                    biWidth: w,
+                    biHeight: -h,
+                    biPlanes: 1,
+                    biBitCount: 32,
+                    ..Default::default()
+                },
+                ..Default::default()
+            };
+            let mut bits = std::ptr::null_mut();
+            let bmp = CreateDIBSection(None, &bi, DIB_RGB_COLORS, &mut bits, None, 0).ok()?;
+            let dc = CreateCompatibleDC(None);
+            let old = SelectObject(dc, bmp.into());
+            Some(Canvas { size: (w, h), dc, bmp, old, fonts, rt, kit })
+        }
+    }
+}
+
+impl Drop for Canvas {
+    fn drop(&mut self) {
+        unsafe {
+            SelectObject(self.dc, self.old);
+            let _ = DeleteDC(self.dc);
+            let _ = DeleteObject(self.bmp.into());
+        }
+    }
+}
+
+pub struct P<'a> {
+    pub rt: ID2D1RenderTarget,
+    pub f: &'a Fonts,
+    kit: Kit,
+    /// Opacité appliquée à tout ce qui suit.
+    pub a: f32,
+}
+
+impl<'a> P<'a> {
+    pub fn new(kit: &Kit, f: &'a Fonts) -> P<'a> {
+        P { rt: kit.rt.clone(), f, kit: kit.clone(), a: 1.0 }
+    }
+
+    pub fn with<T>(&mut self, a: f32, f: impl FnOnce(&mut Self) -> T) -> T {
+        let old = self.a;
+        self.a *= a;
+        let v = f(self);
+        self.a = old;
+        v
+    }
+
+    fn solid(&self, c: C) -> &ID2D1SolidColorBrush {
+        unsafe { self.kit.solid.SetColor(&fade(c, self.a)) };
+        &self.kit.solid
+    }
+
+    fn grad(&self, b: R) -> &ID2D1LinearGradientBrush {
+        // Légère diagonale, comme sur le logo.
+        let (cx, cy) = b.mid();
+        let (dx, dy) = (b.w * 0.5, b.h * 0.35);
+        unsafe {
+            self.kit.grad.SetStartPoint(Vector2 { X: cx - dx, Y: cy - dy });
+            self.kit.grad.SetEndPoint(Vector2 { X: cx + dx, Y: cy + dy });
+            self.kit.grad.SetOpacity(self.a);
+        }
+        &self.kit.grad
+    }
+
+    fn rr(b: R, rad: f32) -> D2D1_ROUNDED_RECT {
+        let q = rad.min(b.w / 2.0).min(b.h / 2.0).max(0.0);
+        D2D1_ROUNDED_RECT { rect: b.d2d(), radiusX: q, radiusY: q }
+    }
+
+    pub fn fill(&self, b: R, rad: f32, c: C) {
+        unsafe {
+            if rad <= 0.0 {
+                self.rt.FillRectangle(&b.d2d(), self.solid(c));
+            } else {
+                self.rt.FillRoundedRectangle(&Self::rr(b, rad), self.solid(c));
+            }
+        }
+    }
+
+    pub fn stroke(&self, b: R, rad: f32, w: f32, c: C) {
+        unsafe { self.rt.DrawRoundedRectangle(&Self::rr(b.grow(-w / 2.0), rad - w / 2.0), self.solid(c), w, None) }
+    }
+
+    pub fn fill_brand(&self, b: R, rad: f32) {
+        unsafe { self.rt.FillRoundedRectangle(&Self::rr(b, rad), self.grad(b)) }
+    }
+
+    pub fn stroke_brand(&self, b: R, rad: f32, w: f32) {
+        unsafe { self.rt.DrawRoundedRectangle(&Self::rr(b.grow(-w / 2.0), rad - w / 2.0), self.grad(b), w, None) }
+    }
+
+    /// Ombre douce : quelques contours très transparents, bien moins coûteux qu'un flou.
+    pub fn shadow(&self, b: R, rad: f32, size: f32, a: f32) {
+        let n = 6;
+        for i in 0..n {
+            let g = size * (i + 1) as f32 / n as f32;
+            self.fill(b.grow(g).dy(size * 0.35), rad + g, rgba(0x020611, a / n as f32));
+        }
+    }
+
+    /// Contour en pointillés, pour une zone où déposer un fichier.
+    pub fn dashes(&self, b: R, rad: f32, w: f32, c: C) {
+        let (hx, hy) = (b.w - 2.0 * rad, b.h - 2.0 * rad);
+        let side = |from: (f32, f32), dir: (f32, f32), len: f32| {
+            let n = (len / 16.0).round().max(1.0);
+            let step = len / n;
+            for i in 0..n as i32 {
+                let (s, e) = ((i as f32 + 0.22) * step, (i as f32 + 0.78) * step);
+                self.line((from.0 + dir.0 * s, from.1 + dir.1 * s), (from.0 + dir.0 * e, from.1 + dir.1 * e), w, c);
+            }
+        };
+        side((b.x + rad, b.y), (1.0, 0.0), hx);
+        side((b.x + rad, b.bottom()), (1.0, 0.0), hx);
+        side((b.x, b.y + rad), (0.0, 1.0), hy);
+        side((b.right(), b.y + rad), (0.0, 1.0), hy);
+        for (cx, cy, a0) in [(b.x + rad, b.y + rad, 180.0f32), (b.right() - rad, b.y + rad, 270.0), (b.right() - rad, b.bottom() - rad, 0.0), (b.x + rad, b.bottom() - rad, 90.0)] {
+            let v: Vec<_> = (0..=8).map(|i| (a0 + 12.0 + i as f32 * 8.25).to_radians()).map(|t| (cx + rad * t.cos(), cy + rad * t.sin())).collect();
+            self.poly_line(&v, w, c);
+        }
+    }
+
+    pub fn line(&self, a: (f32, f32), b: (f32, f32), w: f32, c: C) {
+        unsafe {
+            self.rt.DrawLine(Vector2 { X: a.0, Y: a.1 }, Vector2 { X: b.0, Y: b.1 }, self.solid(c), w, &self.f.round)
+        }
+    }
+
+    pub fn ellipse(&self, b: R, w: f32, c: C) {
+        let b = b.grow(-w / 2.0);
+        let m = b.mid();
+        let e = D2D1_ELLIPSE { point: Vector2 { X: m.0, Y: m.1 }, radiusX: b.w.max(0.0) / 2.0, radiusY: b.h.max(0.0) / 2.0 };
+        unsafe { self.rt.DrawEllipse(&e, self.solid(c), w, None) }
+    }
+
+    fn path(&self, v: &[(f32, f32)], closed: bool) -> Result<ID2D1PathGeometry> {
+        unsafe {
+            let g = self.f.d2d.CreatePathGeometry()?;
+            let s = g.Open()?;
+            let pts: Vec<Vector2> = v.iter().map(|p| Vector2 { X: p.0, Y: p.1 }).collect();
+            s.BeginFigure(pts[0], if closed { D2D1_FIGURE_BEGIN_FILLED } else { D2D1_FIGURE_BEGIN_HOLLOW });
+            s.AddLines(&pts[1..]);
+            s.EndFigure(if closed { D2D1_FIGURE_END_CLOSED } else { D2D1_FIGURE_END_OPEN });
+            s.Close()?;
+            Ok(g)
+        }
+    }
+
+    /// Forme pleine, d'un seul tenant : l'opacité reste régulière.
+    pub fn poly_fill(&self, v: &[(f32, f32)], c: C) {
+        if v.len() > 2 {
+            if let Ok(g) = self.path(v, true) {
+                unsafe { self.rt.FillGeometry(&g, self.solid(c), None) }
+            }
+        }
+    }
+
+    pub fn poly_line(&self, v: &[(f32, f32)], w: f32, c: C) {
+        if v.len() > 1 {
+            if let Ok(g) = self.path(v, false) {
+                unsafe { self.rt.DrawGeometry(&g, self.solid(c), w, &self.f.round) }
+            }
+        }
+    }
+
+    /// Repère de dessin : un point (x, y) s'affiche en (x * s + dx, y * s + dy).
+    pub fn space(&self, s: f32, dx: f32, dy: f32) {
+        unsafe { self.rt.SetTransform(&Matrix3x2 { M11: s, M12: 0.0, M21: 0.0, M22: s, M31: dx, M32: dy }) }
+    }
+
+    /// Texte libre de l'éditeur, sur plusieurs lignes, dans la police choisie.
+    pub fn free_text(&self, s: &str, x: f32, y: f32, size: f32, font: &str, c: C) {
+        if let Ok(l) = self.f.free_layout(s, size, font) {
+            unsafe { self.rt.DrawTextLayout(Vector2 { X: x, Y: y }, &l, self.solid(c), D2D1_DRAW_TEXT_OPTIONS_NONE) }
+        }
+    }
+
+    /// Étoile à cinq branches, pleine selon `on` (0 à 1).
+    pub fn star(&self, m: (f32, f32), size: f32, on: f32, c: C) {
+        let pts: Vec<(f32, f32)> = (0..=10)
+            .map(|i| {
+                let a = (i as f32 * 36.0 - 90.0).to_radians();
+                let q = size / 2.0 * if i % 2 == 0 { 1.0 } else { 0.46 };
+                (m.0 + q * a.cos(), m.1 + size * 0.03 + q * a.sin())
+            })
+            .collect();
+        if on > 0.01 {
+            self.poly_fill(&pts, fade(AMBER, on));
+        }
+        let line = blend(c, AMBER, on);
+        for q in pts.windows(2) {
+            self.line(q[0], q[1], (size / 13.0).max(1.2), line);
+        }
+    }
+
+    pub fn circle(&self, m: (f32, f32), rad: f32, w: Option<f32>, c: C) {
+        let e = D2D1_ELLIPSE { point: Vector2 { X: m.0, Y: m.1 }, radiusX: rad, radiusY: rad };
+        unsafe {
+            match w {
+                Some(w) => self.rt.DrawEllipse(&e, self.solid(c), w, None),
+                None => self.rt.FillEllipse(&e, self.solid(c)),
+            }
+        }
+    }
+
+    /// Les quatre coins du logo Zonshot, la signature visuelle de l'application.
+    pub fn brackets(&self, b: R, len: f32, w: f32) {
+        let g = self.grad(b);
+        let rad = len * 0.45;
+        let steps = 10;
+        for (cx, cy, sx, sy) in
+            [(b.x, b.y, 1.0, 1.0), (b.right(), b.y, -1.0, 1.0), (b.x, b.bottom(), 1.0, -1.0), (b.right(), b.bottom(), -1.0, -1.0)]
+        {
+            let mut pts = vec![(cx, cy + sy * len)];
+            for i in 0..=steps {
+                let t = i as f32 / steps as f32 * std::f32::consts::FRAC_PI_2;
+                pts.push((cx + sx * rad * (1.0 - t.cos()), cy + sy * rad * (1.0 - t.sin())));
+            }
+            pts.push((cx + sx * len, cy));
+            for q in pts.windows(2) {
+                unsafe {
+                    self.rt.DrawLine(
+                        Vector2 { X: q[0].0, Y: q[0].1 },
+                        Vector2 { X: q[1].0, Y: q[1].1 },
+                        g,
+                        w,
+                        &self.f.round,
+                    )
+                }
+            }
+        }
+    }
+
+    pub fn text(&self, s: &str, b: R, size: f32, weight: u32, al: Al, c: C) {
+        if let Ok(f) = self.f.format(size, weight, al, false) {
+            let v: Vec<u16> = s.encode_utf16().collect();
+            unsafe {
+                self.rt.DrawText(&v, &f, &b.d2d(), self.solid(c), D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL)
+            }
+        }
+    }
+
+    /// Texte violet, bleu et cyan. Utilisé par l'installateur.
+    #[allow(dead_code)]
+    pub fn text_brand(&self, s: &str, b: R, size: f32, weight: u32) {
+        if let Ok(f) = self.f.format(size, weight, Al::L, false) {
+            let v: Vec<u16> = s.encode_utf16().collect();
+            unsafe { self.rt.DrawText(&v, &f, &b.d2d(), self.grad(b), D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL) }
+        }
+    }
+
+    /// Forme remplie d'un dégradé libre entre deux points. Utilisé par l'installateur.
+    #[allow(dead_code)]
+    pub fn poly_grad(&self, v: &[(f32, f32)], line: Option<f32>, from: (f32, f32), to: (f32, f32), c0: C, c1: C) {
+        let go = || -> Result<()> {
+            unsafe {
+                let g = |position, color| D2D1_GRADIENT_STOP { position, color };
+                let stops = self.rt.CreateGradientStopCollection(&[g(0.0, c0), g(1.0, c1)], D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+                let pr = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES {
+                    startPoint: Vector2 { X: from.0, Y: from.1 },
+                    endPoint: Vector2 { X: to.0, Y: to.1 },
+                };
+                let b = self.rt.CreateLinearGradientBrush(&pr, None, &stops)?;
+                b.SetOpacity(self.a);
+                match line {
+                    Some(w) => self.rt.DrawGeometry(&self.path(v, false)?, &b, w, &self.f.round),
+                    None => self.rt.FillGeometry(&self.path(v, true)?, &b, None),
+                }
+                Ok(())
+            }
+        };
+        let _ = go();
+    }
+
+    /// Paragraphe avec retour à la ligne. Renvoie sa hauteur.
+    pub fn para(&self, s: &str, x: f32, y: f32, w: f32, size: f32, c: C) -> f32 {
+        let h = self.f.measure(s, size, 400, Some(w)).1;
+        if let Ok(f) = self.f.format(size, 400, Al::L, true) {
+            let v: Vec<u16> = s.encode_utf16().collect();
+            unsafe {
+                self.rt.DrawText(
+                    &v, &f, &r(x, y, w, h + 4.0).d2d(), self.solid(c), D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL,
+                )
+            }
+        }
+        h
+    }
+
+    pub fn width(&self, s: &str, size: f32, weight: u32) -> f32 {
+        self.f.measure(s, size, weight, None).0.ceil()
+    }
+
+    pub fn clip<T>(&mut self, b: R, f: impl FnOnce(&mut Self) -> T) -> T {
+        unsafe { self.rt.PushAxisAlignedClip(&b.d2d(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
+        let v = f(self);
+        unsafe { self.rt.PopAxisAlignedClip() };
+        v
+    }
+
+    pub fn bitmap(&self, p: &Pixels) -> Result<ID2D1Bitmap> {
+        unsafe {
+            self.rt.CreateBitmap(
+                D2D_SIZE_U { width: p.w, height: p.h },
+                Some(p.px.as_ptr() as *const _),
+                p.w * 4,
+                &D2D1_BITMAP_PROPERTIES {
+                    pixelFormat: D2D1_PIXEL_FORMAT { format: DXGI_FORMAT_B8G8R8A8_UNORM, alphaMode: D2D1_ALPHA_MODE_PREMULTIPLIED },
+                    dpiX: 96.0,
+                    dpiY: 96.0,
+                },
+            )
+        }
+    }
+
+    pub fn max_bitmap(&self) -> u32 {
+        unsafe { self.rt.GetMaximumBitmapSize() }
+    }
+
+    /// Dessine l'image placée en `at`, découpée par le rectangle arrondi `b`.
+    pub fn image(&self, bmp: &ID2D1Bitmap, at: R, b: R, rad: f32, a: f32) {
+        unsafe {
+            let s = bmp.GetSize();
+            if s.width < 1.0 || s.height < 1.0 {
+                return;
+            }
+            let props = D2D1_BRUSH_PROPERTIES {
+                opacity: a * self.a,
+                transform: Matrix3x2 {
+                    M11: at.w / s.width,
+                    M12: 0.0,
+                    M21: 0.0,
+                    M22: at.h / s.height,
+                    M31: at.x,
+                    M32: at.y,
+                },
+            };
+            let bp = D2D1_BITMAP_BRUSH_PROPERTIES {
+                extendModeX: D2D1_EXTEND_MODE_CLAMP,
+                extendModeY: D2D1_EXTEND_MODE_CLAMP,
+                interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
+            };
+            if let Ok(br) = self.rt.CreateBitmapBrush(bmp, Some(&bp), Some(&props)) {
+                let v = at.inter(&b);
+                self.rt.FillRoundedRectangle(&Self::rr(v, rad), &br);
+            }
+        }
+    }
+
+    /// Image pleine taille. `sharp` garde les pixels nets quand on zoome.
+    pub fn image_plain(&self, bmp: &ID2D1Bitmap, at: R, a: f32, sharp: bool) {
+        let m = if sharp { D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR } else { D2D1_BITMAP_INTERPOLATION_MODE_LINEAR };
+        unsafe { self.rt.DrawBitmap(bmp, Some(&at.d2d()), a * self.a, m, None) }
+    }
+
+    pub fn icon(&self, i: Ic, m: (f32, f32), size: f32, c: C) {
+        let k = size / 24.0;
+        let (ox, oy) = (m.0 - size / 2.0, m.1 - size / 2.0);
+        let w = (1.75 * k).max(1.2);
+        let p = |x: f32, y: f32| (ox + x * k, oy + y * k);
+        let poly = |v: &[(f32, f32)]| v.windows(2).for_each(|q| self.line(p(q[0].0, q[0].1), p(q[1].0, q[1].1), w, c));
+        let ring = |x: f32, y: f32, q: f32| self.circle(p(x, y), q * k, Some(w), c);
+        let bx = |x: f32, y: f32, ww: f32, h: f32, q: f32| {
+            let (a, b) = p(x, y);
+            unsafe { self.rt.DrawRoundedRectangle(&Self::rr(r(a, b, ww * k, h * k), q * k), self.solid(c), w, None) }
+        };
+        let arc = |x: f32, y: f32, q: f32, a0: f32, a1: f32| {
+            let n = 14;
+            let v: Vec<_> = (0..=n)
+                .map(|i| (a0 + (a1 - a0) * i as f32 / n as f32).to_radians())
+                .map(|t| (x + q * t.cos(), y + q * t.sin()))
+                .collect();
+            poly(&v)
+        };
+        match i {
+            Ic::Home => {
+                poly(&[(3.5, 11.5), (12.0, 4.0), (20.5, 11.5)]);
+                poly(&[(5.5, 10.0), (5.5, 20.0), (18.5, 20.0), (18.5, 10.0)]);
+                poly(&[(10.0, 20.0), (10.0, 14.5), (14.0, 14.5), (14.0, 20.0)]);
+            }
+            Ic::Gallery => {
+                bx(3.5, 4.5, 17.0, 15.0, 3.0);
+                ring(8.5, 9.5, 1.6);
+                poly(&[(4.0, 17.5), (9.5, 13.0), (12.5, 15.5), (16.0, 11.5), (20.0, 15.0)]);
+            }
+            Ic::Shot => {
+                poly(&[(4.0, 9.0), (4.0, 6.5), (4.8, 4.8), (6.5, 4.0), (9.0, 4.0)]);
+                poly(&[(15.0, 4.0), (17.5, 4.0), (19.2, 4.8), (20.0, 6.5), (20.0, 9.0)]);
+                poly(&[(20.0, 15.0), (20.0, 17.5), (19.2, 19.2), (17.5, 20.0), (15.0, 20.0)]);
+                poly(&[(9.0, 20.0), (6.5, 20.0), (4.8, 19.2), (4.0, 17.5), (4.0, 15.0)]);
+                poly(&[(9.2, 9.2), (14.8, 9.2), (9.2, 14.8), (14.8, 14.8)]);
+            }
+            Ic::Sliders => {
+                poly(&[(4.0, 7.5), (12.5, 7.5)]);
+                poly(&[(17.5, 7.5), (20.0, 7.5)]);
+                ring(15.0, 7.5, 2.5);
+                poly(&[(4.0, 16.5), (6.5, 16.5)]);
+                poly(&[(11.5, 16.5), (20.0, 16.5)]);
+                ring(9.0, 16.5, 2.5);
+            }
+            Ic::Up => {
+                poly(&[(12.0, 15.5), (12.0, 4.5)]);
+                poly(&[(7.2, 9.2), (12.0, 4.4), (16.8, 9.2)]);
+                poly(&[(4.2, 14.5), (4.2, 18.2), (5.4, 19.4), (18.6, 19.4), (19.8, 18.2), (19.8, 14.5)]);
+            }
+            Ic::Book => {
+                poly(&[(12.0, 6.6), (9.5, 5.2), (6.5, 4.8), (3.5, 5.2), (3.5, 18.2), (6.5, 17.8), (9.5, 18.2), (12.0, 19.6)]);
+                poly(&[(12.0, 6.6), (14.5, 5.2), (17.5, 4.8), (20.5, 5.2), (20.5, 18.2), (17.5, 17.8), (14.5, 18.2), (12.0, 19.6)]);
+                poly(&[(12.0, 6.6), (12.0, 19.6)]);
+            }
+            Ic::Info => {
+                ring(12.0, 12.0, 8.5);
+                poly(&[(12.0, 11.2), (12.0, 16.2)]);
+                self.circle(p(12.0, 8.0), 1.15 * k, None, c);
+            }
+            Ic::Search => {
+                ring(10.8, 10.8, 6.3);
+                poly(&[(15.4, 15.4), (20.0, 20.0)]);
+            }
+            Ic::Grid => {
+                for (x, y) in [(4.0, 4.0), (13.5, 4.0), (4.0, 13.5), (13.5, 13.5)] {
+                    bx(x, y, 6.5, 6.5, 1.6);
+                }
+            }
+            Ic::List => {
+                for y in [6.0, 12.0, 18.0] {
+                    poly(&[(9.0, y), (20.0, y)]);
+                    self.circle(p(4.8, y), 1.2 * k, None, c);
+                }
+            }
+            Ic::Refresh => {
+                arc(12.0, 12.0, 7.8, -20.0, -200.0);
+                arc(12.0, 12.0, 7.8, 160.0, -20.0 + 40.0);
+                poly(&[(19.8, 4.6), (19.4, 9.3), (14.8, 9.0)]);
+                poly(&[(4.2, 19.4), (4.6, 14.7), (9.2, 15.0)]);
+            }
+            Ic::Copy => {
+                bx(8.5, 8.5, 11.5, 11.5, 2.6);
+                poly(&[(5.5, 15.4), (4.6, 14.9), (4.0, 13.6), (4.0, 6.5), (4.8, 4.7), (6.5, 4.0), (13.4, 4.0), (14.8, 4.6), (15.4, 5.6)]);
+            }
+            Ic::Link => {
+                // Deux maillons inclinés à 45 degrés.
+                let cap = |cx: f32, cy: f32, dir: f32| {
+                    let q = 3.6;
+                    let u = std::f32::consts::FRAC_1_SQRT_2;
+                    let half = 3.4;
+                    let mut v = Vec::new();
+                    v.push((cx - dir * u * half * 0.7 + u * q, cy + dir * u * half * 0.7 + u * q));
+                    for i in 0..=10 {
+                        let t = (i as f32 * 18.0 - 90.0).to_radians();
+                        let (a, b) = (half + q * t.cos(), -q * t.sin());
+                        v.push((cx + dir * u * a + u * b, cy - dir * u * a + u * b));
+                    }
+                    v.push((cx - dir * u * half * 0.7 - u * q, cy + dir * u * half * 0.7 - u * q));
+                    poly(&v);
+                };
+                cap(14.2, 9.8, 1.0);
+                cap(9.8, 14.2, -1.0);
+                poly(&[(9.6, 14.4), (14.4, 9.6)]);
+            }
+            Ic::Trash => {
+                poly(&[(4.5, 6.8), (19.5, 6.8)]);
+                poly(&[(9.0, 6.6), (9.6, 4.0), (14.4, 4.0), (15.0, 6.6)]);
+                poly(&[(6.3, 7.0), (7.1, 18.6), (8.3, 20.0), (15.7, 20.0), (16.9, 18.6), (17.7, 7.0)]);
+                poly(&[(10.2, 11.0), (10.4, 16.0)]);
+                poly(&[(13.8, 11.0), (13.6, 16.0)]);
+            }
+            Ic::Folder => poly(&[
+                (4.6, 19.0), (3.6, 18.0), (3.6, 6.2), (4.6, 5.2), (9.2, 5.2), (11.4, 7.8), (19.4, 7.8), (20.4, 8.8), (20.4, 18.0), (19.4, 19.0), (4.6, 19.0),
+            ]),
+            Ic::Open => {
+                poly(&[(14.0, 4.2), (19.8, 4.2), (19.8, 10.0)]);
+                poly(&[(19.6, 4.4), (12.0, 12.0)]);
+                poly(&[(10.0, 5.6), (5.6, 5.6), (4.4, 6.8), (4.4, 18.4), (5.6, 19.6), (17.2, 19.6), (18.4, 18.4), (18.4, 14.0)]);
+            }
+            Ic::Eye => {
+                poly(&[(3.0, 12.0), (5.8, 8.4), (9.0, 6.6), (12.0, 6.1), (15.0, 6.6), (18.2, 8.4), (21.0, 12.0), (18.2, 15.6), (15.0, 17.4), (12.0, 17.9), (9.0, 17.4), (5.8, 15.6), (3.0, 12.0)]);
+                ring(12.0, 12.0, 2.7);
+            }
+            Ic::Path => {
+                poly(&[(8.0, 6.0), (3.5, 12.0), (8.0, 18.0)]);
+                poly(&[(16.0, 6.0), (20.5, 12.0), (16.0, 18.0)]);
+                poly(&[(13.5, 5.0), (10.5, 19.0)]);
+            }
+            Ic::Close => {
+                poly(&[(6.0, 6.0), (18.0, 18.0)]);
+                poly(&[(18.0, 6.0), (6.0, 18.0)]);
+            }
+            Ic::Check => poly(&[(5.0, 12.6), (10.0, 17.4), (19.2, 7.0)]),
+            Ic::Warn => {
+                poly(&[(12.0, 4.0), (21.0, 19.5), (3.0, 19.5), (12.0, 4.0)]);
+                poly(&[(12.0, 10.0), (12.0, 14.0)]);
+                self.circle(p(12.0, 16.8), 1.1 * k, None, c);
+            }
+            Ic::Prev => poly(&[(14.8, 5.5), (8.3, 12.0), (14.8, 18.5)]),
+            Ic::Next => poly(&[(9.2, 5.5), (15.7, 12.0), (9.2, 18.5)]),
+            Ic::Pin => {
+                poly(&[(8.5, 4.0), (15.5, 4.0)]);
+                poly(&[(9.6, 4.2), (9.6, 9.6), (6.6, 13.6), (17.4, 13.6), (14.4, 9.6), (14.4, 4.2)]);
+                poly(&[(12.0, 13.8), (12.0, 20.4)]);
+            }
+            Ic::Star => self.star(p(12.0, 12.0), 18.5 * k, 0.0, c),
+            Ic::Stack => {
+                poly(&[(12.0, 3.8), (20.4, 8.2), (12.0, 12.6), (3.6, 8.2), (12.0, 3.8)]);
+                poly(&[(3.6, 12.2), (12.0, 16.6), (20.4, 12.2)]);
+                poly(&[(3.6, 16.0), (12.0, 20.4), (20.4, 16.0)]);
+            }
+            Ic::Plus => {
+                poly(&[(12.0, 5.0), (12.0, 19.0)]);
+                poly(&[(5.0, 12.0), (19.0, 12.0)]);
+            }
+            Ic::Edit => {
+                poly(&[(4.4, 19.6), (5.4, 15.4), (15.8, 5.0), (19.0, 8.2), (8.6, 18.6), (4.4, 19.6)]);
+                poly(&[(13.2, 7.6), (16.4, 10.8)]);
+            }
+            Ic::Undo | Ic::Redo => {
+                let m = |x: f32| if i == Ic::Undo { x } else { 24.0 - x };
+                poly(&[(m(8.2), 4.8), (m(4.0), 9.0), (m(8.2), 13.2)]);
+                let v: Vec<_> = (0..=12)
+                    .map(|q| (q as f32 * 15.0 - 90.0).to_radians())
+                    .map(|t| (m(14.6 + 5.2 * t.cos()), 14.2 + 5.2 * t.sin()))
+                    .collect();
+                poly(&[(m(4.4), 9.0), (m(14.6), 9.0)]);
+                poly(&v);
+                poly(&[(m(14.6), 19.4), (m(10.0), 19.4)]);
+            }
+            Ic::Sort => {
+                poly(&[(7.5, 5.0), (7.5, 19.0)]);
+                poly(&[(4.0, 15.6), (7.5, 19.0), (11.0, 15.6)]);
+                poly(&[(13.5, 6.5), (20.5, 6.5)]);
+                poly(&[(13.5, 12.0), (18.5, 12.0)]);
+                poly(&[(13.5, 17.5), (16.5, 17.5)]);
+            }
+            Ic::Cursor => poly(&[(6.0, 4.0), (6.0, 18.4), (9.8, 14.9), (12.4, 20.4), (15.0, 19.2), (12.5, 13.9), (17.8, 13.7), (6.0, 4.0)]),
+            Ic::Crop => {
+                poly(&[(7.0, 3.5), (7.0, 17.0), (20.5, 17.0)]);
+                poly(&[(3.5, 7.0), (17.0, 7.0), (17.0, 20.5)]);
+            }
+            Ic::Text => {
+                poly(&[(5.0, 7.6), (5.0, 5.0), (19.0, 5.0), (19.0, 7.6)]);
+                poly(&[(12.0, 5.0), (12.0, 19.0)]);
+                poly(&[(9.2, 19.0), (14.8, 19.0)]);
+            }
+            Ic::Pen => {
+                let v: Vec<_> = (0..=24)
+                    .map(|q| q as f32 / 24.0)
+                    .map(|t| (4.0 + 16.0 * t, 12.0 - 6.0 * (t * std::f32::consts::TAU).sin() * (1.1 - t * 0.5)))
+                    .collect();
+                poly(&v);
+            }
+            Ic::Arrow => {
+                poly(&[(5.0, 19.0), (18.6, 5.4)]);
+                poly(&[(10.0, 5.0), (19.0, 5.0), (19.0, 14.0)]);
+            }
+            Ic::Square => bx(4.0, 5.5, 16.0, 13.0, 1.5),
+            Ic::Circle => ring(12.0, 12.0, 8.0),
+            Ic::Marker => {
+                poly(&[(8.5, 13.0), (15.5, 4.5), (19.5, 8.0), (12.4, 16.4), (8.6, 16.6), (8.5, 13.0)]);
+                poly(&[(4.5, 20.0), (19.5, 20.0)]);
+            }
+            Ic::Blur => {
+                for (a, y) in [5.5f32, 12.0, 18.5].into_iter().enumerate() {
+                    for (b, x) in [5.5f32, 12.0, 18.5].into_iter().enumerate() {
+                        self.circle(p(x, y), if (a + b) % 2 == 0 { 2.1 } else { 1.2 } * k, None, c);
+                    }
+                }
+            }
+            Ic::Number => {
+                ring(12.0, 12.0, 8.5);
+                poly(&[(10.2, 9.6), (12.4, 8.0), (12.4, 16.0)]);
+            }
+            Ic::Down => poly(&[(6.5, 9.5), (12.0, 15.0), (17.5, 9.5)]),
+            Ic::Min => poly(&[(6.0, 12.5), (18.0, 12.5)]),
+            Ic::Max => bx(6.5, 6.5, 11.0, 11.0, 1.8),
+            Ic::Restore => {
+                bx(5.5, 8.5, 10.0, 10.0, 1.8);
+                poly(&[(9.0, 5.6), (16.6, 5.6), (18.4, 7.4), (18.4, 15.0)]);
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Ic {
+    Home,
+    Gallery,
+    Shot,
+    Sliders,
+    Info,
+    Search,
+    Grid,
+    List,
+    Refresh,
+    Copy,
+    Link,
+    Trash,
+    Folder,
+    Open,
+    Eye,
+    Path,
+    Close,
+    Check,
+    Warn,
+    Prev,
+    Next,
+    Min,
+    Max,
+    Restore,
+    Pin,
+    Star,
+    Stack,
+    Plus,
+    Edit,
+    Undo,
+    Redo,
+    Sort,
+    Cursor,
+    Crop,
+    Text,
+    Pen,
+    Arrow,
+    Square,
+    Circle,
+    Marker,
+    Blur,
+    Number,
+    Down,
+    Book,
+    Up,
+}
+
+pub fn as_rt<T: Interface>(t: &T) -> Result<ID2D1RenderTarget> {
+    t.cast()
+}
+
+
+/// Tests seulement : nombre d'objets Direct2D encore vivants (chacun garde une référence sur la fabrique).
+#[cfg(any(test, feature = "e2e"))]
+pub fn refs<T: Interface>(t: &T) -> u32 {
+    unsafe {
+        let v = *(t.as_raw() as *const *const windows::core::IUnknown_Vtbl);
+        ((*v).AddRef)(t.as_raw());
+        ((*v).Release)(t.as_raw())
+    }
+}
+
+#[cfg(test)]
+mod leak {
+    use super::*;
+    use windows::Win32::Graphics::Gdi::*;
+    use windows::Win32::System::ProcessStatus::*;
+
+    fn private() -> usize {
+        let mut m = PROCESS_MEMORY_COUNTERS_EX::default();
+        let n = std::mem::size_of_val(&m) as u32;
+        unsafe {
+            let _ = GetProcessMemoryInfo(windows::Win32::System::Threading::GetCurrentProcess(), &mut m as *mut _ as *mut _, n);
+        }
+        m.PrivateUsage
+    }
+
+    /// Chaque opération de dessin est répétée. Les objets partagés doivent retrouver leur compte de départ.
+    #[test]
+    #[ignore]
+    fn drawing_releases_everything() {
+        unsafe {
+            let f = Fonts::new().unwrap();
+            let rt = dc_target(&f, 96.0).unwrap();
+            let dc = CreateCompatibleDC(None);
+            let bi = BITMAPINFO {
+                bmiHeader: BITMAPINFOHEADER { biSize: 40, biWidth: 400, biHeight: -300, biPlanes: 1, biBitCount: 32, ..Default::default() },
+                ..Default::default()
+            };
+            let mut bits = std::ptr::null_mut();
+            let b = CreateDIBSection(Some(dc), &bi, DIB_RGB_COLORS, &mut bits, None, 0).unwrap();
+            SelectObject(dc, b.into());
+            let rc = windows::Win32::Foundation::RECT { left: 0, top: 0, right: 400, bottom: 300 };
+            let px = Pixels { w: 64, h: 64, px: vec![255; 64 * 64 * 4] };
+            let kit = Kit::new(as_rt(&rt).unwrap()).unwrap();
+            let keep = P::new(&kit, &f).bitmap(&px).unwrap();
+            let k = r(10.0, 10.0, 200.0, 100.0);
+            type Op<'a> = (&'a str, Box<dyn Fn(&P) + 'a>);
+            let ops: Vec<Op> = vec![
+                ("rien (image vide)", Box::new(|_| {})),
+                ("rectangle", Box::new(|p| p.fill(k, 0.0, CARD))),
+                ("rectangle arrondi", Box::new(|p| p.fill(k, 10.0, CARD))),
+                ("contour", Box::new(|p| p.stroke(k, 10.0, 1.0, CARD))),
+                ("degrade", Box::new(|p| p.fill_brand(k, 10.0))),
+                ("ligne", Box::new(|p| p.line((1.0, 1.0), (90.0, 80.0), 2.0, TEXT))),
+                ("cercle", Box::new(|p| p.circle((50.0, 50.0), 20.0, None, TEXT))),
+                ("forme", Box::new(|p| p.poly_fill(&[(1.0, 1.0), (90.0, 5.0), (40.0, 80.0)], TEXT))),
+                ("texte", Box::new(|p| p.text("Bonjour", k, 14.0, 400, Al::L, TEXT))),
+                ("mesure", Box::new(|p| { p.width("Bonjour", 14.0, 400); })),
+                ("image", Box::new(|p| p.image(&keep, k, k, 8.0, 1.0))),
+            ];
+            for (name, op) in &ops {
+                let run = |n: usize| {
+                    for _ in 0..n {
+                        rt.BindDC(dc, &rc).unwrap();
+                        let p = P::new(&kit, &f);
+                        rt.BeginDraw();
+                        op(&p);
+                        rt.EndDraw(None, None).unwrap();
+                    }
+                };
+                run(200);
+                println!("MARK {name}");
+                std::thread::sleep(std::time::Duration::from_millis(700));
+                let (a, r0) = (private(), (refs(&rt), refs(&f.d2d), refs(&f.dw), refs(&f.round), refs(&keep)));
+                run(3000);
+                println!("END {name}");
+                std::thread::sleep(std::time::Duration::from_millis(700));
+                for t in 2..5 {
+                    println!("MARK {name}");
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                    run(3000);
+                    println!("END {name} tour {t}");
+                    std::thread::sleep(std::time::Duration::from_millis(500));
+                }
+                let (z, r1) = (private(), (refs(&rt), refs(&f.d2d), refs(&f.dw), refs(&f.round), refs(&keep)));
+                println!("{name:20} {:+6} Ko   references {r0:?} -> {r1:?}", (z as i64 - a as i64) / 1024);
+                assert_eq!(r0, r1, "{name}");
+            }
+        }
+    }
+}

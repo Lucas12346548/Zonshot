@@ -1,0 +1,28 @@
+# Changements
+
+## Version 1.6.1
+1. Mémoire : une fenêtre ouverte que tu n'utilises plus rend sa mémoire à Windows au bout de quelques secondes.
+2. Mémoire : seules les miniatures affichées à l'écran sont gardées quand la fenêtre est au repos.
+3. La page À propos montre la RAM comme le Gestionnaire des tâches.
+
+## Version 1.6.0
+1. Capture GIF : choisis une zone, elle est filmée et devient un GIF animé. Raccourci Ctrl + F8.
+2. Bouton Convertir sur une image ouverte, pour changer son format.
+3. L'hébergeur des liens se choisit dans les paramètres : Catbox, Litterbox ou Uguu.
+4. Mémoire : les captures très hautes, les images 4K et 8K et les envois prennent beaucoup moins de place.
+
+## Version 1.5.0
+1. Page Liens : glisse une image dans la fenêtre et son lien est copié.
+2. Bouton Photos : toutes les images mises en ligne, avec leur lien.
+3. Coller une image avec Ctrl + V dans la page Liens.
+
+## Version 1.4.0
+1. Six formats d'image : PNG, WebP, JPG, TIFF, BMP et GIF.
+2. Guide des formats, avec les avantages et les défauts de chacun.
+3. Notifications au choix : toutes, erreurs ou aucune.
+
+## Versions 1.0 à 1.3
+1. Capture d'une zone avec un raccourci, copie et enregistrement automatiques.
+2. Galerie avec recherche, tri, favoris, épingles, collections et corbeille.
+3. Éditeur d'images : flèche, texte, flou, numéros, recadrage et surligneur.
+4. Liens sans compte, icône près de l'horloge et installateur.

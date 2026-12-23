@@ -1,0 +1,128 @@
+ZONSHOT 1.6.1
+Capture d'écran légère pour Windows 10 et 11 (64 bits), écrite en Rust.
+
+
+INSTALLER
+Lance Zonshot-Installateur.exe et clique sur Installer.
+Windows demande ton accord si le dossier choisi est protégé, comme Program Files.
+Le programme n'a pas de signature payante. Windows peut afficher "Éditeur inconnu".
+
+Mise à jour : lance le nouvel installateur. Il ferme Zonshot, remplace le programme
+et garde les réglages, les liens et le classement.
+
+Désinstaller : Paramètres de Windows, Applications, Zonshot.
+Les captures ne sont jamais supprimées.
+
+Sans installation : Zonshot.exe marche aussi tout seul.
+
+
+UTILISER
+Appuie sur F8, dessine une zone, relâche. La capture arrive dans Images\Zonshot.
+Clic droit sur une capture pour la modifier, la copier, la ranger, créer un lien ou la supprimer.
+
+Les réglages, les liens, leurs miniatures, les favoris, les épingles et les collections sont dans %APPDATA%\Zonshot.
+Chaque fichier de réglages a une copie de secours, reprise si l'original est abîmé.
+Les captures supprimées vont dans un dossier caché ".corbeille-zonshot", à côté des captures.
+Elles y restent tant que tu ne vides pas la corbeille dans Zonshot.
+
+
+GIF
+Appuie sur Ctrl + F8, ou sur le bouton GIF à côté de Capturer. Choisis la zone : elle est filmée tout de suite.
+Appuie encore sur Ctrl + F8, ou sur Terminer, pour finir. La croix de la petite barre jette le film.
+60 secondes au maximum. Le cadre et la barre n'apparaissent pas dans le GIF (Windows 10 version 2004 et plus).
+Le GIF est rangé dans la galerie et copié : colle-le dans Discord avec Ctrl + V.
+Paramètres, GIF : raccourci, images par seconde et taille maximale.
+
+
+PAGE LIENS
+Glisse une ou plusieurs images dans la fenêtre de Zonshot. Chacune devient un lien, copié tout seul.
+Tu peux aussi cliquer dans la zone pour choisir, ou coller une image copiée avec Ctrl + V.
+Plusieurs images déposées ensemble : leurs liens sont copiés ensemble, un par ligne.
+Le bouton Photos montre toutes les images mises en ligne, avec leur lien.
+La croix retire un lien de la liste. L'image reste en ligne : sans compte, Zonshot ne peut pas l'effacer.
+Les JPG partent sans le lieu ni le modèle de l'appareil photo.
+Deux envois en même temps au maximum. Ils continuent si tu fermes la fenêtre.
+
+
+NOTIFICATIONS
+Paramètres, Notifications : Toutes, Erreurs ou Aucune.
+Coupées, elles deviennent un court message dans la fenêtre de Zonshot si elle est ouverte.
+Avec Aucune, un enregistrement qui échoue ne se voit pas. L'image est alors copiée.
+Sans notification, ni copie, ni enregistrement automatique, Zonshot enregistre quand même la capture.
+
+
+FORMATS D'IMAGE
+PNG, WebP, JPG, TIFF, BMP et GIF. PNG est choisi au départ.
+Le choix se fait dans Paramètres, Enregistrement. La page Guide des formats aide à choisir.
+Bouton Convertir sur une image ouverte, ou clic droit : crée une copie dans un autre format, l'original ne change pas.
+Une image modifiée garde son format.
+La galerie montre toutes les images de ces formats présentes dans le dossier des captures.
+Une image trop grande pour le format choisi est enregistrée en PNG.
+Un lien vers une image BMP ou TIFF envoie une copie PNG, car les sites n'affichent pas ces formats.
+
+
+MÉMOIRE
+Zonshot a deux moitiés, dans le même .exe. Une troisième se lance le temps d'un film GIF.
+Le gardien reste en mémoire : raccourci, capture, icône près de l'horloge.
+L'interface (galerie, éditeur, notifications) se lance à la demande et se ferme toute seule.
+La croix ferme l'interface et rend sa mémoire. Le bouton réduire la garde ouverte.
+La page À propos montre la RAM utilisée maintenant et son maximum depuis le lancement.
+
+
+COMPILER SOUS WINDOWS
+1. Installe Visual Studio Build Tools avec "Développement Desktop en C++".
+2. Installe Rust depuis https://rustup.rs
+3. Ouvre un terminal dans ce dossier et tape :
+       cargo build --release
+       cargo build --release -p zonshot-installateur
+   L'ordre compte : l'installateur contient le programme.
+4. Les fichiers sont dans target\release : zonshot.exe et zonshot-installateur.exe
+
+
+COMPILER SOUS LINUX (vers Windows)
+       rustup target add x86_64-pc-windows-gnu
+       sudo apt install mingw-w64
+       cargo build --release --target x86_64-pc-windows-gnu
+       cargo build --release --target x86_64-pc-windows-gnu -p zonshot-installateur
+
+
+TESTS
+       cargo test
+       cargo test -p zonshot-installateur
+
+
+FICHIERS
+src\main.rs        interface : fenêtre, messages Windows, actions
+src\resident.rs    gardien : raccourci, capture, icône
+src\link.rs        dialogue entre les deux
+src\app.rs         pages : accueil, galerie, visionneuse, paramètres, à propos
+src\panels.rs      menus et boîtes de dialogue
+src\editor.rs      éditeur d'images
+src\library.rs     favoris, épingles, collections, corbeille
+src\ui.rs          boutons, animations, clavier
+src\gfx.rs         dessin Direct2D et icônes
+src\capture.rs     sélection à l'écran
+src\imaging.rs     encodage PNG, décodage avec WIC
+src\film.rs        choix de la zone et film, dans un processus à part
+src\anim.rs        écriture et lecture des GIF animés
+src\drop.rs        images déposées, collées ou choisies
+src\format.rs      les six formats d'image et le texte du guide
+src\clipboard.rs   presse-papiers
+src\store.rs       fichiers et liens
+src\host.rs        envoi vers Catbox, Litterbox et Uguu
+src\toast.rs       notifications
+src\tray.rs        icône près de l'horloge
+src\worker.rs      travail en arrière-plan
+src\config.rs      réglages
+src\sys.rs         services Windows
+assets\            logo, icône, manifeste
+installateur\      installateur : src\main.rs (fenêtre), src\setup.rs (copie, registre, retrait),
+                   src\art.rs (icônes), assets\conditions.txt (conditions d'utilisation)
+
+
+LIENS
+L'hébergeur se choisit dans Paramètres, Liens. Aucun ne demande de compte ni de clé.
+Catbox : lien sans date de fin. Litterbox : lien de 72 h. Uguu : lien de 3 h.
+Si l'hébergeur choisi ne répond pas, les deux autres prennent le relais.
+Ce relais se coupe dans les paramètres.
+Un lien est public pour toute personne qui le possède, et Zonshot ne peut pas retirer l'image.

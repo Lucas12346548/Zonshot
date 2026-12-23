@@ -1,0 +1,25 @@
+//! L'installateur contient Zonshot.exe. Il faut donc compiler Zonshot avant.
+use std::path::PathBuf;
+
+fn main() {
+    let out = PathBuf::from(std::env::var("OUT_DIR").unwrap());
+    // target/<cible éventuelle>/<profil>/build/<paquet>/out
+    let profile = out.ancestors().nth(3).unwrap().to_path_buf();
+    let exe = std::env::var("ZONSHOT_EXE").map(PathBuf::from).unwrap_or_else(|_| profile.join("zonshot.exe"));
+    println!("cargo:rerun-if-env-changed=ZONSHOT_EXE");
+    println!("cargo:rerun-if-changed={}", exe.display());
+    println!("cargo:rerun-if-changed=assets");
+    let data = std::fs::read(&exe)
+        .unwrap_or_else(|_| panic!("{} est introuvable. Lance d'abord : cargo build --release", exe.display()));
+    std::fs::write(out.join("payload.exe"), data).unwrap();
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
+        let mut res = winresource::WindowsResource::new();
+        res.set_icon_with_id("../assets/zonshot.ico", "1")
+            .set_manifest_file("assets/installateur.manifest")
+            .set("ProductName", "Zonshot")
+            .set("FileDescription", "Installateur de Zonshot")
+            .set("OriginalFilename", "Zonshot-Installateur.exe")
+            .set_language(0x040C);
+        res.compile().expect("ressources Windows");
+    }
+}

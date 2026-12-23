@@ -1,0 +1,15 @@
+fn main() {
+    println!("cargo:rerun-if-changed=assets/zonshot.ico");
+    println!("cargo:rerun-if-changed=assets/zonshot.manifest");
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
+    let mut res = winresource::WindowsResource::new();
+    res.set_icon_with_id("assets/zonshot.ico", "1")
+        .set_manifest_file("assets/zonshot.manifest")
+        .set("ProductName", "Zonshot")
+        .set("FileDescription", "Zonshot")
+        .set("OriginalFilename", "Zonshot.exe")
+        .set_language(0x040C);
+    res.compile().expect("ressources Windows");
+}

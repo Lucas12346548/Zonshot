@@ -1,0 +1,228 @@
+![Zonshot](images/banniere.png)
+
+# Zonshot
+
+Un logiciel Windows libre et léger pour capturer une zone de l'écran, en image ou en GIF, la retoucher et la partager avec un lien.
+
+Appuie sur F8, dessine la zone, relâche. L'image est enregistrée et copiée, prête à coller. Aucun compte, aucune publicité, aucune télémétrie.
+
+![Une capture avec F8, puis une flèche ajoutée dans l'éditeur](images/demo.gif)
+
+## Télécharger
+
+**[Télécharger Zonshot, dernière version](https://github.com/Lucas12346548/Zonshot/releases/latest)**
+
+Windows 10 ou 11, 64 bits. Prends `Zonshot-Installateur.exe` pour l'installer. `Zonshot.exe` marche aussi tout seul, sans installation.
+
+## Sommaire
+
+[Ce que fait le logiciel](#ce-que-fait-le-logiciel), [Installer](#installer), [Capturer](#capturer-une-image), [GIF](#filmer-un-gif), [Galerie](#galerie), [Éditeur](#éditeur), [Liens](#liens), [Formats](#formats-dimage), [Raccourcis](#raccourcis), [Questions](#questions), [Compiler](#compiler)
+
+## Ce que fait le logiciel
+
+1. Capture d'une zone avec un raccourci qui marche partout dans Windows. Tu peux choisir Impr écran.
+2. Film d'une zone en GIF animé, jusqu'à 60 secondes.
+3. Éditeur avec flèche, texte, dessin, flou, numéros, surligneur et recadrage.
+4. Galerie avec recherche, favoris, épingles, collections et corbeille.
+5. Lien pour partager une image, sans créer de compte.
+6. Six formats : PNG, WebP, JPG, TIFF, BMP et GIF, avec un guide pour choisir.
+7. Démarrage avec Windows et icône près de l'horloge.
+8. Un programme de 2,5 Mo écrit en Rust, sans Electron ni navigateur intégré.
+
+![La galerie de Zonshot](images/galerie.png)
+
+## Installer
+
+<img src="images/installateur.png" width="640" alt="L'installateur de Zonshot">
+
+1. Lance `Zonshot-Installateur.exe` et clique sur "Installer".
+2. Windows demande ton accord si le dossier est protégé, comme Program Files.
+3. Le programme n'est pas signé. Si Windows affiche "Windows a protégé votre ordinateur", vérifie que le fichier vient de cette page, clique sur "Informations complémentaires" puis "Exécuter quand même".
+
+Pour vérifier le fichier, compare le résultat de `Get-FileHash` avec l'empreinte `sha256` affichée à côté du fichier sur la page de la version.
+
+**Mettre à jour** : lance le nouvel installateur. Il ferme Zonshot et garde tes réglages, tes liens et ton classement.
+
+**Désinstaller** : Paramètres de Windows, Applications, Zonshot. Tes captures ne sont jamais supprimées. Tu choisis si les réglages partent aussi.
+
+## Capturer une image
+
+1. Appuie sur F8.
+2. Dessine la zone. La taille s'affiche et une loupe t'aide à viser au pixel près.
+3. Relâche. L'image est copiée et rangée dans `Images\Zonshot`.
+
+<img src="images/selection.png" width="720" alt="Sélection d'une zone, avec sa taille et la loupe">
+
+Échap annule. Le raccourci, l'assombrissement de l'écran, la loupe et les lignes de repère se règlent dans Paramètres.
+
+## Filmer un GIF
+
+1. Appuie sur Ctrl + F8 et choisis la zone. Le film démarre tout de suite.
+2. Appuie encore sur Ctrl + F8, ou sur "Terminer".
+3. Colle le GIF dans Discord avec Ctrl + V.
+
+<img src="images/gif-film.png" width="720" alt="Zonshot filme une zone, avec le temps et le poids du GIF">
+
+La durée et le poids s'affichent pendant le film. La croix jette le film. Tu choisis 10, 15 ou 20 images par seconde et la taille maximale.
+
+Ce GIF a été filmé avec Zonshot. Il dure 9 secondes et pèse 178 Ko :
+
+<img src="images/exemple-gif.gif" width="560" alt="Un petit jeu filmé avec Zonshot">
+
+## Galerie
+
+Toutes tes captures sont là, triées et faciles à retrouver.
+
+1. Recherche par nom, date ou collection.
+2. Filtres : aujourd'hui, cette semaine, ce mois-ci, favoris.
+3. Collections pour ranger tes images, par exemple Jeux ou Boulot.
+4. Épingles pour garder une image en haut.
+5. Corbeille : une image supprimée y reste tant que tu ne la vides pas.
+
+<img src="images/menu.png" width="720" alt="Le menu du clic droit sur une capture">
+
+## Éditeur
+
+![L'éditeur d'images](images/editeur.png)
+
+Dix outils, chacun avec sa touche : Sélection (V), Recadrer (C), Texte (T), Dessin (D), Flèche (F), Rectangle (R), Cercle (E), Surligneur (S), Flou (B) et Numéro (N).
+
+Ctrl + Z annule, Ctrl + Y rétablit. À l'enregistrement, tu choisis entre une nouvelle image et le remplacement de l'original.
+
+## Liens
+
+Glisse une ou plusieurs images dans la fenêtre. Chacune part en ligne et son lien est copié. Tu peux aussi coller une image avec Ctrl + V.
+
+![La page Liens](images/liens.png)
+
+Le bouton "Photos" montre toutes les images mises en ligne, avec leur lien :
+
+<img src="images/photos.png" width="720" alt="Les photos mises en ligne">
+
+Tu choisis l'hébergeur dans Paramètres. Aucun ne demande de compte.
+
+| Hébergeur | Durée du lien | Taille maximale |
+| --- | --- | --- |
+| [Catbox](https://catbox.moe) | sans date de fin | 200 Mo |
+| [Litterbox](https://litterbox.catbox.moe) | 72 heures | 1 Go |
+| [Uguu](https://uguu.se) | 3 heures | 128 Mo |
+
+Si l'hébergeur choisi ne répond pas, les deux autres prennent le relais. Ce relais se coupe dans Paramètres.
+
+**Attention** : toute personne qui a le lien voit l'image. Zonshot ne peut pas la retirer du site. Ces sites sont indépendants de Zonshot et ont leurs propres conditions.
+
+## Formats d'image
+
+![Le guide des formats](images/guide-formats.png)
+
+| Format | Pour quoi faire |
+| --- | --- |
+| PNG | presque tout, image identique au pixel près. Choisi au départ |
+| WebP | gagner de la place |
+| JPG | les photos et les jeux |
+| TIFF | l'impression et la retouche |
+| BMP | les vieux logiciels, sans compression |
+| GIF | les animations, 256 couleurs |
+
+Le bouton "Convertir" crée une copie dans un autre format. L'original ne change pas.
+
+<img src="images/convertir.png" width="720" alt="Convertir une image ouverte">
+
+## Raccourcis
+
+| Touche | Effet |
+| --- | --- |
+| F8 | capturer une zone |
+| Ctrl + F8 | filmer une zone en GIF, puis terminer |
+| Échap | annuler, fermer |
+| Ctrl + F | chercher dans la galerie |
+| Flèches, Entrée | se déplacer, ouvrir |
+| Ctrl + C | copier l'image |
+| Ctrl + E | modifier l'image |
+| Ctrl + D | ajouter aux favoris |
+| Ctrl + L | créer ou copier le lien |
+| Ctrl + V | mettre en ligne l'image copiée, dans la page Liens |
+| Suppr | mettre à la corbeille |
+| F5 | actualiser |
+
+F8 et Ctrl + F8 se changent dans Paramètres.
+
+![Les paramètres](images/parametres.png)
+
+## Mémoire
+
+Zonshot est coupé en deux. Un petit gardien reste actif pour le raccourci et la capture. La fenêtre se lance à la demande et se ferme quand tu n'en as plus besoin.
+
+La page À propos montre la RAM utilisée sur ton PC, en veille et fenêtre ouverte.
+
+## Vie privée
+
+1. Tes captures restent sur ton PC.
+2. Une image part sur Internet seulement si tu crées un lien ou si tu la déposes dans la page Liens.
+3. Zonshot n'envoie aucune statistique.
+4. Les JPG mis en ligne partent sans le lieu ni le modèle de l'appareil photo.
+
+## Questions
+
+**Comment utiliser la touche Impr écran ?**
+Ouvre Paramètres, clique sur le raccourci et appuie sur Impr écran. Si Windows ouvre son propre outil, coupe cette option dans les paramètres de Windows : Accessibilité, Clavier sur Windows 11, ou Options d'ergonomie, Clavier sur Windows 10.
+
+**Où sont mes fichiers ?**
+Les captures sont dans `Images\Zonshot`. Les réglages, les liens et le classement sont dans `%APPDATA%\Zonshot`.
+
+**Comment couper les notifications ?**
+Paramètres, Notifications : Toutes, Erreurs ou Aucune.
+
+**Le cadre se voit dans mon GIF.**
+Il faut Windows 10 version 2004 ou plus récent pour le cacher.
+
+**La croix ne ferme pas Zonshot.**
+Il reste près de l'horloge pour garder le raccourci. Quitte depuis l'icône, ou coupe "Fermer vers la zone de notification" dans Paramètres.
+
+**J'ai trouvé un bug.**
+[Ouvre un ticket](https://github.com/Lucas12346548/Zonshot/issues) avec ta version de Windows, celle de Zonshot et une capture.
+
+## Compiler
+
+Sous Windows, installe [Rust](https://rustup.rs) et Visual Studio Build Tools avec "Développement Desktop en C++", puis :
+
+```powershell
+cargo build --release
+cargo build --release -p zonshot-installateur
+```
+
+Sous Linux (Ubuntu), vers Windows :
+
+```sh
+sudo apt install mingw-w64
+rustup target add x86_64-pc-windows-gnu
+cargo build --release --target x86_64-pc-windows-gnu
+cargo build --release --target x86_64-pc-windows-gnu -p zonshot-installateur
+```
+
+L'ordre compte : l'installateur contient le programme. Les versions publiées sont compilées sous Linux. Les tests se lancent sous Windows avec `cargo test --workspace`.
+
+## Publier une version
+
+1. Change le numéro dans `Cargo.toml` et dans `installateur/Cargo.toml`.
+2. Lance `cargo check` pour mettre à jour `Cargo.lock`.
+3. Note les changements dans `CHANGEMENTS.md`, sous `## Version X`.
+4. Envoie les changements sur la branche `main`.
+
+GitHub compile le logiciel et l'installateur, puis publie la version dans Releases avec les notes. Une version déjà publiée n'est pas remplacée.
+
+## Dossiers du dépôt
+
+| Dossier | Contenu |
+| --- | --- |
+| `src` | le logiciel, en Rust |
+| `installateur` | l'installateur, en Rust |
+| `assets` | le logo, l'icône et le manifeste |
+| `images` | la bannière, le logo et les captures de cette page |
+| `licences` | les licences des composants tiers |
+
+Les captures de cette page viennent d'un PC de test, avec des images et des liens d'exemple. La police change un peu sur Windows.
+
+## Licence
+
+[MIT](LICENSE) pour le code de ce dépôt. Les composants tiers gardent la leur, voir [licences](licences).
