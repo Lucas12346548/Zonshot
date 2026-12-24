@@ -1,4 +1,4 @@
-# Compile Zonshot à chaque envoi, essaie la mise à jour sur Windows, puis publie la version si son numéro est nouveau.
+# Compile Zonshot avec les outils de Microsoft, l'essaie sur Windows, le fait contrôler par VirusTotal, puis publie si le numéro est nouveau.
 name: Publier
 
 on:
@@ -12,21 +12,22 @@ permissions:
 
 jobs:
   compiler:
-    runs-on: ubuntu-24.04
+    runs-on: windows-latest
     env:
-      CIBLE: x86_64-pc-windows-gnu
+      # Compilé avec les outils de Microsoft : moins d'antivirus se trompent qu'avec mingw.
+      CIBLE: x86_64-pc-windows-msvc
       # Version de Rust avec laquelle Zonshot est testé.
       RUST: 1.97.0
     steps:
       - uses: actions/checkout@v4
       - name: Outils de compilation
+        shell: bash
         run: |
-          sudo apt-get update
-          sudo apt-get install -y mingw-w64
           rustup toolchain install "$RUST" --profile minimal --target "$CIBLE" --no-self-update
           rustup default "$RUST"
       # L'ordre compte : l'installateur contient le programme.
       - name: Compiler
+        shell: bash
         run: |
           cargo build --release --locked --target "$CIBLE"
           cargo build --release --locked --target "$CIBLE" -p zonshot-installateur

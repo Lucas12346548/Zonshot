@@ -1,5 +1,10 @@
 # Changements
 
+## Version 1.10.2
+1. Compilé avec les outils de Microsoft et non plus mingw. Moins d'antivirus se trompent sur un programme neuf.
+2. Le programme est rangé dans les ressources de l'installateur, comme le font les installateurs habituels.
+3. Chaque version passe par VirusTotal avant d'être publiée. Une seule détection d'antivirus arrête la publication.
+
 ## Version 1.10.1
 1. Processeur : la fenêtre redessine seulement ce qui change. Mesuré sur un Windows sans carte graphique, la souris sur la galerie passe de 54 % à 19 % d'un cœur, les menus de 55 % à 40 % ou moins.
 2. RAM pendant un GIF : 24 Mo avant, 18 Mo maintenant, sur le même essai. Le GIF est lu par petites bandes, sans copie complète en mémoire.

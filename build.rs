@@ -8,6 +8,8 @@ fn main() {
     res.set_icon_with_id("assets/zonshot.ico", "1")
         .set_manifest_file("assets/zonshot.manifest")
         .set("ProductName", "Zonshot")
+        .set("CompanyName", "Lucas12346548")
+        .set("LegalCopyright", "Lucas12346548, github.com/Lucas12346548/Zonshot")
         .set("FileDescription", "Zonshot")
         .set("OriginalFilename", "Zonshot.exe")
         .set_language(0x040C);

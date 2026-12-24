@@ -17,15 +17,20 @@ fn main() {
     println!("cargo:rerun-if-changed=assets");
     let data = std::fs::read(&exe)
         .unwrap_or_else(|_| panic!("{} est introuvable. Lance d'abord : cargo build --release", exe.display()));
-    std::fs::write(out.join("payload.exe"), data).unwrap();
+    let inside = out.join("payload.exe");
+    std::fs::write(&inside, data).unwrap();
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winresource::WindowsResource::new();
         res.set_icon_with_id("../assets/zonshot.ico", "1")
             .set_manifest_file("assets/installateur.manifest")
             .set("ProductName", "Zonshot")
+            .set("CompanyName", "Lucas12346548")
+            .set("LegalCopyright", "Lucas12346548, github.com/Lucas12346548/Zonshot")
             .set("FileDescription", "Installateur de Zonshot")
             .set("OriginalFilename", "Zonshot-Installateur.exe")
-            .set_language(0x040C);
+            .set_language(0x040C)
+            // Zonshot.exe est rangé dans les ressources du fichier, comme le font les installateurs habituels.
+            .append_rc_content(&format!("100 RCDATA \"{}\"", inside.display().to_string().replace('\\', "\\\\")));
         res.compile().expect("ressources Windows");
     }
 }
