@@ -7,8 +7,8 @@ Lance Zonshot-Installateur.exe et clique sur Installer.
 Windows demande ton accord si le dossier choisi est protégé, comme Program Files.
 Le programme n'a pas de signature payante. Windows peut afficher "Éditeur inconnu".
 
-Mise à jour : lance le nouvel installateur. Il ferme Zonshot, remplace le programme
-et garde les réglages, les liens et le classement.
+Mise à jour : Zonshot annonce la nouvelle version. Clique sur Installer. Il se ferme,
+se met à jour et se relance. Les réglages, les liens et le classement sont gardés.
 
 Désinstaller : Paramètres de Windows, Applications, Zonshot.
 Les captures ne sont jamais supprimées.

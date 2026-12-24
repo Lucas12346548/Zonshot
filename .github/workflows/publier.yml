@@ -1,17 +1,17 @@
-# Compile Zonshot à chaque envoi et publie la version dans Releases si son numéro est nouveau.
+# Compile Zonshot à chaque envoi, essaie la mise à jour sur Windows, puis publie la version si son numéro est nouveau.
 name: Publier
 
 on:
   push:
     branches: [main]
-    paths: ['src/**', 'installateur/**', 'assets/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/publier.yml']
+    paths: ['src/**', 'installateur/**', 'assets/**', 'essais/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/publier.yml']
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  publier:
+  compiler:
     runs-on: ubuntu-24.04
     env:
       CIBLE: x86_64-pc-windows-gnu
@@ -30,17 +30,53 @@ jobs:
         run: |
           cargo build --release --locked --target "$CIBLE"
           cargo build --release --locked --target "$CIBLE" -p zonshot-installateur
-          mkdir sortie
+          mkdir sortie essai
           cp "target/$CIBLE/release/zonshot-installateur.exe" sortie/Zonshot-Installateur.exe
           cp "target/$CIBLE/release/zonshot.exe" sortie/Zonshot.exe
+          # Programme d'essai : il accepte un serveur local et une clé jetable. Il n'est jamais publié.
+          cargo build --release --locked --target "$CIBLE" --features e2e --target-dir target-essai
+          cp "target-essai/$CIBLE/release/zonshot.exe" essai/Zonshot-essai.exe
       - uses: actions/upload-artifact@v4
         with:
           name: zonshot
           path: sortie/*.exe
           if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        with:
+          name: essai
+          path: essai/*.exe
+          if-no-files-found: error
+
+  essai:
+    needs: compiler
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: zonshot
+          path: sortie
+      - uses: actions/download-artifact@v4
+        with:
+          name: essai
+          path: essai
+      - name: Essayer la mise à jour
+        shell: pwsh
+        run: ./essais/mise_a_jour.ps1
+
+  publier:
+    needs: [compiler, essai]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: zonshot
+          path: sortie
       - name: Publier si la version est nouvelle
         env:
           GH_TOKEN: ${{ github.token }}
+          UPDATE_SIGNING_KEY: ${{ secrets.UPDATE_SIGNING_KEY }}
         run: |
           version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
           if [ "$version" != "$(grep -m1 '^version' installateur/Cargo.toml | cut -d'"' -f2)" ]; then
@@ -51,6 +87,8 @@ jobs:
             echo "La version $version est déjà publiée."
             exit 0
           fi
+          # La fiche signée permet aux Zonshot installés de vérifier la mise à jour.
+          python3 installateur/fiche.py sortie/Zonshot-Installateur.exe "$version" sortie/zonshot-update.txt
           # Les notes sont la partie "## Version X" de CHANGEMENTS.md
           awk -v titre="## Version $version" '{ sub(/\r$/, "") } $0 == titre { dedans = 1; next } /^## / { dedans = 0 } dedans' CHANGEMENTS.md > notes.md
-          gh release create "v$version" --target "$GITHUB_SHA" --title "Zonshot $version" --notes-file notes.md sortie/Zonshot-Installateur.exe sortie/Zonshot.exe
+          gh release create "v$version" --target "$GITHUB_SHA" --title "Zonshot $version" --notes-file notes.md sortie/Zonshot-Installateur.exe sortie/Zonshot.exe sortie/zonshot-update.txt

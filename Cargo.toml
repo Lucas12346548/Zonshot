@@ -3,7 +3,7 @@ members = ["installateur"]
 
 [package]
 name = "zonshot"
-version = "1.6.1"
+version = "1.7.0"
 edition = "2021"
 description = "Capture d'écran légère pour Windows 10 et 11"
 
@@ -40,6 +40,7 @@ features = [
   "Win32_Graphics_Imaging",
   "Win32_Networking_WinHttp",
   "Win32_Security",
+  "Win32_Security_Cryptography",
   "Win32_Storage_FileSystem",
   "Win32_System_Com",
   "Win32_System_Com_StructuredStorage",

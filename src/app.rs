@@ -66,6 +66,8 @@ pub enum Cmd {
     Save,
     TestHosts,
     WatchMemory,
+    /// `true` : installe la version trouvée. `false` : cherche.
+    Update(bool),
     Minimize,
     Maximize,
     Close,
@@ -238,6 +240,8 @@ pub struct App {
     pub note: Option<(Kind, String, String, Instant)>,
     pub measuring: bool,
     mem_page: Instant,
+    /// Version plus récente trouvée par le gardien, 0 sinon.
+    pub update: usize,
     /// Nom, largeur, hauteur et taille de la dernière capture dans chaque format.
     pub measured: Option<(String, u32, u32, [u64; 6])>,
     pub pending: Option<Pending>,
@@ -327,6 +331,7 @@ impl App {
             note: None,
             measuring: false,
             mem_page: Instant::now(),
+            update: 0,
             measured: None,
             pending: None,
             maximized: false,
@@ -2387,6 +2392,12 @@ impl App {
         }
         if ui.button(p, id("dir"), r(x, b.bottom() + 20.0, 220.0, 40.0), Some(Ic::Folder), "Dossier des captures", Btn::Plain) {
             self.cmds.push(Cmd::Reveal(self.cfg.dir.clone()));
+        }
+        let found = self.update != 0;
+        let label = if found { format!("Installer la version {}", crate::update::label(self.update)) } else { "Chercher une mise à jour".into() };
+        let kind = if found { Btn::Main } else { Btn::Plain };
+        if crate::update::enabled() && ui.button(p, id("maj"), r(x + 236.0, b.bottom() + 20.0, 250.0, 40.0), None, &label, kind) {
+            self.cmds.push(Cmd::Update(found));
         }
     }
 

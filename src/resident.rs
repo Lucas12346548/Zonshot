@@ -4,7 +4,7 @@ use crate::format;
 use crate::imaging::{self, Pixels};
 use crate::link::*;
 use crate::sys::{self, Hotkey};
-use crate::{clipboard, store, tray};
+use crate::{clipboard, store, tray, update};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -17,6 +17,9 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 const SHOT_READY: u32 = WM_APP + 30;
 const CORE_CLOSING: u32 = WM_APP + 31;
 const FILM_END: u32 = WM_APP + 32;
+const UPDATE_CHECKED: u32 = WM_APP + 33;
+const UPDATE_FAILED: u32 = WM_APP + 34;
+const UPDATE_TIMER: usize = 1;
 const HOTKEY_ID: i32 = 1;
 const GIF_ID: i32 = 2;
 
@@ -33,6 +36,12 @@ struct Core {
     launched: Option<Instant>,
     queue: Vec<String>,
     taskbar: u32,
+    /// Version plus récente trouvée, 0 sinon.
+    update: usize,
+    checking: bool,
+    /// La recherche en cours a été demandée : on répond même si rien n'est nouveau.
+    asked: bool,
+    installing: Option<Instant>,
 }
 
 struct Shot {
@@ -72,8 +81,16 @@ pub unsafe fn run(auto: bool) -> windows::core::Result<()> {
             launched: None,
             queue: Vec::new(),
             taskbar: RegisterWindowMessageW(w!("TaskbarCreated")),
+            update: 0,
+            checking: false,
+            asked: false,
+            installing: None,
         })
     });
+    // Une recherche peu après le lancement, puis une fois par jour.
+    if update::enabled() {
+        SetTimer(Some(hwnd), UPDATE_TIMER, 30_000, None);
+    }
     if !sync()[0] {
         notify("badkey", true);
     }
@@ -305,6 +322,75 @@ fn shot_ready(s: Option<Shot>) {
     }
 }
 
+fn check_update(asked: bool) {
+    let Some((me, busy)) = with(|c| {
+        c.asked |= asked;
+        (c.hwnd.0 as isize, std::mem::replace(&mut c.checking, true))
+    }) else {
+        return;
+    };
+    if busy || !update::enabled() {
+        return;
+    }
+    std::thread::spawn(move || {
+        let (code, version) = match update::look() {
+            update::Answer::UpToDate => (0, 0),
+            update::Answer::Found(n) => (1, n),
+            update::Answer::Failed => (2, 0),
+        };
+        unsafe {
+            let _ = PostMessageW(Some(HWND(me as *mut _)), UPDATE_CHECKED, WPARAM(code), LPARAM(version as isize));
+        }
+    });
+}
+
+fn update_checked(code: usize, version: usize) {
+    let Some((asked, new)) = with(|c| {
+        c.checking = false;
+        let new = code == 1 && c.update != version;
+        match code {
+            0 => c.update = 0,
+            1 => c.update = version,
+            _ => {}
+        }
+        (std::mem::take(&mut c.asked), new)
+    }) else {
+        return;
+    };
+    let found = format!("majdispo\n{}", update::label(version));
+    match (code, asked) {
+        (1, true) => open(&found),
+        // Une seule annonce par version.
+        (1, false) if new => notify(&found, false),
+        (0, true) => open("majok"),
+        (2, true) => open("majko"),
+        _ => {}
+    }
+}
+
+fn install_update() {
+    let Some(Some((me, version))) = with(|c| {
+        let busy = c.installing.is_some_and(|t| t.elapsed().as_secs() < 120);
+        (!busy && c.update != 0).then(|| {
+            c.installing = Some(Instant::now());
+            (c.hwnd.0 as isize, c.update)
+        })
+    }) else {
+        return;
+    };
+    notify(&format!("majencours\n{}", update::label(version)), false);
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+    std::thread::spawn(move || {
+        if !update::install() {
+            unsafe {
+                let _ = PostMessageW(Some(HWND(me as *mut _)), UPDATE_FAILED, WPARAM(0), LPARAM(0));
+            }
+        }
+    });
+}
+
 /// L'interface demande confirmation si une image est en cours de modification.
 fn quit() {
     let Some((me, ui, h)) = with(|c| (c.hwnd, c.ui, c.hwnd)) else { return };
@@ -363,6 +449,18 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             }
             CORE_CLOSING => quit(),
             CORE_SHOW => open("show"),
+            CORE_UPDATE if wp.0 == 1 => install_update(),
+            CORE_UPDATE => check_update(true),
+            CORE_UPDATE_FOUND => return LRESULT(with(|c| c.update).unwrap_or(0) as isize),
+            UPDATE_CHECKED => update_checked(wp.0, lp.0 as usize),
+            UPDATE_FAILED => {
+                with(|c| c.installing = None);
+                notify("majrate", true);
+            }
+            WM_TIMER if wp.0 == UPDATE_TIMER => {
+                SetTimer(Some(h), UPDATE_TIMER, 24 * 3600 * 1000, None);
+                check_update(false);
+            }
             SHOT_READY => {
                 shot_ready(*Box::from_raw(lp.0 as *mut Option<Shot>));
                 sys::trim_memory();
@@ -371,7 +469,11 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 WM_LBUTTONUP => open("show"),
                 WM_RBUTTONUP | WM_CONTEXTMENU => {
                     let (l, g) = with(|c| (c.cfg.hotkey.label(), c.cfg.gif_key.label())).unwrap_or_default();
-                    match tray::menu(h, &l, &g) {
+                    let found = with(|c| c.update).unwrap_or(0);
+                    let item = update::enabled().then(|| if found == 0 { "Chercher une mise à jour".to_string() } else { format!("Installer la version {}", update::label(found)) });
+                    match tray::menu(h, &l, &g, item.as_deref()) {
+                        7 if found != 0 => install_update(),
+                        7 => check_update(true),
                         1 => shoot(),
                         2 => open("show"),
                         3 => open("gallery"),

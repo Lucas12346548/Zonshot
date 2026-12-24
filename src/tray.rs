@@ -43,7 +43,7 @@ pub fn remove(hwnd: HWND) {
 }
 
 /// Affiche le menu et renvoie le numéro choisi, 0 si rien.
-pub fn menu(hwnd: HWND, hotkey: &str, gif: &str) -> i32 {
+pub fn menu(hwnd: HWND, hotkey: &str, gif: &str, update: Option<&str>) -> i32 {
     unsafe {
         let Ok(m) = CreatePopupMenu() else { return 0 };
         let cap = crate::sys::wide(&format!("Faire une capture\t{hotkey}"));
@@ -55,6 +55,10 @@ pub fn menu(hwnd: HWND, hotkey: &str, gif: &str) -> i32 {
         let _ = AppendMenuW(m, MF_STRING, 3, w!("Galerie"));
         let _ = AppendMenuW(m, MF_STRING, 4, w!("Paramètres"));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
+        if let Some(text) = update {
+            let text = crate::sys::wide(text);
+            let _ = AppendMenuW(m, MF_STRING, 7, PCWSTR(text.as_ptr()));
+        }
         let _ = AppendMenuW(m, MF_STRING, 5, w!("Quitter"));
         let _ = SetMenuDefaultItem(m, 2, 0);
         let mut p = POINT::default();

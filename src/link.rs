@@ -23,6 +23,10 @@ pub const CORE_FILM: u32 = WM_APP + 26;
 /// L'installateur demande une fermeture propre. Réponse : CLOSE_OK.
 pub const CORE_CLOSE: u32 = WM_APP + 25;
 pub const CLOSE_OK: usize = 77;
+/// Mise à jour : 0 cherche, 1 installe.
+pub const CORE_UPDATE: u32 = WM_APP + 27;
+/// Réponse : la version plus récente déjà trouvée (voir `update::number`), 0 sinon.
+pub const CORE_UPDATE_FOUND: u32 = WM_APP + 28;
 /// Relance de Zonshot alors qu'il tourne déjà. Même numéro que dans les versions précédentes.
 pub const CORE_SHOW: u32 = WM_APP + 3;
 

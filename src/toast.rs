@@ -27,6 +27,8 @@ pub enum Act {
     Links,
     /// Crée le lien, avec l'avertissement la première fois.
     Link(PathBuf),
+    /// Installe la version trouvée.
+    Update,
 }
 
 #[derive(Clone, Copy, PartialEq)]

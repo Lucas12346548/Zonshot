@@ -22,6 +22,7 @@ mod sys;
 mod toast;
 mod tray;
 mod ui;
+mod update;
 mod worker;
 
 /// Tests seulement : compte la mémoire réellement réservée par Zonshot, pour repérer une fuite.
@@ -140,6 +141,13 @@ fn main() {
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let has = |a: &str| std::env::args().any(|x| x == a);
+        // Recherche et téléchargement d'une mise à jour, sans fenêtre.
+        if has("--maj-verifier") {
+            std::process::exit(update::run_check());
+        }
+        if has("--maj-installer") {
+            std::process::exit(update::run_install());
+        }
         if has("--gif") {
             film::run();
             return;
@@ -344,6 +352,16 @@ fn order(s: &str) {
             with(|a| a.hotkey_ok = false);
             bad_key();
         }
+        "majdispo" => {
+            let mut t = Toast::new("maj", Kind::Ok, "Nouvelle version", &format!("Zonshot {} est disponible.", arg(1)));
+            t.buttons = vec![("Installer", Act::Update)];
+            t.secs = 12.0;
+            toast(t);
+        }
+        "majok" => toast(Toast::new("maj", Kind::Ok, "Zonshot est à jour", &format!("Version {}", env!("CARGO_PKG_VERSION")))),
+        "majko" => toast(Toast::new("maj", Kind::Error, "Recherche impossible", "Vérifie ta connexion Internet, puis réessaie.")),
+        "majencours" => toast(Toast::new("maj", Kind::Ok, "Mise à jour", &format!("Téléchargement de Zonshot {}…", arg(1)))),
+        "majrate" => toast(Toast::new("maj", Kind::Error, "Mise à jour impossible", "Le téléchargement a échoué. Réessaie plus tard.")),
         "noshot" => toast(Toast::new("shot", Kind::Error, "Capture impossible", "Windows a refusé l'accès à l'écran.")),
         "nopng" => toast(Toast::new("shot", Kind::Error, "Capture impossible", "La conversion de l'image a échoué.")),
         "nocopy" => clipboard_busy(),
@@ -623,9 +641,13 @@ fn exec(c: Cmd) {
         Cmd::Tick(ms) => unsafe {
             SetTimer(Some(h), TIMER_PLAY, ms.max(10), None);
         },
-        Cmd::WatchMemory => unsafe {
-            SetTimer(Some(h), TIMER_MEM, 2000, None);
-        },
+        Cmd::WatchMemory => {
+            read_update();
+            unsafe {
+                SetTimer(Some(h), TIMER_MEM, 2000, None);
+            }
+        }
+        Cmd::Update(install) => update_core(install),
         Cmd::Minimize => unsafe {
             let _ = ShowWindow(h, SW_MINIMIZE);
         },
@@ -838,6 +860,20 @@ fn quit() {
     }
 }
 
+/// Le gardien fait la recherche ou l'installation : il reste quand la fenêtre se ferme.
+fn update_core(install: bool) {
+    unsafe {
+        // L'installateur doit pouvoir passer au premier plan.
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+    link::post_core(link::CORE_UPDATE, install as usize);
+}
+
+fn read_update() {
+    let n = link::ask_core(link::CORE_UPDATE_FOUND, 0);
+    with(|a| a.update = n);
+}
+
 fn act(a: Act) {
     match a {
         Act::Open(p) => {
@@ -856,6 +892,7 @@ fn act(a: Act) {
             edit(p);
         }
         Act::Restore(p) => restore(p),
+        Act::Update => update_core(true),
         Act::Settings => show(Some(Page::Settings)),
         Act::Link(p) => {
             let ok = with(|a| a.cfg.link_ok);
@@ -1793,6 +1830,7 @@ extern "system" fn main_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
                 if with(|a| a.page == Page::About) != Some(true) || !IsWindowVisible(h).as_bool() {
                     let _ = KillTimer(Some(h), TIMER_MEM);
                 }
+                read_update();
                 repaint(false);
                 return LRESULT(0);
             }

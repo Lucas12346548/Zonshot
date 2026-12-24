@@ -80,6 +80,8 @@ struct App {
     update: bool,
     icon_on: bool,
     launch: bool,
+    /// Lancé par Zonshot pour une mise à jour : tout s'enchaîne sans clic.
+    auto: bool,
     settings: bool,
     terms: Option<Instant>,
     step: (f32, &'static str),
@@ -115,15 +117,16 @@ fn main() {
         std::process::exit(code);
     }
     let removing = args.iter().any(|a| a == "--uninstall");
+    let auto = !removing && args.iter().any(|a| a == "--maj") && setup::installed().is_some();
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
-        if run(removing).is_err() {
+        if run(removing, auto).is_err() {
             MessageBoxW(None, w!("L'installateur n'a pas pu s'afficher."), w!("Zonshot"), MB_ICONERROR);
         }
     }
 }
 
-unsafe fn run(removing: bool) -> windows::core::Result<()> {
+unsafe fn run(removing: bool, auto: bool) -> windows::core::Result<()> {
     let inst: HINSTANCE = GetModuleHandleW(None)?.into();
     let icon = |s| {
         let n = GetSystemMetrics(s);
@@ -188,8 +191,10 @@ unsafe fn run(removing: bool) -> windows::core::Result<()> {
             path: Input::of(&dir.to_string_lossy()),
             path_err: "",
             update: setup::installed().is_some(),
-            icon_on: true,
+            // Une mise à jour ne recrée pas un raccourci du Bureau supprimé.
+            icon_on: !auto,
             launch: true,
+            auto,
             settings: false,
             terms: None,
             step: (0.0, ""),
@@ -203,6 +208,9 @@ unsafe fn run(removing: bool) -> windows::core::Result<()> {
     let _ = ShowWindow(hwnd, SW_SHOW);
     let _ = SetForegroundWindow(hwnd);
     redraw();
+    if auto {
+        go();
+    }
     let mut m = MSG::default();
     while GetMessageW(&mut m, None, 0, 0).0 > 0 {
         let _ = TranslateMessage(&m);
@@ -635,6 +643,10 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                         Err(Some(f)) => a.set(Page::Failed(f)),
                     });
                     if end {
+                        if with(|a| a.auto && a.page == Page::Done) == Some(true) {
+                            // Fermer lance la nouvelle version.
+                            let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+                        }
                         // Le résultat passe devant : Zonshot a pu recouvrir l'installateur.
                         let keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
                         let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, keep);
@@ -725,6 +737,12 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 // Zonshot s'ouvre à la fermeture : lancé avant, il cacherait l'écran final.
                 if let Some(Some(d)) = with(|a| (a.page == Page::Done && !a.removing && a.launch).then(|| a.target.clone())) {
                     setup::start(&d.join("Zonshot.exe"));
+                }
+                // Mise à jour abandonnée : la version en place se relance, pour garder le raccourci clavier.
+                if with(|a| a.auto && a.page != Page::Done && a.page != Page::Working) == Some(true) && FindWindowW(w!("ZonshotMain"), None).is_err() {
+                    if let Some(d) = setup::installed() {
+                        setup::start(&d.join("Zonshot.exe"));
+                    }
                 }
                 // Une copie en cours se termine toujours.
                 if with(|a| a.page == Page::Working) != Some(true) {

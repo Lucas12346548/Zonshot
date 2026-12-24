@@ -1,2 +1,6 @@
 target/
 *.log
+target-essai/
+essai/
+sortie/
+site/

@@ -41,7 +41,7 @@ Windows 10 ou 11, 64 bits. Prends `Zonshot-Installateur.exe` pour l'installer. `
 
 Pour vérifier le fichier, compare le résultat de `Get-FileHash` avec l'empreinte `sha256` affichée à côté du fichier sur la page de la version.
 
-**Mettre à jour** : lance le nouvel installateur. Il ferme Zonshot et garde tes réglages, tes liens et ton classement.
+**Mettre à jour** : Zonshot cherche une nouvelle version au démarrage puis une fois par jour. Il t'affiche "Nouvelle version" avec un bouton "Installer". Le même bouton est dans le menu près de l'horloge et dans la page À propos. Rien ne s'installe sans ton clic. Windows peut demander ton accord pour écrire dans le dossier du programme. Tes réglages, tes liens et ton classement sont gardés. La mise à jour automatique commence avec la version 1.7.0 : installe celle là à la main une fois.
 
 **Désinstaller** : Paramètres de Windows, Applications, Zonshot. Tes captures ne sont jamais supprimées. Tu choisis si les réglages partent aussi.
 
@@ -160,6 +160,7 @@ La page À propos montre la RAM utilisée sur ton PC, en veille et fenêtre ouve
 1. Tes captures restent sur ton PC.
 2. Une image part sur Internet seulement si tu crées un lien ou si tu la déposes dans la page Liens.
 3. Zonshot n'envoie aucune statistique.
+4. Pour les mises à jour, Zonshot contacte GitHub. Il télécharge la fiche de la dernière version et vérifie sa signature.
 4. Les JPG mis en ligne partent sans le lieu ni le modèle de l'appareil photo.
 
 ## Questions
@@ -209,7 +210,9 @@ L'ordre compte : l'installateur contient le programme. Les versions publiées so
 3. Note les changements dans `CHANGEMENTS.md`, sous `## Version X`.
 4. Envoie les changements sur la branche `main`.
 
-GitHub compile le logiciel et l'installateur, puis publie la version dans Releases avec les notes. Une version déjà publiée n'est pas remplacée.
+GitHub compile le logiciel et l'installateur, essaie la mise à jour sur Windows, puis publie la version dans Releases avec les notes et la fiche signée `zonshot-update.txt`. Une version déjà publiée n'est pas remplacée.
+
+La signature utilise le secret `UPDATE_SIGNING_KEY` du dépôt. Il doit correspondre à la clé publique écrite dans `src/update.rs`. Sans lui, rien n'est publié.
 
 ## Dossiers du dépôt
 

@@ -6,6 +6,8 @@ Tes captures restent sur ton ordinateur. Zonshot n'envoie aucune statistique et 
 
 Une image part sur Internet seulement si tu le demandes : avec le bouton « Créer un lien », ou en la déposant dans la page Liens. Elle va vers l'hébergeur choisi dans les paramètres (Catbox, Litterbox ou Uguu), ou vers un des deux autres s'il est en panne. Leurs propres conditions s'appliquent.
 
+Zonshot contacte GitHub au démarrage puis une fois par jour pour savoir si une nouvelle version existe. Rien ne s'installe sans ton accord.
+
 Un lien est public pour toute personne qui le possède. Zonshot ne peut pas retirer une image déjà en ligne.
 
 Tu es responsable de ce que tu captures et de ce que tu partages.

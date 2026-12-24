@@ -1,5 +1,10 @@
 # Changements
 
+## Version 1.7.0
+1. Mise à jour automatique : Zonshot annonce la nouvelle version et l'installe quand tu le demandes.
+2. Le menu près de l'horloge et la page À propos ont un bouton de mise à jour.
+3. Chaque version est signée, Zonshot vérifie la signature avant d'installer.
+
 ## Version 1.6.1
 1. Mémoire : une fenêtre ouverte que tu n'utilises plus rend sa mémoire à Windows au bout de quelques secondes.
 2. Mémoire : seules les miniatures affichées à l'écran sont gardées quand la fenêtre est au repos.
