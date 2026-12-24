@@ -51,7 +51,7 @@ function Lancer([string[]]$a) {
 }
 function Quitter {
     $h = [W.U]::FindWindowW('ZonshotMain', [NullString]::Value)
-    if ($h -ne [IntPtr]::Zero) { [void][W.U]::PostMessageW($h, 0x8000 + 24, [IntPtr]::Zero, [IntPtr]::Zero) }
+    if ($h -ne [IntPtr]::Zero) { [void][W.U]::PostMessageW($h, 0x8000 + 31, [IntPtr]::Zero, [IntPtr]::Zero) }
     $fin = (Get-Date).AddSeconds(20)
     while ((Get-Process zonshot, Zonshot-video -ErrorAction SilentlyContinue) -and (Get-Date) -lt $fin) { Start-Sleep -Milliseconds 300 }
     $r = Get-Process zonshot, Zonshot-video -ErrorAction SilentlyContinue
@@ -69,7 +69,7 @@ function Lire($f) {
     $t = (& $ff -hide_banner -i $f.FullName -map 0:a? -af volumedetect -f null - 2>&1 | Out-String)
     if ($t -notmatch 'Duration: (\d+):(\d+):([\d.]+)') { throw "$($f.Name) illisible : $t" }
     $s = [int]$Matches[1] * 3600 + [int]$Matches[2] * 60 + [double]$Matches[3]
-    $v = ([regex]'Video: (\S+).*? (\d+x\d+).*? ([\d.]+) fps').Match($t)
+    $v = ([regex]'Video: (\S+).*? (\d{3,}x\d{3,}).*? ([\d.]+) fps').Match($t)
     $son = ([regex]'max_volume: (\S+) dB').Match($t).Groups[1].Value
     [pscustomobject]@{ Nom = $f.Name; Secs = $s; Mo = [math]::Round($f.Length / 1MB, 2); Video = $v.Groups[1].Value; Taille = $v.Groups[2].Value; Ips = $v.Groups[3].Value; Pistes = ([regex]'Audio: aac').Matches($t).Count; Son = $son }
 }

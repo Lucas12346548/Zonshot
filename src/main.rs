@@ -1032,10 +1032,15 @@ fn update_core(install: bool) {
 
 fn read_video() {
     let s = link::ask_core(link::CORE_VIDEO_STATE, 0);
-    with(|a| {
+    let new = with(|a| {
+        let new = (a.video.state ^ s) & 15 != 0;
         a.video.state = s;
         a.video.at = std::time::Instant::now();
+        new
     });
+    if new == Some(true) {
+        repaint(false);
+    }
 }
 
 /// Une page de la vidéo est à l'écran.
@@ -2200,13 +2205,9 @@ extern "system" fn main_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
             }
             WM_TIMER if wp.0 == TIMER_VIDEO => {
                 if on_video() {
-                    let was = with(|a| a.video.state & 15);
                     read_video();
-                    let now = with(|a| a.video.state & 15);
-                    SetTimer(Some(h), TIMER_VIDEO, if now.is_some_and(|n| n & 8 != 0) { 250 } else { 1000 }, None);
-                    if was != now {
-                        repaint(false);
-                    }
+                    let soon = with(|a| a.video.starting()) == Some(true);
+                    SetTimer(Some(h), TIMER_VIDEO, if soon { 250 } else { 1000 }, None);
                 } else {
                     let _ = KillTimer(Some(h), TIMER_VIDEO);
                 }

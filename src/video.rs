@@ -439,7 +439,12 @@ impl Engine {
         }
         (self.obs.obs_scene_release)(self.scene);
         // Les sources se ferment dans un autre fil : on l'attend avant d'arrêter le moteur.
-        (self.obs.obs_wait_for_destroy_queue)();
+        // Une fermeture peut en demander une autre.
+        for _ in 0..8 {
+            if !(self.obs.obs_wait_for_destroy_queue)() {
+                break;
+            }
+        }
         note(&format!("zonshot: {} images en retard sur {}", (self.obs.obs_get_lagged_frames)(), (self.obs.obs_get_total_frames)()));
         (self.obs.obs_shutdown)();
     }
