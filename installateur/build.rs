@@ -23,6 +23,8 @@ fn main() {
         res.set_icon_with_id("../assets/zonshot.ico", "1")
             .set_manifest_file("assets/installateur.manifest")
             .set("ProductName", "Zonshot")
+            .set("CompanyName", "Lucas12346548")
+            .set("LegalCopyright", "Lucas12346548, github.com/Lucas12346548/Zonshot")
             .set("FileDescription", "Installateur de Zonshot")
             .set("OriginalFilename", "Zonshot-Installateur.exe")
             .set_language(0x040C);
