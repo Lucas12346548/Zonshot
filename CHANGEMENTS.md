@@ -1,5 +1,12 @@
 # Changements
 
+## Version 1.8.2
+1. Lecture d'un GIF : une boucle de dessin occupait un cœur entier du processeur. Corrigé, il en faut environ 20 fois moins.
+2. Menus : les animations s'arrêtent à 76 images par seconde au lieu de suivre un écran à 144 ou 240 Hz. Le processeur travaille au moins deux fois moins.
+3. Les textes déjà affichés ne sont plus recalculés à chaque image.
+4. Une photo ouverte en grand ne fait plus dessiner la galerie cachée derrière.
+5. La version est écrite dans le nom du fichier à télécharger.
+
 ## Version 1.8.1
 1. Dans le menu près de l'horloge, un clic sur la dernière capture ouvre directement la photo en grand.
 

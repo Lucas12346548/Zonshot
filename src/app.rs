@@ -31,8 +31,6 @@ pub enum Cmd {
     Capture,
     /// Filme une zone en GIF.
     Film,
-    /// Redessine dans tant de millisecondes.
-    Tick(u32),
     CopyImage(PathBuf),
     CopyPath(PathBuf),
     Reveal(PathBuf),
@@ -253,6 +251,8 @@ pub struct App {
     /// Message dans la fenêtre, quand les notifications sont coupées.
     pub note: Option<(Kind, String, String, Instant)>,
     pub measuring: bool,
+    /// Millisecondes avant la prochaine image du GIF ouvert.
+    pub play_wait: Option<u32>,
     mem_page: Instant,
     /// Version plus récente trouvée par le gardien, 0 sinon.
     pub update: usize,
@@ -351,6 +351,7 @@ impl App {
             toasts,
             note: None,
             measuring: false,
+            play_wait: None,
             mem_page: Instant::now(),
             update: 0,
             measured: None,
@@ -610,6 +611,7 @@ impl App {
         self.hay = Vec::new();
         if let Some(g) = &self.gfx {
             crate::gfx::trim_target(&g.hrt);
+            g.fonts.forget(0);
         }
     }
 
@@ -735,6 +737,7 @@ impl App {
         self.last = Instant::now();
         ui.begin(dt);
         self.need.clear();
+        self.play_wait = None;
 
         if let Some((from, to, t0)) = self.morph {
             let t = ui.since(t0, 0.0, 380.0);
@@ -750,9 +753,15 @@ impl App {
             gfx.hrt.BeginDraw();
             gfx.hrt.Clear(Some(&bg()));
         }
+        #[cfg(feature = "e2e")]
+        let t_draw = Instant::now();
         self.draw(&mut ui, &mut p, &gfx);
         p.keep(&mut gfx.kit);
+        #[cfg(feature = "e2e")]
+        let us = t_draw.elapsed().as_micros() as u64;
         let lost = unsafe { gfx.hrt.EndDraw(None, None) }.is_err();
+        #[cfg(feature = "e2e")]
+        crate::count::frame(us);
         ui.end();
         self.ui = ui;
         self.gfx = Some(gfx);
@@ -789,6 +798,9 @@ impl App {
         // L'éditeur occupe toute la fenêtre : inutile de dessiner ce qu'il cache.
         if self.welcome.is_some() {
             self.halo(ui, p, w, h);
+        } else if self.viewer.as_ref().is_some_and(|v| v.closing.is_none() && v.t0.elapsed().as_millis() > 260) {
+            // Une image ouverte en grand cache tout : la page derrière n'est pas dessinée pour rien.
+            self.viewer(ui, p, w, h);
         } else if !self.editor.as_ref().is_some_and(|e| e.covers()) {
             self.halo(ui, p, w, h);
             p.with(t, |p| match self.page {
@@ -1624,7 +1636,8 @@ impl App {
                 }
             }
             if !ui.still {
-                self.cmds.push(Cmd::Tick(pl.wait()));
+                // Pas une action : une action redemande un dessin, et le GIF tournerait sans jamais se reposer.
+                self.play_wait = Some(pl.wait());
             }
         }
         if let Some(b) = &v.bmp {

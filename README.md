@@ -11,7 +11,7 @@
 <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-0a84ff" alt="Licence MIT"></a>
 </p>
 
-<p align="center"><a href="https://github.com/Lucas12346548/Zonshot/releases/latest/download/Zonshot-Installateur.exe"><img src="https://img.shields.io/badge/T%C3%A9l%C3%A9charger%20pour%20Windows-0a84ff?style=for-the-badge" height="46" alt="Télécharger pour Windows"></a></p>
+<p align="center"><a href="https://github.com/Lucas12346548/Zonshot/releases/latest"><img src="https://img.shields.io/badge/T%C3%A9l%C3%A9charger%20pour%20Windows-0a84ff?style=for-the-badge" height="46" alt="Télécharger pour Windows"></a></p>
 
 <p align="center"><a href="#installer">Installer</a> · <a href="#capturer-une-image">Capturer</a> · <a href="#filmer-un-gif">GIF</a> · <a href="#éditeur">Éditeur</a> · <a href="#questions">Questions</a></p>
 
@@ -23,7 +23,7 @@ Appuie sur F8, dessine la zone, relâche. L'image est enregistrée et copiée, p
 
 **[Télécharger Zonshot, dernière version](https://github.com/Lucas12346548/Zonshot/releases/latest)**
 
-Windows 10 ou 11, 64 bits. Prends `Zonshot-Installateur.exe` pour l'installer. `Zonshot.exe` marche aussi tout seul, sans installation.
+Windows 10 ou 11, 64 bits. La version est écrite dans le nom du fichier. Prends celui qui finit par `Installateur.exe` pour l'installer. Celui qui finit par `sans-installation.exe` marche tout seul.
 
 ## Sommaire
 
@@ -47,7 +47,7 @@ Windows 10 ou 11, 64 bits. Prends `Zonshot-Installateur.exe` pour l'installer. `
 
 <img src="images/installateur.png" width="640" alt="L'installateur de Zonshot">
 
-1. Lance `Zonshot-Installateur.exe` et clique sur "Installer".
+1. Lance le fichier `Installateur.exe` et clique sur "Installer".
 2. Windows demande ton accord si le dossier est protégé, comme Program Files.
 3. Le programme n'est pas signé. Si Windows affiche "Windows a protégé votre ordinateur", vérifie que le fichier vient de cette page, clique sur "Informations complémentaires" puis "Exécuter quand même".
 

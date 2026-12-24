@@ -50,7 +50,7 @@ jobs:
   essai:
     needs: compiler
     runs-on: windows-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -64,6 +64,9 @@ jobs:
       - name: Essayer la mise à jour
         shell: pwsh
         run: ./essais/mise_a_jour.ps1
+      - name: Mesurer le processeur
+        shell: pwsh
+        run: ./essais/processeur.ps1
 
   publier:
     needs: [compiler, essai]
@@ -90,6 +93,14 @@ jobs:
           fi
           # La fiche signée permet aux Zonshot installés de vérifier la mise à jour.
           python3 installateur/fiche.py sortie/Zonshot-Installateur.exe "$version" sortie/zonshot-update.txt
+          # La version est dans le nom du fichier : on sait ce qu'on installe avant de l'ouvrir.
+          # Le nom sans version reste publié : les Zonshot déjà installés le cherchent pour se mettre à jour.
+          cp sortie/Zonshot-Installateur.exe "sortie/Zonshot-$version-Installateur.exe"
+          cp sortie/Zonshot.exe "sortie/Zonshot-$version-sans-installation.exe"
           # Les notes sont la partie "## Version X" de CHANGEMENTS.md
           awk -v titre="## Version $version" '{ sub(/\r$/, "") } $0 == titre { dedans = 1; next } /^## / { dedans = 0 } dedans' CHANGEMENTS.md > notes.md
-          gh release create "v$version" --target "$GITHUB_SHA" --title "Zonshot $version" --notes-file notes.md sortie/Zonshot-Installateur.exe sortie/Zonshot.exe sortie/zonshot-update.txt
+          gh release create "v$version" --target "$GITHUB_SHA" --title "Zonshot $version" --notes-file notes.md \
+            "sortie/Zonshot-$version-Installateur.exe" \
+            "sortie/Zonshot-$version-sans-installation.exe" \
+            "sortie/Zonshot-Installateur.exe#Fichier pour la mise à jour automatique" \
+            "sortie/zonshot-update.txt#Signature de la mise à jour automatique"

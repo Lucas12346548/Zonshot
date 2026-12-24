@@ -174,7 +174,8 @@ impl Ui {
         } else if a.0 != target {
             let k = 1.0 - (-dt * 1000.0 * 4.0 / ms).exp();
             a.0 += (target - a.0) * k;
-            if (a.0 - target).abs() < 0.004 * (1.0 + target.abs() * 0.05) {
+            // Un quart de pixel ne se voit pas : inutile de dessiner encore vingt images pour lui.
+            if (a.0 - target).abs() < if target.abs() > 8.0 { 0.25 } else { 0.004 } {
                 a.0 = target;
             } else {
                 self.moving = true;

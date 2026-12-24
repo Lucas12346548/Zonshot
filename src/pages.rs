@@ -168,7 +168,7 @@ impl App {
             Page::Look => 0.5,
             _ => 0.78,
         };
-        let x = ui.anim(id("halo"), k, 900.0);
+        let x = ui.anim(id("halo"), k, 420.0);
         let a = pal().halo;
         p.glow(0, (w * x, -h * 0.06), w * 0.42, a);
         p.glow(1, (w * (1.32 - x * 0.75), h * 1.12), w * 0.38, a * 0.75);

@@ -50,6 +50,39 @@ mod count {
             System.dealloc(p, l)
         }
     }
+    static FRAMES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    static DRAW: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    /// Une ligne par seconde où quelque chose a été dessiné : images, temps moyen de préparation, processeur du processus.
+    pub fn frame(us: u64) {
+        use std::io::Write;
+        use std::sync::Mutex;
+        use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessTimes};
+        static LAST: Mutex<Option<(std::time::Instant, u64)>> = Mutex::new(None);
+        let Some(to) = std::env::var_os("ZONSHOT_IMAGES") else { return };
+        FRAMES.fetch_add(1, Relaxed);
+        DRAW.fetch_add(us, Relaxed);
+        let cpu = unsafe {
+            let (mut a, mut b, mut k, mut u) = Default::default();
+            let _ = GetProcessTimes(GetCurrentProcess(), &mut a, &mut b, &mut k, &mut u);
+            let f = |t: windows::Win32::Foundation::FILETIME| (t.dwHighDateTime as u64) << 32 | t.dwLowDateTime as u64;
+            (f(k) + f(u)) / 10
+        };
+        let mut l = LAST.lock().unwrap();
+        let now = std::time::Instant::now();
+        let Some((t, c)) = *l else {
+            *l = Some((now, cpu));
+            return;
+        };
+        let el = now.duration_since(t).as_micros() as u64;
+        if el >= 1_000_000 {
+            let n = FRAMES.swap(0, Relaxed);
+            let d = DRAW.swap(0, Relaxed);
+            if let Ok(mut f) = std::fs::OpenOptions::new().append(true).create(true).open(to) {
+                let _ = writeln!(f, "{:.1} img/s, dessin {} us, processeur {} % d'un coeur", n as f64 * 1e6 / el as f64, d / n.max(1), (cpu - c) * 100 / el);
+            }
+            *l = Some((now, cpu));
+        }
+    }
     #[global_allocator]
     static A: Counting = Counting;
     pub fn report(who: &str) {
@@ -100,6 +133,9 @@ static RESTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::n
 const WM_ORDER: u32 = WM_APP + 5;
 
 thread_local! {
+    /// Réveil de la prochaine image d'une animation, et s'il est armé.
+    static PACE: std::cell::Cell<Option<HANDLE>> = const { std::cell::Cell::new(None) };
+    static NEXT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
     static ORDERS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static CLOSING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -258,11 +294,46 @@ unsafe fn run() -> windows::core::Result<()> {
     SetTimer(Some(hwnd), TIMER_IDLE, 400, None);
 
     let mut m = MSG::default();
-    while GetMessageW(&mut m, None, 0, 0).0 > 0 {
-        let _ = TranslateMessage(&m);
-        DispatchMessageW(&m);
+    loop {
+        while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() {
+            if m.message == WM_QUIT {
+                return Ok(());
+            }
+            let _ = TranslateMessage(&m);
+            DispatchMessageW(&m);
+        }
+        // Endormi jusqu'au prochain message, ou jusqu'à la prochaine image d'une animation.
+        let next = PACE.get().filter(|_| NEXT.get());
+        let on = next.as_slice();
+        if MsgWaitForMultipleObjectsEx(Some(on), windows::Win32::System::Threading::INFINITE, QS_ALLINPUT, MWMO_INPUTAVAILABLE) == WAIT_OBJECT_0 && next.is_some() {
+            NEXT.set(false);
+            repaint(false);
+        }
     }
-    Ok(())
+}
+
+/// Une image toutes les 13 ms au plus vite. Sans cette limite, une animation suivait la fréquence de l'écran :
+/// sur un écran à 240 Hz, elle dessinait quatre fois trop d'images et occupait un cœur entier du processeur.
+const FRAME: std::time::Duration = std::time::Duration::from_micros(13_000);
+
+/// Demande l'image suivante d'une animation, à son heure.
+fn pace(h: HWND, start: std::time::Instant) {
+    use windows::Win32::System::Threading::*;
+    let left = FRAME.saturating_sub(start.elapsed());
+    unsafe {
+        if PACE.get().is_none() {
+            let fine = CreateWaitableTimerExW(None, None, CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS.0);
+            PACE.set(fine.or_else(|_| CreateWaitableTimerExW(None, None, 0, TIMER_ALL_ACCESS.0)).ok());
+        }
+        // Durée négative : à partir de maintenant, en dixièmes de microseconde.
+        let at = -(left.as_nanos() as i64 / 100).max(1);
+        match PACE.get() {
+            Some(t) if !left.is_zero() && SetWaitableTimer(t, &at, 0, None, None, false).is_ok() => NEXT.set(true),
+            _ => {
+                let _ = InvalidateRect(Some(h), None, false);
+            }
+        }
+    }
 }
 
 // ------------------------------------------------------------------ fenêtre
@@ -677,9 +748,6 @@ fn exec(c: Cmd) {
             let v: Vec<bool> = j.into_iter().map(|t| t.join().unwrap_or(false)).collect();
             worker::post(Msg::Ping([v[0], v[1], v[2]]));
         }),
-        Cmd::Tick(ms) => unsafe {
-            SetTimer(Some(h), TIMER_PLAY, ms.max(10), None);
-        },
         Cmd::WatchMemory => {
             read_update();
             unsafe {
@@ -1595,8 +1663,14 @@ extern "system" fn main_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
                 let mut ps = PAINTSTRUCT::default();
                 BeginPaint(h, &mut ps);
                 let _ = EndPaint(h, &ps);
-                if IsWindowVisible(h).as_bool() && with(|a| a.frame()) == Some(true) {
-                    let _ = InvalidateRect(Some(h), None, false);
+                if IsWindowVisible(h).as_bool() {
+                    let t0 = std::time::Instant::now();
+                    if with(|a| a.frame()) == Some(true) {
+                        pace(h, t0);
+                    }
+                    if let Some(ms) = with(|a| a.play_wait).flatten() {
+                        SetTimer(Some(h), TIMER_PLAY, ms.max(10), None);
+                    }
                 }
                 if !RESTING.load(std::sync::atomic::Ordering::Relaxed) || with(|a| a.ticking()) != Some(true) {
                     RESTING.store(true, std::sync::atomic::Ordering::Relaxed);

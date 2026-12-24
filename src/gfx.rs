@@ -72,6 +72,10 @@ pub struct Fonts {
     round: ID2D1StrokeStyle,
     family: PCWSTR,
     fmts: RefCell<HashMap<(u32, u32, Al, bool), IDWriteTextFormat>>,
+    /// Textes déjà mis en page. Les refaire à chaque image coûtait le plus gros du temps de dessin.
+    texts: RefCell<HashMap<u64, (IDWriteTextLayout, u32)>>,
+    sizes: RefCell<HashMap<u64, ((f32, f32), u32)>>,
+    frame: std::cell::Cell<u32>,
 }
 
 impl Fonts {
@@ -100,8 +104,49 @@ impl Fonts {
                 },
                 None,
             )?;
-            Ok(Fonts { d2d, dw, round, family: w!("Segoe UI"), fmts: Default::default() })
+            Ok(Fonts { d2d, dw, round, family: w!("Segoe UI"), fmts: Default::default(), texts: Default::default(), sizes: Default::default(), frame: Default::default() })
         }
+    }
+
+    /// Une image commence. De temps en temps, les textes qui ne sont plus affichés sont oubliés.
+    pub fn tick(&self) {
+        let now = self.frame.get().wrapping_add(1);
+        self.frame.set(now);
+        if now % 32 == 0 {
+            self.forget(48);
+        }
+    }
+
+    /// Oublie les textes absents des dernières images.
+    pub fn forget(&self, keep: u32) {
+        let now = self.frame.get();
+        self.texts.borrow_mut().retain(|_, t| now.wrapping_sub(t.1) <= keep);
+        self.sizes.borrow_mut().retain(|_, t| now.wrapping_sub(t.1) <= keep);
+        if keep == 0 {
+            self.texts.borrow_mut().shrink_to_fit();
+            self.sizes.borrow_mut().shrink_to_fit();
+        }
+    }
+
+    fn key(s: &str, size: f32, weight: u32, al: Al, w: f32, h: f32) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut k = std::collections::hash_map::DefaultHasher::new();
+        (s, size.to_bits(), weight, al, w.to_bits(), h.to_bits()).hash(&mut k);
+        k.finish()
+    }
+
+    /// Texte mis en page pour cette zone.
+    fn layout(&self, s: &str, size: f32, weight: u32, al: Al, wrap: bool, w: f32, h: f32) -> Result<IDWriteTextLayout> {
+        let key = Self::key(s, if wrap { -size } else { size }, weight, al, w, h);
+        let now = self.frame.get();
+        if let Some(t) = self.texts.borrow_mut().get_mut(&key) {
+            t.1 = now;
+            return Ok(t.0.clone());
+        }
+        let v: Vec<u16> = s.encode_utf16().collect();
+        let l = unsafe { self.dw.CreateTextLayout(&v, &self.format(size, weight, al, wrap)?, w.max(0.0), h.max(0.0))? };
+        self.texts.borrow_mut().insert(key, (l.clone(), now));
+        Ok(l)
     }
 
     fn format(&self, size: f32, weight: u32, al: Al, wrap: bool) -> Result<IDWriteTextFormat> {
@@ -179,6 +224,18 @@ impl Fonts {
     }
 
     pub fn measure(&self, s: &str, size: f32, weight: u32, wrap: Option<f32>) -> (f32, f32) {
+        let key = Self::key(s, size, weight, Al::L, wrap.unwrap_or(-1.0), 0.0);
+        let now = self.frame.get();
+        if let Some(t) = self.sizes.borrow_mut().get_mut(&key) {
+            t.1 = now;
+            return t.0;
+        }
+        let m = self.measure_now(s, size, weight, wrap);
+        self.sizes.borrow_mut().insert(key, (m, now));
+        m
+    }
+
+    fn measure_now(&self, s: &str, size: f32, weight: u32, wrap: Option<f32>) -> (f32, f32) {
         unsafe {
             let v: Vec<u16> = s.encode_utf16().collect();
             let go = || -> Result<(f32, f32)> {
@@ -326,6 +383,7 @@ pub struct P<'a> {
 
 impl<'a> P<'a> {
     pub fn new(kit: &Kit, f: &'a Fonts) -> P<'a> {
+        f.tick();
         P { rt: kit.rt.clone(), f, kit: kit.clone(), a: 1.0, round: Cell::new(1.0) }
     }
 
@@ -584,11 +642,11 @@ impl<'a> P<'a> {
     }
 
     pub fn text(&self, s: &str, b: R, size: f32, weight: u32, al: Al, c: C) {
-        if let Ok(f) = self.f.format(size, weight, al, false) {
-            let v: Vec<u16> = s.encode_utf16().collect();
-            unsafe {
-                self.rt.DrawText(&v, &f, &b.d2d(), self.solid(c), D2D1_DRAW_TEXT_OPTIONS_CLIP, DWRITE_MEASURING_MODE_NATURAL)
-            }
+        if s.is_empty() {
+            return;
+        }
+        if let Ok(l) = self.f.layout(s, size, weight, al, false, b.w, b.h) {
+            unsafe { self.rt.DrawTextLayout(Vector2 { X: b.x, Y: b.y }, &l, self.solid(c), D2D1_DRAW_TEXT_OPTIONS_CLIP) }
         }
     }
 
@@ -627,13 +685,8 @@ impl<'a> P<'a> {
     /// Paragraphe avec retour à la ligne. Renvoie sa hauteur.
     pub fn para(&self, s: &str, x: f32, y: f32, w: f32, size: f32, c: C) -> f32 {
         let h = self.f.measure(s, size, 400, Some(w)).1;
-        if let Ok(f) = self.f.format(size, 400, Al::L, true) {
-            let v: Vec<u16> = s.encode_utf16().collect();
-            unsafe {
-                self.rt.DrawText(
-                    &v, &f, &r(x, y, w, h + 4.0).d2d(), self.solid(c), D2D1_DRAW_TEXT_OPTIONS_NONE, DWRITE_MEASURING_MODE_NATURAL,
-                )
-            }
+        if let Ok(l) = self.f.layout(s, size, 400, Al::L, true, w, h + 4.0) {
+            unsafe { self.rt.DrawTextLayout(Vector2 { X: x, Y: y }, &l, self.solid(c), D2D1_DRAW_TEXT_OPTIONS_NONE) }
         }
         h
     }

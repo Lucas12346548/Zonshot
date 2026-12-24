@@ -1,9 +1,9 @@
-ZONSHOT 1.8.1
+ZONSHOT 1.8.2
 Capture d'écran légère pour Windows 10 et 11 (64 bits), écrite en Rust.
 
 
 INSTALLER
-Lance Zonshot-Installateur.exe et clique sur Installer.
+Lance le fichier qui finit par Installateur.exe et clique sur Installer.
 Windows demande ton accord si le dossier choisi est protégé, comme Program Files.
 Le programme n'a pas de signature payante. Windows peut afficher "Éditeur inconnu".
 
@@ -13,7 +13,7 @@ se met à jour et se relance. Les réglages, les liens et le classement sont gar
 Désinstaller : Paramètres de Windows, Applications, Zonshot.
 Les captures ne sont jamais supprimées.
 
-Sans installation : Zonshot.exe marche aussi tout seul.
+Sans installation : le fichier qui finit par sans-installation.exe marche tout seul.
 
 
 UTILISER
