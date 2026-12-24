@@ -95,7 +95,7 @@ try { $bip.PlayLooping(); 'Son de test : joué' } catch { "Son de test : $($_.Ex
 Regler ''
 Lancer
 $h = [W.U]::FindWindowW('ZonshotUi', [NullString]::Value); [void][W.U]::MoveWindow($h, 0, 0, 1020, 720, $true); [void][W.U]::SetForegroundWindow($h); Start-Sleep 1
-Clic 80 334; Start-Sleep 2; Photo '1-installer'
+Clic 80 316; Start-Sleep 2; Photo '1-installer'
 Clic 420 457
 Attendre 'installation' 120 { (Test-Path "$moteur\*\pret.txt") }
 Start-Sleep 3; Photo '2-pret'
