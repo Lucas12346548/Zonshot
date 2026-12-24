@@ -229,6 +229,8 @@ pub struct App {
     pub player_seek: Option<f64>,
     /// Volume du lecteur, de 0 à 100.
     pub player_vol: u32,
+    /// Son coupé dans le lecteur.
+    pub player_mute: bool,
     /// Écrans trouvés quand on choisit un fond d'écran : étiquette et identifiant.
     pub wall_screens: Vec<(String, String)>,
     /// Téléchargement de libmpv au premier lancement du lecteur : octets faits et total.
@@ -348,6 +350,7 @@ impl App {
             player_ui: Instant::now(),
             player_seek: None,
             player_vol: 100,
+            player_mute: false,
             wall_screens: Vec::new(),
             mpv_get: None,
             mpv_pending: None,
@@ -2504,66 +2507,53 @@ impl App {
     // ---------------------------------------------------------------- clavier
 
     /// Échap ferme ce qui est ouvert, sinon retire la sélection.
-    /// Le lecteur vidéo : la vidéo est dessinée par la carte graphique dans sa fenêtre fille, on ajoute la barre de contrôle.
+    /// Le lecteur vidéo : la vidéo est dessinée par la carte graphique dans sa fenêtre fille,
+    /// et par dessus flotte une barre de contrôle translucide, en verre.
     fn player_view(&mut self, ui: &mut Ui, p: &mut P, w: f32, h: f32) {
         let Some(pl) = &self.player else { return };
         let st = pl.state();
         let k = self.dpi / 96.0;
-        let barh = 66.0;
-        let va_h = (h - barh).max(0.0);
-        // Place la fenêtre fille de la vidéo, en pixels écran.
+        // Bande du bas réservée à la barre ; la vidéo occupe tout le reste.
+        let band = 92.0;
+        let va_h = (h - band).max(0.0);
         pl.place(windows::Win32::Foundation::RECT { left: 0, top: 0, right: self.size.0 as i32, bottom: (va_h * k).round() as i32 });
 
         let _ = ui.block(r(0.0, 0.0, w, h), id("player"));
         p.fill(r(0.0, 0.0, w, h), 0.0, rgb(0x05070d));
+        // Texte en niveaux de gris : le ClearType ne sait pas se poser sur la vidéo.
+        p.gray_text(true);
         if st.failed {
             p.text("Lecture impossible. Le fichier est peut-être abîmé, protégé ou illisible.", r(0.0, 0.0, w, va_h), 16.0, 600, Al::M, warn());
         }
 
-        let bar = r(0.0, h - barh, w, barh);
-        p.fill(bar, 0.0, rgba(0x0b1020, 0.97));
-        let pad = 20.0;
+        let cur = self.player_seek.unwrap_or(st.pos).max(0.0);
+        let dur = st.dur.max(cur);
         let mut toggle = false;
         let mut seek = None;
         let mut close = false;
         let mut full = false;
 
-        let pb = r(pad, bar.y + 13.0, 40.0, 40.0);
-        if ui.icon_button(p, id("pl-play"), pb, if st.playing { Ic::Pause } else { Ic::Play }, fg(), false) {
-            toggle = true;
-        }
-        let cur = self.player_seek.unwrap_or(st.pos).max(0.0);
-        let dur = st.dur.max(cur);
-        let tw = 54.0;
-        p.text(&crate::clips::clock(cur.round() as u64), r(pb.right() + 10.0, bar.y, tw, barh), 13.0, 600, Al::M, soft());
-        let right = bar.right() - pad;
-        let cb = r(right - 40.0, bar.y + 13.0, 40.0, 40.0);
-        if ui.icon_button(p, id("pl-close"), cb, Ic::Close, fg(), false) {
-            close = true;
-        }
-        let fb = r(cb.x - 44.0, bar.y + 13.0, 40.0, 40.0);
-        if ui.icon_button(p, id("pl-full"), fb, if self.maximized { Ic::Restore } else { Ic::Max }, fg(), false) {
-            full = true;
-        }
-        // Volume
-        let vol = r(fb.x - 120.0, bar.y + barh / 2.0 - 4.0, 108.0, 8.0);
-        if let Some(n) = ui.slider(p, id("pl-vol"), vol, self.player_vol, 0, 100) {
-            self.player_vol = n;
-            if let Some(pl) = &self.player {
-                pl.volume(n as f32 / 100.0);
-            }
-        }
-        // Total à gauche du volume
-        p.text(&crate::clips::clock(dur.round() as u64), r(vol.x - tw - 14.0, bar.y, tw, barh), 13.0, 600, Al::M, soft());
-        // Barre d'avancement, entre le temps et le total
-        let tx = pb.right() + 10.0 + tw + 8.0;
-        let track = r(tx, bar.y + barh / 2.0 - 3.0, (vol.x - tw - 22.0) - tx, 6.0);
-        if track.w > 20.0 {
-            let q = ui.zone(track.grow(8.0), id("pl-seek"), true);
+        // La pastille en verre, flottante, avec une marge et une ombre douce.
+        let mg = 16.0;
+        let ph = 68.0;
+        let pill = r(mg, h - ph - 14.0, w - mg * 2.0, ph);
+        p.shadow(pill, 20.0, 15.0, 0.55);
+        p.fill(pill, 20.0, rgba(0x0f172a, 0.60));
+        // Un liseré et un reflet clair en haut donnent l'effet verre.
+        p.stroke(pill, 20.0, 1.0, rgba(0xffffff, 0.10));
+        p.fill(r(pill.x + 18.0, pill.y + 1.5, pill.w - 36.0, 1.0), 0.5, rgba(0xffffff, 0.16));
+        let pad = 20.0;
+
+        // Ligne 1 : barre d'avancement sur toute la largeur.
+        let track = r(pill.x + pad, pill.y + 17.0, pill.w - pad * 2.0, 6.0);
+        {
+            let q = ui.zone(track.grow(10.0), id("pl-seek"), true);
             let frac = if dur > 0.0 { (cur / dur).clamp(0.0, 1.0) as f32 } else { 0.0 };
-            p.fill(track, 3.0, veil(0.18));
-            p.fill(r(track.x, track.y, track.w * frac, track.h), 3.0, accent());
-            p.circle((track.x + track.w * frac, track.y + 3.0), 7.0, None, fg());
+            p.fill(track, 3.0, rgba(0xffffff, 0.16));
+            p.fill(r(track.x, track.y, track.w * frac, track.h), 3.0, rgb(0x1a6bff));
+            let knob = (track.x + track.w * frac, track.y + 3.0);
+            p.circle(knob, 7.5, None, white());
+            p.circle(knob, 11.0, Some(2.0), rgba(0x1a6bff, 0.35));
             if q.down {
                 self.player_seek = Some(((ui.mouse.0 - track.x) / track.w).clamp(0.0, 1.0) as f64 * dur);
                 ui.moving = true;
@@ -2571,13 +2561,60 @@ impl App {
                 seek = Some(s);
             }
         }
+
+        // Ligne 2 : commandes.
+        let row = pill.y + 34.0;
+        let bs = 34.0;
+        // Lecture / pause, à gauche.
+        let pb = r(pill.x + pad - 6.0, row, bs, bs);
+        if ui.icon_button(p, id("pl-play"), pb, if st.playing { Ic::Pause } else { Ic::Play }, fg(), false) {
+            toggle = true;
+        }
+        // Temps écoulé en blanc, total en gris.
+        let el = crate::clips::clock(cur.round() as u64);
+        p.text(&el, r(pb.right() + 10.0, row, 52.0, bs), 13.0, 700, Al::L, white());
+        p.text(&format!("/ {}", crate::clips::clock(dur.round() as u64)), r(pb.right() + 10.0 + 52.0, row, 70.0, bs), 13.0, 500, Al::L, soft());
+
+        // À droite, de droite à gauche : fermer, plein écran, réglette du son, haut-parleur.
+        let mut rx = pill.right() - pad;
+        rx -= bs;
+        let cb = r(rx, row, bs, bs);
+        if ui.icon_button(p, id("pl-close"), cb, Ic::Close, fg(), false) {
+            close = true;
+        }
+        rx -= bs + 4.0;
+        let fb = r(rx, row, bs, bs);
+        if ui.icon_button(p, id("pl-full"), fb, if self.maximized { Ic::Collapse } else { Ic::Expand }, fg(), false) {
+            full = true;
+        }
+        rx -= 16.0;
+        let volw = 90.0;
+        rx -= volw;
+        let vol = r(rx, row + bs / 2.0 - 4.0, volw, 8.0);
+        let shown = if self.player_mute { 0 } else { self.player_vol };
+        if let Some(n) = ui.slider(p, id("pl-vol"), vol, shown, 0, 100) {
+            self.player_vol = n;
+            self.player_mute = n == 0;
+            if let Some(pl) = &self.player {
+                pl.mute(self.player_mute);
+                pl.volume(n as f32 / 100.0);
+            }
+        }
+        rx -= bs + 2.0;
+        let sb = r(rx, row, bs, bs);
+        if ui.icon_button(p, id("pl-mute"), sb, if self.player_mute || self.player_vol == 0 { Ic::Mute } else { Ic::Sound }, fg(), false) {
+            self.player_mute = !self.player_mute;
+            if let Some(pl) = &self.player {
+                pl.mute(self.player_mute);
+            }
+        }
+
         if ui.key(0x1B, 0) {
             close = true;
         }
         if ui.key(0x20, 0) {
             toggle = true;
         }
-
         if toggle {
             if let Some(pl) = &self.player {
                 pl.toggle();

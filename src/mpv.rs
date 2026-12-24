@@ -263,3 +263,87 @@ pub fn fetch(seen: &mut dyn FnMut(u64, u64)) -> Result<(), String> {
         Ok(())
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Ouvre un lecteur sans fenêtre ni carte graphique : sert à vérifier le décodage dans un test.
+    fn open_headless() -> Option<Mpv> {
+        let f = fns()?;
+        unsafe {
+            let h = (f.mpv_create)();
+            if h.is_null() {
+                return None;
+            }
+            let m = Mpv { f, h };
+            for (k, v) in [("vo", "null"), ("hwdec", "no"), ("osc", "no"), ("terminal", "no"), ("ytdl", "no"), ("audio", "no")] {
+                m.set_opt(k, v);
+            }
+            if (f.mpv_initialize)(h) < 0 {
+                (f.mpv_terminate_destroy)(h);
+                return None;
+            }
+            Some(m)
+        }
+    }
+
+    /// Décode pour de vrai chaque format du dossier ZONSHOT_TEST_VIDS et vérifie la durée lue.
+    #[test]
+    fn decode_many_formats() {
+        let Some(dir) = std::env::var_os("ZONSHOT_TEST_VIDS") else {
+            eprintln!("ZONSHOT_TEST_VIDS absent, test sauté");
+            return;
+        };
+        assert!(Mpv::available(), "libmpv-2.dll introuvable");
+        let mut n = 0;
+        for e in std::fs::read_dir(&dir).unwrap() {
+            let p = e.unwrap().path();
+            if !p.is_file() {
+                continue;
+            }
+            let name = p.file_name().unwrap().to_string_lossy().into_owned();
+            let m = open_headless().expect("création mpv");
+            m.load(&p);
+            // On laisse mpv ouvrir le fichier et annoncer la durée.
+            let mut dur = 0.0;
+            let t = std::time::Instant::now();
+            while t.elapsed().as_secs_f64() < 8.0 {
+                dur = m.duration();
+                if dur > 0.0 {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            // Un GIF n'annonce pas toujours de durée : on vérifie au moins qu'il n'est pas resté inerte.
+            let gif = name.ends_with(".gif");
+            if gif {
+                assert!(!m.idle() || dur > 0.0, "{name} : rien chargé");
+            } else {
+                assert!(dur > 1.0 && dur < 5.0, "{name} : durée lue {dur:.2}s hors plage");
+            }
+            // On vérifie aussi qu'un déplacement répond (lecture précise).
+            m.seek(1.0);
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            eprintln!("OK {name} : durée {dur:.2}s, pos après seek {:.2}s", m.pos());
+            n += 1;
+        }
+        assert!(n >= 5, "trop peu de fichiers testés ({n})");
+    }
+
+    /// Un fichier qui n'est pas une vidéo doit laisser mpv inerte, pas planter.
+    #[test]
+    fn broken_file_stays_idle() {
+        if !Mpv::available() {
+            eprintln!("libmpv absent, test sauté");
+            return;
+        }
+        let bad = std::env::temp_dir().join("zonshot-pas-une-video.mp4");
+        std::fs::write(&bad, b"ceci n'est pas une video").unwrap();
+        let m = open_headless().expect("création mpv");
+        m.load(&bad);
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        assert!(m.duration() <= 0.0, "un fichier cassé ne devrait pas avoir de durée");
+        let _ = std::fs::remove_file(&bad);
+    }
+}

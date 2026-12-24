@@ -346,6 +346,12 @@ unsafe fn run() -> windows::core::Result<()> {
     drop::attach(hwnd, dragged);
     worker::spawn(drop::clean_temp);
     after();
+    // Essais : ouvre tout de suite le lecteur sur une vidéo, pour la capture d'écran.
+    #[cfg(feature = "e2e")]
+    if let Some(p) = std::env::var_os("ZONSHOT_AUTOPLAY") {
+        with(|a| a.welcome = None);
+        video(clips::Do::Play(std::path::PathBuf::from(p)));
+    }
     link::post_core(link::CORE_READY, hwnd.0 as usize);
     SetTimer(Some(hwnd), TIMER_IDLE, 400, None);
 
@@ -1148,7 +1154,11 @@ const NO_WINDOW: u32 = 0x0800_0000;
 
 /// Ouvre le lecteur intégré sur une vidéo. Si libmpv refuse quand même, on passe au lecteur de Windows.
 fn open_player(h: HWND, p: std::path::PathBuf) {
-    let area = windows::Win32::Foundation::RECT { left: 0, top: 0, right: 320, bottom: 180 };
+    // On ouvre la vidéo déjà à la taille de la fenêtre, pour éviter une première image minuscule.
+    let mut area = windows::Win32::Foundation::RECT::default();
+    unsafe {
+        let _ = GetClientRect(h, &mut area);
+    }
     match player::Player::open(h, &p, area) {
         Some(pl) => {
             with(|a| {

@@ -1,5 +1,10 @@
 # Changements
 
+## Version 1.11.1
+1. Nouvelle barre du lecteur vidéo, flottante et translucide, posée sur la vidéo.
+2. Icônes nettes pour le son (avec sourdine d'un clic), le plein écran et fermer.
+3. Barre d'avancement pleine largeur et temps écoulé sur total.
+
 ## Version 1.11.0
 1. Nouveau moteur pour le lecteur vidéo. Il lit tous les formats courants (MP4, MKV, WebM, MOV, AVI, WMV, FLV, TS, GIF et d'autres) sans rien installer sur Windows.
 2. Fini l'écran noir sur les vidéos que Windows ne savait pas lire. En cas de fichier illisible, un message clair s'affiche au lieu du noir.
