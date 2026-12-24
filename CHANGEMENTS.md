@@ -1,7 +1,7 @@
 # Changements
 
 ## Version 1.10.1
-1. Processeur : la fenêtre redessine seulement ce qui change. Mesuré sur un Windows sans carte graphique, la souris sur la galerie passe de 54 % à 19 % d'un cœur, les menus de 55 % à 29 %.
+1. Processeur : la fenêtre redessine seulement ce qui change. Mesuré sur un Windows sans carte graphique, la souris sur la galerie passe de 54 % à 19 % d'un cœur, les menus de 55 % à 40 % ou moins.
 2. RAM pendant un GIF : 24 Mo avant, 18 Mo maintenant, sur le même essai. Le GIF est lu par petites bandes, sans copie complète en mémoire.
 3. Une souris de jeu à 1000 Hz ne fait plus travailler la fenêtre à chaque position.
 
