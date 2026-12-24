@@ -1,5 +1,8 @@
 # Changements
 
+## Version 1.12.3
+1. Animations repensées. Un mouvement de ressort qui accélère puis freine en douceur, fluide et sans à-coups, pour une impression plus moderne partout dans l'appli.
+
 ## Version 1.12.2
 1. Miniatures des vidéos réparées. Elles s'affichent maintenant pour tous les formats (MKV, AVI, MOV et les autres), comme dans l'explorateur Windows, et pas seulement pour les MP4.
 
