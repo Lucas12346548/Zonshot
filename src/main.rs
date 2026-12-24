@@ -22,6 +22,7 @@ mod obs;
 mod pages;
 mod link;
 mod panels;
+mod reel;
 mod resident;
 mod store;
 mod screens;
@@ -143,6 +144,8 @@ thread_local! {
     /// Réveil de la prochaine image d'une animation, et s'il est armé.
     static PACE: std::cell::Cell<Option<HANDLE>> = const { std::cell::Cell::new(None) };
     static NEXT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Début du dernier dessin.
+    static DRAWN: std::cell::Cell<Option<std::time::Instant>> = const { std::cell::Cell::new(None) };
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
     static ORDERS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
     static CLOSING: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
@@ -1932,6 +1935,11 @@ fn frame_size(h: HWND) -> i32 {
 
 extern "system" fn main_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
+        // Moments où Windows a pu perdre l'image affichée : elle est refaite en entier.
+        if matches!(m, WM_ACTIVATE | WM_SHOWWINDOW | WM_SIZE | WM_DISPLAYCHANGE | WM_DWMCOMPOSITIONCHANGED | WM_POWERBROADCAST) {
+            with(|a| a.redraw_all());
+            let _ = InvalidateRect(Some(h), None, false);
+        }
         match m {
             WM_NCCALCSIZE if wp.0 != 0 => {
                 // La barre de titre fait partie de notre dessin. Les bords restent gérés par Windows.
@@ -1970,6 +1978,7 @@ extern "system" fn main_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
                 let _ = EndPaint(h, &ps);
                 if IsWindowVisible(h).as_bool() {
                     let t0 = std::time::Instant::now();
+                    DRAWN.set(Some(t0));
                     if with(|a| a.frame()) == Some(true) {
                         pace(h, t0);
                     }
@@ -2037,8 +2046,9 @@ extern "system" fn main_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
                     a.ui.hot = hot;
                     c
                 });
-                if need == Some(true) {
-                    let _ = InvalidateRect(Some(h), None, false);
+                // Une souris de jeu envoie jusqu'à 1000 positions par seconde : une image en suit plusieurs.
+                if need == Some(true) && !NEXT.get() {
+                    pace(h, DRAWN.get().unwrap_or_else(std::time::Instant::now));
                 }
                 return LRESULT(0);
             }

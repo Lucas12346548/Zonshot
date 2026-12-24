@@ -1,7 +1,6 @@
 //! GIF animés : écriture image par image pendant le film, et lecture dans la visionneuse.
 //!
 //! Rien n'est gardé en mémoire à part la dernière image : la durée du film ne change pas la RAM.
-use crate::imaging::Pixels;
 use std::io::{BufReader, Write};
 use std::path::Path;
 
@@ -252,13 +251,26 @@ pub fn moves(p: &Path) -> bool {
     (0..2).all(|_| matches!(d.next_frame_info(), Ok(Some(_))))
 }
 
-/// Lit un GIF image par image. Seule l'image affichée est en mémoire.
+/// Là où le GIF se dessine. Une zone : gauche, haut, largeur, hauteur.
+pub trait Sheet {
+    fn begin(&mut self) {}
+    fn clear(&mut self, at: [u32; 4]);
+    fn save(&mut self, at: [u32; 4]);
+    fn restore(&mut self, at: [u32; 4]);
+    /// Nombre de lignes acceptées à la fois.
+    fn lines(&self) -> usize;
+    /// Pixels bleu, vert, rouge, opacité. Un pixel transparent laisse voir l'image précédente.
+    fn rows(&mut self, at: [u32; 4], px: &[u8]);
+    fn end(&mut self) {}
+}
+
+/// Lit un GIF par bandes de quelques lignes : aucune image entière n'est en mémoire.
 pub struct Player {
     path: std::path::PathBuf,
     dec: Dec,
-    /// Image affichée, prête à dessiner.
-    pub view: Pixels,
-    undo: Option<(gif::DisposalMethod, [usize; 4], Vec<u8>)>,
+    pub w: u32,
+    pub h: u32,
+    undo: Option<(gif::DisposalMethod, [u32; 4])>,
     next: std::time::Instant,
     bad: u8,
 }
@@ -273,8 +285,7 @@ impl Player {
         if w == 0 || h == 0 || w as u64 * h as u64 > 8_000_000 {
             return None;
         }
-        let view = Pixels { w, h, px: vec![0; w as usize * h as usize * 4] };
-        Some(Player { path: p.to_path_buf(), dec, view, undo: None, next: std::time::Instant::now(), bad: 0 })
+        Some(Player { path: p.to_path_buf(), dec, w, h, undo: None, next: std::time::Instant::now(), bad: 0 })
     }
 
     /// Attente avant l'image suivante, en ms.
@@ -282,54 +293,85 @@ impl Player {
         self.next.saturating_duration_since(std::time::Instant::now()).as_millis() as u32
     }
 
-    /// Passe à l'image suivante si c'est le moment. `true` si `view` a changé.
-    pub fn step(&mut self) -> bool {
+    /// Passe à l'image suivante si c'est le moment. `true` si `on` a changé.
+    pub fn step(&mut self, on: &mut impl Sheet) -> bool {
         if self.wait() > 0 || self.bad > 1 {
             return false;
         }
-        let stride = self.view.w as usize * 4;
-        if let Some((how, [l, t, w, h], old)) = self.undo.take() {
-            for y in 0..h {
-                let d = &mut self.view.px[(t + y) * stride + l * 4..][..w * 4];
-                match how {
-                    gif::DisposalMethod::Previous => d.copy_from_slice(&old[y * w * 4..][..w * 4]),
-                    _ => d.fill(0),
-                }
+        // Fin, ou fichier abîmé : on repart du début, mais pas sans fin sur un fichier illisible.
+        let mut fresh = false;
+        while !matches!(self.dec.next_frame_info(), Ok(Some(_))) {
+            self.bad += 1;
+            if self.bad > 1 {
+                return false;
             }
+            let Some(d) = open(&self.path, false) else { return false };
+            self.dec = d;
+            fresh = true;
         }
-        let f = match self.dec.read_next_frame() {
-            Ok(Some(f)) => f,
-            _ => {
-                // Fin, ou fichier abîmé : on repart du début, mais pas sans fin sur un fichier illisible.
-                self.bad += 1;
-                let Some(d) = open(&self.path, false) else { return false };
-                self.dec = d;
-                self.view.px.fill(0);
-                return self.step();
+        let Some(f) = self.dec.current_frame_info() else { return false };
+        let (left, top) = ((f.left as u32).min(self.w), (f.top as u32).min(self.h));
+        let (fw, fh) = (f.width as usize, f.height as usize);
+        let at = [left, top, (fw as u32).min(self.w - left), (fh as u32).min(self.h - top)];
+        let (dispose, delay, mixed) = (f.dispose, f.delay, f.interlaced);
+        let seen = at[2] > 0 && at[3] > 0;
+
+        on.begin();
+        if fresh {
+            self.undo = None;
+            on.clear([0, 0, self.w, self.h]);
+        }
+        match self.undo.take() {
+            Some((gif::DisposalMethod::Previous, at)) => on.restore(at),
+            Some((_, at)) => on.clear(at),
+            None => {}
+        }
+        if seen && matches!(dispose, gif::DisposalMethod::Previous | gif::DisposalMethod::Background) {
+            if dispose == gif::DisposalMethod::Previous {
+                on.save(at);
             }
-        };
-        self.bad = 0;
-        let (l, t) = ((f.left as usize).min(self.view.w as usize), (f.top as usize).min(self.view.h as usize));
-        let (w, h) = ((f.width as usize).min(self.view.w as usize - l), (f.height as usize).min(self.view.h as usize - t));
-        let cell = |y: usize| (t + y) * stride + l * 4;
-        self.undo = match f.dispose {
-            gif::DisposalMethod::Previous => {
-                let old = (0..h).flat_map(|y| &self.view.px[cell(y)..][..w * 4]).copied().collect();
-                Some((f.dispose, [l, t, w, h], old))
-            }
-            gif::DisposalMethod::Background => Some((f.dispose, [l, t, w, h], Vec::new())),
-            _ => None,
-        };
-        for (y, line) in f.buffer.chunks_exact(f.width as usize * 4).take(h).enumerate() {
-            let d = &mut self.view.px[cell(y)..][..w * 4];
-            for (o, c) in d.chunks_exact_mut(4).zip(line.chunks_exact(4)) {
-                if c[3] != 0 {
-                    o.copy_from_slice(&[c[2], c[1], c[0], 255]);
+            self.undo = Some((dispose, at));
+        }
+        // Un GIF entrelacé donne ses lignes dans le désordre : lui seul est lu en entier.
+        let step = if mixed { fh } else { on.lines().min(fh) };
+        let (n, w) = (on.lines(), at[2] as usize);
+        let mut buf = vec![0u8; fw * step * 4];
+        let mut y = 0;
+        let mut ok = true;
+        while ok && y < fh && fw > 0 {
+            let h = step.min(fh - y);
+            let part = &mut buf[..fw * h * 4];
+            ok = if mixed { self.dec.read_into_buffer(part).is_ok() } else { matches!(self.dec.fill_buffer(part), Ok(true)) };
+            if ok && seen {
+                for i in 0..fw * h {
+                    let c = &mut part[i * 4..i * 4 + 4];
+                    if c[3] == 0 {
+                        c.fill(0);
+                    } else {
+                        c.swap(0, 2);
+                    }
+                }
+                if w < fw {
+                    (0..h).for_each(|l| part.copy_within(l * fw * 4..(l * fw + w) * 4, l * w * 4));
+                }
+                for (i, b) in part[..w * h * 4].chunks(w * n * 4).enumerate() {
+                    let t = (y + i * n) as u32;
+                    if t < at[3] {
+                        let h = ((b.len() / 4 / w) as u32).min(at[3] - t);
+                        on.rows([left, top + t, at[2], h], &b[..w * h as usize * 4]);
+                    }
                 }
             }
+            y += h;
+        }
+        on.end();
+        if ok {
+            self.bad = 0;
+        } else {
+            self.bad += 1;
         }
         // Comme les navigateurs : une durée absente vaut 100 ms.
-        let ms = if f.delay < 2 { 100 } else { f.delay as u64 * 10 };
+        let ms = if delay < 2 { 100 } else { delay as u64 * 10 };
         self.next = std::time::Instant::now() + std::time::Duration::from_millis(ms);
         true
     }
@@ -338,6 +380,48 @@ impl Player {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Feuille en mémoire, pour comparer.
+    struct Mem(usize, Vec<u8>, Vec<u8>);
+    impl Mem {
+        fn new(pl: &Player) -> Mem {
+            Mem(pl.w as usize, vec![0; (pl.w * pl.h * 4) as usize], Vec::new())
+        }
+        fn each(&mut self, [x, y, w, h]: [u32; 4], mut f: impl FnMut(usize, &mut [u8])) {
+            for l in 0..h as usize {
+                let i = ((y as usize + l) * self.0 + x as usize) * 4;
+                f(l * w as usize * 4, &mut self.1[i..i + w as usize * 4]);
+            }
+        }
+    }
+    impl Sheet for Mem {
+        fn clear(&mut self, at: [u32; 4]) {
+            self.each(at, |_, d| d.fill(0));
+        }
+        fn save(&mut self, at: [u32; 4]) {
+            let mut v = Vec::new();
+            self.each(at, |_, d| v.extend_from_slice(d));
+            self.2 = v;
+        }
+        fn restore(&mut self, at: [u32; 4]) {
+            let v = std::mem::take(&mut self.2);
+            self.each(at, |i, d| d.copy_from_slice(&v[i..i + d.len()]));
+        }
+        fn lines(&self) -> usize {
+            7
+        }
+        fn rows(&mut self, at: [u32; 4], px: &[u8]) {
+            assert_eq!(px.len(), (at[2] * at[3] * 4) as usize);
+            self.each(at, |i, d| {
+                let n = d.len();
+                for (o, c) in d.chunks_exact_mut(4).zip(px[i..i + n].chunks_exact(4)) {
+                    if c[3] != 0 {
+                        o.copy_from_slice(c);
+                    }
+                }
+            });
+        }
+    }
 
     fn dir() -> std::path::PathBuf {
         let d = std::env::temp_dir().join(format!("zg{}", std::process::id()));
@@ -366,12 +450,51 @@ mod tests {
         assert!(moves(&p));
         assert_eq!(crate::format::dims(&p), Some((w as u32, h as u32)));
         let mut pl = Player::open(&p).unwrap();
+        let mut on = Mem::new(&pl);
         for n in (0..10).chain(0..3) {
             pl.next = std::time::Instant::now();
-            assert!(pl.step());
+            assert!(pl.step(&mut on));
             assert!((90..=100).contains(&pl.wait()));
-            let got: Vec<u32> = pl.view.px.chunks(4).map(|c| (c[2] as u32) << 16 | (c[1] as u32) << 8 | c[0] as u32).collect();
+            let got: Vec<u32> = on.1.chunks(4).map(|c| (c[2] as u32) << 16 | (c[1] as u32) << 8 | c[0] as u32).collect();
             assert!(got == scene(n), "image {n}");
+        }
+        std::fs::remove_file(p).unwrap();
+    }
+
+    /// Zones effacées, zones rendues, et lignes dans le désordre.
+    #[test]
+    fn every_kind_of_frame() {
+        let p = dir().join("sortes.gif");
+        for mixed in [false, true] {
+            let mut e = gif::Encoder::new(std::fs::File::create(&p).unwrap(), 40, 30, &[9, 9, 9, 200, 0, 0, 0, 200, 0, 0, 0, 200]).unwrap();
+            let mut put = |x, y, w: u16, h: u16, dispose, c: &dyn Fn(usize) -> u8| {
+                let mut b: Vec<u8> = (0..h as usize).flat_map(|l| vec![c(l); w as usize]).collect();
+                if mixed {
+                    let order = (0..h as usize).step_by(8).chain((4..h as usize).step_by(8)).chain((2..h as usize).step_by(4)).chain((1..h as usize).step_by(2));
+                    b = order.flat_map(|l| vec![c(l); w as usize]).collect();
+                }
+                e.write_frame(&gif::Frame { left: x, top: y, width: w, height: h, dispose, interlaced: mixed, delay: 5, buffer: b.into(), ..Default::default() }).unwrap();
+            };
+            put(0, 0, 40, 30, gif::DisposalMethod::Keep, &|l| (l % 3) as u8);
+            put(5, 5, 10, 20, gif::DisposalMethod::Previous, &|_| 3);
+            put(20, 3, 10, 10, gif::DisposalMethod::Background, &|_| 1);
+            put(0, 0, 1, 1, gif::DisposalMethod::Keep, &|_| 0);
+            drop(e);
+            let mut pl = Player::open(&p).unwrap();
+            let mut on = Mem::new(&pl);
+            let at = |on: &Mem, x: usize, y: usize| { let i = (y * 40 + x) * 4; [on.1[i + 2], on.1[i + 1], on.1[i], on.1[i + 3]] };
+            let mut go = |on: &mut Mem| { pl.next = std::time::Instant::now(); assert!(pl.step(on)) };
+            let line = |y: usize| [[9, 9, 9, 255], [200, 0, 0, 255], [0, 200, 0, 255]][y % 3];
+            for tour in 0..2 {
+                go(&mut on);
+                assert!((0..30).all(|y| at(&on, 7, y) == line(y) && at(&on, 39, y) == line(y)), "{mixed} {tour}");
+                go(&mut on);
+                assert_eq!((at(&on, 7, 10), at(&on, 4, 10)), ([0, 0, 200, 255], line(10)));
+                go(&mut on);
+                assert_eq!((at(&on, 7, 10), at(&on, 7, 24), at(&on, 25, 5)), (line(10), line(24), [200, 0, 0, 255]));
+                go(&mut on);
+                assert_eq!((at(&on, 25, 5), at(&on, 25, 14)), ([0; 4], line(14)));
+            }
         }
         std::fs::remove_file(p).unwrap();
     }
@@ -390,10 +513,11 @@ mod tests {
         (0..5).for_each(|n| f.add(&scene(n), n as u64 * 66).unwrap());
         f.finish(400).unwrap();
         let mut pl = Player::open(&p).unwrap();
+        let mut on = Mem::new(&pl);
         for n in 0..5 {
             pl.next = std::time::Instant::now();
-            pl.step();
-            let e: u64 = pl.view.px.chunks(4).zip(scene(n)).map(|(c, s)| (c[2].abs_diff((s >> 16) as u8) as u64) + (c[1].abs_diff((s >> 8) as u8) as u64) + (c[0].abs_diff(s as u8) as u64)).sum();
+            pl.step(&mut on);
+            let e: u64 = on.1.chunks(4).zip(scene(n)).map(|(c, s)| (c[2].abs_diff((s >> 16) as u8) as u64) + (c[1].abs_diff((s >> 8) as u8) as u64) + (c[0].abs_diff(s as u8) as u64)).sum();
             let mean = e as f64 / (w * h * 3) as f64;
             assert!(mean < 9.0, "écart moyen {mean}");
         }
@@ -415,9 +539,10 @@ mod tests {
             if rnd(4) == 0 { b.truncate(rnd(b.len())) }
             std::fs::write(&p, &b).unwrap();
             if let Some(mut pl) = Player::open(&p) {
+                let mut on = Mem::new(&pl);
                 for _ in 0..12 {
                     pl.next = std::time::Instant::now();
-                    pl.step();
+                    pl.step(&mut on);
                 }
             }
         }

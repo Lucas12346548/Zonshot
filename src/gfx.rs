@@ -41,6 +41,10 @@ impl R {
         let (x, y) = (self.x.max(o.x), self.y.max(o.y));
         r(x, y, (self.right().min(o.right()) - x).max(0.0), (self.bottom().min(o.bottom()) - y).max(0.0))
     }
+    pub fn union(&self, o: &R) -> R {
+        let (x, y) = (self.x.min(o.x), self.y.min(o.y));
+        r(x, y, self.right().max(o.right()) - x, self.bottom().max(o.bottom()) - y)
+    }
     pub fn dy(&self, d: f32) -> R {
         r(self.x, self.y + d, self.w, self.h)
     }
@@ -51,7 +55,7 @@ impl R {
         let f = |a: f32, b: f32| a + (b - a) * t;
         r(f(self.x, o.x), f(self.y, o.y), f(self.w, o.w), f(self.h, o.h))
     }
-    fn d2d(&self) -> D2D_RECT_F {
+    pub fn d2d(&self) -> D2D_RECT_F {
         D2D_RECT_F { left: self.x, top: self.y, right: self.right(), bottom: self.bottom() }
     }
 }
@@ -257,7 +261,8 @@ pub fn window_target(f: &Fonts, hwnd: HWND, w: u32, h: u32, dpi: f32) -> Result<
             &D2D1_HWND_RENDER_TARGET_PROPERTIES {
                 hwnd,
                 pixelSize: D2D_SIZE_U { width: w, height: h },
-                presentOptions: D2D1_PRESENT_OPTIONS_NONE,
+                // L'image précédente est gardée : seules les zones qui changent sont redessinées.
+                presentOptions: D2D1_PRESENT_OPTIONS_RETAIN_CONTENTS,
             },
         )
     }
@@ -288,6 +293,16 @@ pub fn dc_target(f: &Fonts, dpi: f32) -> Result<ID2D1DCRenderTarget> {
     }
 }
 
+/// Légère diagonale, comme sur le logo.
+fn stretch(g: &ID2D1LinearGradientBrush, b: R, a: f32) {
+    let ((cx, cy), (dx, dy)) = (b.mid(), (b.w * 0.5, b.h * 0.35));
+    unsafe {
+        g.SetStartPoint(Vector2 { X: cx - dx, Y: cy - dy });
+        g.SetEndPoint(Vector2 { X: cx + dx, Y: cy + dy });
+        g.SetOpacity(a);
+    }
+}
+
 /// Pinceaux créés une seule fois par cible, puis réutilisés pour chaque élément et chaque image.
 #[derive(Clone)]
 pub struct Kit {
@@ -295,7 +310,7 @@ pub struct Kit {
     solid: ID2D1SolidColorBrush,
     grad: ID2D1LinearGradientBrush,
     /// Lueurs du fond, créées par la fenêtre principale seulement.
-    glow: [Option<ID2D1Bitmap>; 2],
+    pub glow: [Option<ID2D1Bitmap>; 2],
 }
 
 impl Kit {
@@ -313,6 +328,12 @@ impl Kit {
             let stops = rt.CreateGradientStopCollection(&[g(0.0, c[0]), g(0.55, c[1]), g(1.0, c[2])], D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
             rt.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default(), None, &stops)
         }
+    }
+
+    /// Pinceau dégradé étendu sur `b`.
+    fn grad_on(&self, b: R, a: f32) -> &ID2D1LinearGradientBrush {
+        stretch(&self.grad, b, a);
+        &self.grad
     }
 
     /// Reprend les couleurs de la palette active.
@@ -371,8 +392,12 @@ impl Drop for Canvas {
     }
 }
 
+include!("tape.rs");
+
 pub struct P<'a> {
-    pub rt: ID2D1RenderTarget,
+    rt: ID2D1RenderTarget,
+    /// Fenêtre principale : les dessins sont notés, puis comparés à l'image précédente.
+    tape: Option<&'a Tape>,
     pub f: &'a Fonts,
     kit: Kit,
     /// Opacité appliquée à tout ce qui suit.
@@ -384,7 +409,28 @@ pub struct P<'a> {
 impl<'a> P<'a> {
     pub fn new(kit: &Kit, f: &'a Fonts) -> P<'a> {
         f.tick();
-        P { rt: kit.rt.clone(), f, kit: kit.clone(), a: 1.0, round: Cell::new(1.0) }
+        P { rt: kit.rt.clone(), tape: None, f, kit: kit.clone(), a: 1.0, round: Cell::new(1.0) }
+    }
+
+    /// Note les dessins au lieu de les faire. `Tape::play` les fera ensuite.
+    pub fn on_tape(kit: &Kit, f: &'a Fonts, tape: &'a Tape) -> P<'a> {
+        P { tape: Some(tape), ..P::new(kit, f) }
+    }
+
+    #[allow(dead_code)]
+    pub fn target(&self) -> &ID2D1RenderTarget {
+        &self.rt
+    }
+
+    fn put(&self, k: Ink) {
+        match self.tape {
+            Some(t) => t.add(k),
+            None => k.draw(&self.rt, &self.kit, self.f),
+        }
+    }
+
+    fn c(&self, c: C) -> C {
+        fade(c, self.a)
     }
 
     pub fn with<T>(&mut self, a: f32, f: impl FnOnce(&mut Self) -> T) -> T {
@@ -395,21 +441,9 @@ impl<'a> P<'a> {
         v
     }
 
-    fn solid(&self, c: C) -> &ID2D1SolidColorBrush {
-        unsafe { self.kit.solid.SetColor(&fade(c, self.a)) };
-        &self.kit.solid
-    }
-
+    #[allow(dead_code)]
     fn grad(&self, b: R) -> &ID2D1LinearGradientBrush {
-        // Légère diagonale, comme sur le logo.
-        let (cx, cy) = b.mid();
-        let (dx, dy) = (b.w * 0.5, b.h * 0.35);
-        unsafe {
-            self.kit.grad.SetStartPoint(Vector2 { X: cx - dx, Y: cy - dy });
-            self.kit.grad.SetEndPoint(Vector2 { X: cx + dx, Y: cy + dy });
-            self.kit.grad.SetOpacity(self.a);
-        }
-        &self.kit.grad
+        self.kit.grad_on(b, self.a)
     }
 
     fn rr(b: R, rad: f32) -> D2D1_ROUNDED_RECT {
@@ -424,33 +458,27 @@ impl<'a> P<'a> {
 
     /// Arrondi exact, sans tenir compte du réglage des coins.
     pub fn fill_plain(&self, b: R, rad: f32, c: C) {
-        unsafe { self.rt.FillRoundedRectangle(&Self::rr(b, rad), self.solid(c)) }
+        self.put(Ink::Box(Self::rr(b, rad), 0.0, self.c(c)))
     }
 
     pub fn fill(&self, b: R, rad: f32, c: C) {
         let rad = self.rad(rad);
-        unsafe {
-            if rad <= 0.0 {
-                self.rt.FillRectangle(&b.d2d(), self.solid(c));
-            } else {
-                self.rt.FillRoundedRectangle(&Self::rr(b, rad), self.solid(c));
-            }
-        }
+        self.put(Ink::Box(Self::rr(b, rad), 0.0, self.c(c)));
     }
 
     pub fn stroke(&self, b: R, rad: f32, w: f32, c: C) {
         let rad = self.rad(rad).min(b.w / 2.0).min(b.h / 2.0);
-        unsafe { self.rt.DrawRoundedRectangle(&Self::rr(b.grow(-w / 2.0), rad - w / 2.0), self.solid(c), w, None) }
+        self.put(Ink::Box(Self::rr(b.grow(-w / 2.0), rad - w / 2.0), w, self.c(c)))
     }
 
     pub fn fill_brand(&self, b: R, rad: f32) {
         let rad = self.rad(rad);
-        unsafe { self.rt.FillRoundedRectangle(&Self::rr(b, rad), self.grad(b)) }
+        self.put(Ink::Brand(Self::rr(b, rad), 0.0, b, self.a))
     }
 
     pub fn stroke_brand(&self, b: R, rad: f32, w: f32) {
         let rad = self.rad(rad).min(b.w / 2.0).min(b.h / 2.0);
-        unsafe { self.rt.DrawRoundedRectangle(&Self::rr(b.grow(-w / 2.0), rad - w / 2.0), self.grad(b), w, None) }
+        self.put(Ink::Brand(Self::rr(b.grow(-w / 2.0), rad - w / 2.0), w, b, self.a))
     }
 
     /// Ombre douce : quelques contours très transparents, bien moins coûteux qu'un flou.
@@ -460,7 +488,7 @@ impl<'a> P<'a> {
         for i in 0..n {
             let g = size * (i + 1) as f32 / n as f32;
             let b = b.grow(g).dy(size * 0.35);
-            unsafe { self.rt.FillRoundedRectangle(&Self::rr(b, rad + g), self.solid(rgba(0x020611, a / n as f32))) }
+            self.put(Ink::Box(Self::rr(b, rad + g), 0.0, self.c(rgba(0x020611, a / n as f32))));
         }
     }
 
@@ -486,22 +514,14 @@ impl<'a> P<'a> {
         }
     }
 
-    /// Garde les lueurs déjà créées pour l'image suivante.
-    pub fn keep(self, kit: &mut Kit) {
-        kit.glow = self.kit.glow.clone();
+    /// Lueurs déjà créées, à garder pour l'image suivante.
+    pub fn glows(self) -> [Option<ID2D1Bitmap>; 2] {
+        self.kit.glow
     }
 
     /// Forme remplie d'un dégradé précis, pour les aperçus de thèmes et de couleurs.
     pub fn fill_grad(&self, b: R, rad: f32, c: [C; 3]) {
-        if let Ok(g) = Kit::linear(&self.rt, c) {
-            let ((cx, cy), (dx, dy)) = (b.mid(), (b.w * 0.5, b.h * 0.35));
-            unsafe {
-                g.SetStartPoint(Vector2 { X: cx - dx, Y: cy - dy });
-                g.SetEndPoint(Vector2 { X: cx + dx, Y: cy + dy });
-                g.SetOpacity(self.a);
-                self.rt.FillRoundedRectangle(&Self::rr(b, self.rad(rad)), &g);
-            }
-        }
+        self.put(Ink::Shade(Self::rr(b, self.rad(rad)), b, c, self.a));
     }
 
     /// Arc de cercle épais aux bouts ronds. Angles en degrés, 0 en haut, dans le sens des aiguilles d'une montre.
@@ -536,57 +556,47 @@ impl<'a> P<'a> {
     }
 
     pub fn line(&self, a: (f32, f32), b: (f32, f32), w: f32, c: C) {
-        unsafe {
-            self.rt.DrawLine(Vector2 { X: a.0, Y: a.1 }, Vector2 { X: b.0, Y: b.1 }, self.solid(c), w, &self.f.round)
-        }
+        self.put(Ink::Line(a, b, w, self.c(c)));
     }
 
     pub fn ellipse(&self, b: R, w: f32, c: C) {
         let b = b.grow(-w / 2.0);
         let m = b.mid();
-        let e = D2D1_ELLIPSE { point: Vector2 { X: m.0, Y: m.1 }, radiusX: b.w.max(0.0) / 2.0, radiusY: b.h.max(0.0) / 2.0 };
-        unsafe { self.rt.DrawEllipse(&e, self.solid(c), w, None) }
+        self.put(Ink::Oval(m, (b.w.max(0.0) / 2.0, b.h.max(0.0) / 2.0), w, self.c(c)));
     }
 
+    #[allow(dead_code)]
     fn path(&self, v: &[(f32, f32)], closed: bool) -> Result<ID2D1PathGeometry> {
-        unsafe {
-            let g = self.f.d2d.CreatePathGeometry()?;
-            let s = g.Open()?;
-            let pts: Vec<Vector2> = v.iter().map(|p| Vector2 { X: p.0, Y: p.1 }).collect();
-            s.BeginFigure(pts[0], if closed { D2D1_FIGURE_BEGIN_FILLED } else { D2D1_FIGURE_BEGIN_HOLLOW });
-            s.AddLines(&pts[1..]);
-            s.EndFigure(if closed { D2D1_FIGURE_END_CLOSED } else { D2D1_FIGURE_END_OPEN });
-            s.Close()?;
-            Ok(g)
-        }
+        path(self.f, v, closed)
     }
 
     /// Forme pleine, d'un seul tenant : l'opacité reste régulière.
     pub fn poly_fill(&self, v: &[(f32, f32)], c: C) {
         if v.len() > 2 {
-            if let Ok(g) = self.path(v, true) {
-                unsafe { self.rt.FillGeometry(&g, self.solid(c), None) }
-            }
+            self.put(Ink::Poly(v.into(), 0.0, self.c(c)));
         }
     }
 
     pub fn poly_line(&self, v: &[(f32, f32)], w: f32, c: C) {
         if v.len() > 1 {
-            if let Ok(g) = self.path(v, false) {
-                unsafe { self.rt.DrawGeometry(&g, self.solid(c), w, &self.f.round) }
-            }
+            self.put(Ink::Poly(v.into(), w, self.c(c)));
         }
     }
 
     /// Repère de dessin : un point (x, y) s'affiche en (x * s + dx, y * s + dy).
     pub fn space(&self, s: f32, dx: f32, dy: f32) {
-        unsafe { self.rt.SetTransform(&Matrix3x2 { M11: s, M12: 0.0, M21: 0.0, M22: s, M31: dx, M32: dy }) }
+        self.put(Ink::Space(s, dx, dy))
+    }
+
+    /// Texte lissé en gris, pour ce qui est posé sur une image.
+    pub fn gray_text(&self, on: bool) {
+        self.put(Ink::Gray(on))
     }
 
     /// Texte libre de l'éditeur, sur plusieurs lignes, dans la police choisie.
     pub fn free_text(&self, s: &str, x: f32, y: f32, size: f32, font: &str, c: C) {
         if let Ok(l) = self.f.free_layout(s, size, font) {
-            unsafe { self.rt.DrawTextLayout(Vector2 { X: x, Y: y }, &l, self.solid(c), D2D1_DRAW_TEXT_OPTIONS_NONE) }
+            self.put(Ink::Text(l, (x, y), None, self.c(c)));
         }
     }
 
@@ -609,18 +619,11 @@ impl<'a> P<'a> {
     }
 
     pub fn circle(&self, m: (f32, f32), rad: f32, w: Option<f32>, c: C) {
-        let e = D2D1_ELLIPSE { point: Vector2 { X: m.0, Y: m.1 }, radiusX: rad, radiusY: rad };
-        unsafe {
-            match w {
-                Some(w) => self.rt.DrawEllipse(&e, self.solid(c), w, None),
-                None => self.rt.FillEllipse(&e, self.solid(c)),
-            }
-        }
+        self.put(Ink::Oval(m, (rad, rad), w.unwrap_or(0.0), self.c(c)));
     }
 
     /// Les quatre coins du logo Zonshot, la signature visuelle de l'application.
     pub fn brackets(&self, b: R, len: f32, w: f32) {
-        let g = self.grad(b);
         let rad = len * 0.45;
         let steps = 10;
         for (cx, cy, sx, sy) in
@@ -633,15 +636,7 @@ impl<'a> P<'a> {
             }
             pts.push((cx + sx * len, cy));
             for q in pts.windows(2) {
-                unsafe {
-                    self.rt.DrawLine(
-                        Vector2 { X: q[0].0, Y: q[0].1 },
-                        Vector2 { X: q[1].0, Y: q[1].1 },
-                        g,
-                        w,
-                        &self.f.round,
-                    )
-                }
+                self.put(Ink::BrandLine(q[0], q[1], w, b, self.a));
             }
         }
     }
@@ -651,7 +646,7 @@ impl<'a> P<'a> {
             return;
         }
         if let Ok(l) = self.f.layout(s, size, weight, al, false, b.w, b.h) {
-            unsafe { self.rt.DrawTextLayout(Vector2 { X: b.x, Y: b.y }, &l, self.solid(c), D2D1_DRAW_TEXT_OPTIONS_CLIP) }
+            self.put(Ink::Text(l, (b.x, b.y), Some((b.w, b.h)), self.c(c)));
         }
     }
 
@@ -691,7 +686,7 @@ impl<'a> P<'a> {
     pub fn para(&self, s: &str, x: f32, y: f32, w: f32, size: f32, c: C) -> f32 {
         let h = self.f.measure(s, size, 400, Some(w)).1;
         if let Ok(l) = self.f.layout(s, size, 400, Al::L, true, w, h + 4.0) {
-            unsafe { self.rt.DrawTextLayout(Vector2 { X: x, Y: y }, &l, self.solid(c), D2D1_DRAW_TEXT_OPTIONS_NONE) }
+            self.put(Ink::Text(l, (x, y), None, self.c(c)));
         }
         h
     }
@@ -701,9 +696,9 @@ impl<'a> P<'a> {
     }
 
     pub fn clip<T>(&mut self, b: R, f: impl FnOnce(&mut Self) -> T) -> T {
-        unsafe { self.rt.PushAxisAlignedClip(&b.d2d(), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
+        self.put(Ink::Clip(b));
         let v = f(self);
-        unsafe { self.rt.PopAxisAlignedClip() };
+        self.put(Ink::Unclip);
         v
     }
 
@@ -728,38 +723,18 @@ impl<'a> P<'a> {
 
     /// Dessine l'image placée en `at`, découpée par le rectangle arrondi `b`.
     pub fn image(&self, bmp: &ID2D1Bitmap, at: R, b: R, rad: f32, a: f32) {
-        unsafe {
-            let s = bmp.GetSize();
-            if s.width < 1.0 || s.height < 1.0 {
-                return;
-            }
-            let props = D2D1_BRUSH_PROPERTIES {
-                opacity: a * self.a,
-                transform: Matrix3x2 {
-                    M11: at.w / s.width,
-                    M12: 0.0,
-                    M21: 0.0,
-                    M22: at.h / s.height,
-                    M31: at.x,
-                    M32: at.y,
-                },
-            };
-            let bp = D2D1_BITMAP_BRUSH_PROPERTIES {
-                extendModeX: D2D1_EXTEND_MODE_CLAMP,
-                extendModeY: D2D1_EXTEND_MODE_CLAMP,
-                interpolationMode: D2D1_BITMAP_INTERPOLATION_MODE_LINEAR,
-            };
-            if let Ok(br) = self.rt.CreateBitmapBrush(bmp, Some(&bp), Some(&props)) {
-                let v = at.inter(&b);
-                self.rt.FillRoundedRectangle(&Self::rr(v, self.rad(rad)), &br);
-            }
-        }
+        let v = at.inter(&b);
+        self.put(Ink::Photo(bmp.clone(), at, Self::rr(v, self.rad(rad)), a * self.a));
     }
 
     /// Image pleine taille. `sharp` garde les pixels nets quand on zoome.
     pub fn image_plain(&self, bmp: &ID2D1Bitmap, at: R, a: f32, sharp: bool) {
-        let m = if sharp { D2D1_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR } else { D2D1_BITMAP_INTERPOLATION_MODE_LINEAR };
-        unsafe { self.rt.DrawBitmap(bmp, Some(&at.d2d()), a * self.a, m, None) }
+        self.put(Ink::Image(bmp.clone(), at, a * self.a, sharp, 0));
+    }
+
+    /// Image dont le contenu change sur place : `turn` est différent à chaque changement.
+    pub fn image_live(&self, bmp: &ID2D1Bitmap, at: R, a: f32, sharp: bool, turn: u32) {
+        self.put(Ink::Image(bmp.clone(), at, a * self.a, sharp, turn));
     }
 
     pub fn icon(&self, i: Ic, m: (f32, f32), size: f32, c: C) {
@@ -771,7 +746,7 @@ impl<'a> P<'a> {
         let ring = |x: f32, y: f32, q: f32| self.circle(p(x, y), q * k, Some(w), c);
         let bx = |x: f32, y: f32, ww: f32, h: f32, q: f32| {
             let (a, b) = p(x, y);
-            unsafe { self.rt.DrawRoundedRectangle(&Self::rr(r(a, b, ww * k, h * k), q * k), self.solid(c), w, None) }
+            self.put(Ink::Box(Self::rr(r(a, b, ww * k, h * k), q * k), w, self.c(c)))
         };
         let arc = |x: f32, y: f32, q: f32, a0: f32, a1: f32| {
             let n = 14;

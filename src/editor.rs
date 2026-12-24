@@ -976,7 +976,7 @@ impl App {
         let dest = r(ox, oy, dw, dh);
         p.clip(area, |p| {
             p.shadow(dest, 2.0, 18.0, 0.5);
-            unsafe { p.rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE) };
+            p.gray_text(true);
             p.clip(dest, |p| {
                 p.space(s, ox - src.x * s, oy - src.y * s);
                 if let Some(b) = &e.bmp {
@@ -997,7 +997,7 @@ impl App {
                 }
                 p.space(1.0, 0.0, 0.0);
             });
-            unsafe { p.rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_DEFAULT) };
+            p.gray_text(false);
 
             if let Some((o, t, _)) = &e.typing {
                 // Cadre discret et curseur de saisie

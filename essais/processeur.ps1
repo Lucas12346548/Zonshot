@@ -27,8 +27,10 @@ for i in range(12):
     im = Image.effect_mandelbrot((1920, 1080), (-2 + i * .1, -1.2, 1, 1.2), 40).convert('RGB')
     im.save(os.path.join(d, f'Photo {i}.png')); time.sleep(.05)
 f = []
+# Comme un jeu filmé : toute l'image change à chaque fois.
+fond = Image.effect_mandelbrot((1000, 1000), (-1.5, -1, .5, 1), 60).convert('RGB')
 for i in range(30):
-    im = Image.new('RGB', (800, 450), (40, 90, 200)); q = ImageDraw.Draw(im)
+    im = fond.crop((5 * i, 4 * i, 5 * i + 794, 4 * i + 800)); q = ImageDraw.Draw(im)
     q.rectangle((20 * i, 200, 20 * i + 60, 260), fill=(255, 200, 0)); f.append(im)
 time.sleep(1.5)
 f[0].save(os.path.join(d, 'Film.gif'), save_all=True, append_images=f[1:], duration=66, loop=0)
@@ -66,7 +68,11 @@ foreach ($chemin in $Versions) {
     $p.Refresh(); $c0 = $p.TotalProcessorTime; $t = Get-Date
     foreach ($tour in 1..4) { foreach ($y in 147, 186, 303, 342) { Clic 80 $y; Start-Sleep -Milliseconds 700 } }
     Bilan 'menus' ((Get-Date) - $t).TotalSeconds $c0
-    Clic 80 186; Start-Sleep 2; if ($Versions.Count -gt 1) { Photo "$v-galerie" }
+    Clic 80 186; Start-Sleep 2; Set-Content $env:ZONSHOT_IMAGES ''; $p.Refresh(); $c0 = $p.TotalProcessorTime; $t = Get-Date
+    # La souris passe sur les cartes de la galerie, comme quand on cherche une image.
+    foreach ($tour in 1..3) { foreach ($y in 230, 260, 450, 480) { foreach ($x in 0..60) { [void][W.U]::SetCursorPos(260 + 12 * $x, $y + $x % 9); Start-Sleep -Milliseconds 8 } } }
+    Bilan 'souris' ((Get-Date) - $t).TotalSeconds $c0 45
+    Start-Sleep 1; if ($Versions.Count -gt 1) { Photo "$v-galerie" }
     Clic 370 260 2; Start-Sleep 3; if ($Versions.Count -gt 1) { Photo "$v-gif" }; Set-Content $env:ZONSHOT_IMAGES ''
     $p.Refresh(); $c0 = $p.TotalProcessorTime; Start-Sleep 8; Bilan 'GIF' 8 $c0 45
     [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 9; $p.Refresh(); $c0 = $p.TotalProcessorTime; Start-Sleep 2; Bilan 'repos après' 2 $c0 4

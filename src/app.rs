@@ -126,6 +126,7 @@ pub struct Gfx {
     pub fonts: Fonts,
     pub hrt: ID2D1HwndRenderTarget,
     pub kit: Kit,
+    pub tape: Tape,
     pub logo: Option<ID2D1Bitmap>,
 }
 
@@ -159,6 +160,7 @@ pub struct Viewer {
     small: Option<(u32, u32)>,
     /// GIF animé en cours de lecture.
     play: Option<crate::anim::Player>,
+    reel: crate::reel::Reel,
     failed: bool,
     zoom: f32,
     pan: (f32, f32),
@@ -627,10 +629,19 @@ impl App {
         self.set_still();
     }
 
+    /// La prochaine image est dessinée en entier, sans compter sur la précédente.
+    pub fn redraw_all(&mut self) {
+        if let Some(g) = &mut self.gfx {
+            g.tape.reset();
+        }
+    }
+
     pub fn drop_target(&mut self) {
         self.thumbs.clear();
         if let Some(v) = &mut self.viewer {
             v.bmp = None;
+            v.play = None;
+            v.reel = Default::default();
         }
         if let Some(e) = &mut self.editor {
             e.drop_target();
@@ -665,7 +676,13 @@ impl App {
         v.failed = made.is_none();
         v.bmp = made;
         if v.play.is_none() && Format::of(&path) == Some(Format::Gif) {
-            v.play = crate::anim::Player::open(&path);
+            v.play = crate::anim::Player::open(&path).and_then(|mut pl| {
+                let mut reel = crate::reel::Reel::new(&P::new(&g.kit, &g.fonts), pl.w, pl.h)?;
+                pl.step(&mut reel);
+                v.bmp = reel.bitmap();
+                v.reel = reel;
+                Some(pl)
+            });
         }
     }
 
@@ -698,6 +715,7 @@ impl App {
             bmp: None,
             small,
             play: None,
+            reel: Default::default(),
             failed: false,
             zoom: 1.0,
             pan: (0.0, 0.0),
@@ -735,7 +753,7 @@ impl App {
             let logo = crate::imaging::decode_mem(include_bytes!("../assets/logo.png"), None)
                 .and_then(|px| P::new(&kit, &fonts).bitmap(&px))
                 .ok();
-            self.gfx = Some(Gfx { fonts, hrt, kit, logo });
+            self.gfx = Some(Gfx { fonts, hrt, kit, tape: Tape::default(), logo });
         }
         let mut gfx = self.gfx.take().unwrap();
         let mut ui = std::mem::take(&mut self.ui);
@@ -743,6 +761,11 @@ impl App {
         let dt = self.last.elapsed().as_secs_f32().min(if ui.moving { 0.05 } else { 0.016 });
         self.last = Instant::now();
         ui.begin(dt);
+        // Essais : F12 refait toute l'image, pour la comparer à celle faite par morceaux.
+        #[cfg(feature = "e2e")]
+        if ui.key(0x7B, 0) {
+            gfx.tape.reset();
+        }
         self.need.clear();
         self.play_wait = None;
 
@@ -750,23 +773,20 @@ impl App {
             let t = ui.since(t0, 0.0, 380.0);
             set_palette(if t < 1.0 { from.mix(&to, t) } else { to });
             gfx.kit.recolor();
+            gfx.tape.reset();
             if t >= 1.0 {
                 self.morph = None;
             }
         }
-        let mut p = P::new(&gfx.kit, &gfx.fonts);
+        let mut p = P::on_tape(&gfx.kit, &gfx.fonts, &gfx.tape);
         p.round.set(ROUND[self.cfg.corners]);
-        unsafe {
-            gfx.hrt.BeginDraw();
-            gfx.hrt.Clear(Some(&bg()));
-        }
         #[cfg(feature = "e2e")]
         let t_draw = Instant::now();
         self.draw(&mut ui, &mut p, &gfx);
-        p.keep(&mut gfx.kit);
+        gfx.kit.glow = p.glows();
         #[cfg(feature = "e2e")]
         let us = t_draw.elapsed().as_micros() as u64;
-        let lost = unsafe { gfx.hrt.EndDraw(None, None) }.is_err();
+        let lost = gfx.tape.play(&gfx.hrt, &gfx.kit, &gfx.fonts, bg()).is_err();
         #[cfg(feature = "e2e")]
         crate::count::frame(us);
         ui.end();
@@ -1651,20 +1671,15 @@ impl App {
 
         p.fill(r(0.0, 0.0, w, h), 0.0, fade(view_bg(), open));
         let sharp = z > 1.99 * k;
-        if let (Some(pl), Some(b)) = (&mut v.play, &v.bmp) {
-            if pl.step() {
-                let s = unsafe { b.GetPixelSize() };
-                if (s.width, s.height) == (pl.view.w, pl.view.h) {
-                    let _ = unsafe { b.CopyFromMemory(None, pl.view.px.as_ptr() as *const _, pl.view.w * 4) };
-                }
-            }
+        if let (Some(pl), Some(_)) = (&mut v.play, &v.bmp) {
+            pl.step(&mut v.reel);
             if !ui.still {
                 // Pas une action : une action redemande un dessin, et le GIF tournerait sans jamais se reposer.
                 self.play_wait = Some(pl.wait());
             }
         }
         if let Some(b) = &v.bmp {
-            p.image_plain(b, at, open, sharp);
+            p.image_live(b, at, open, sharp, v.reel.turn);
         } else if let Some(Thumb { bmp: Some(b), .. }) = self.thumbs.get(&v.path) {
             p.image_plain(b, at, open, false);
         }
