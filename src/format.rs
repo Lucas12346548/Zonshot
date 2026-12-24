@@ -188,6 +188,9 @@ fn tiff_dims(f: &mut std::fs::File, little: bool) -> Option<(u32, u32)> {
 
 /// Miniature : l'image réduite, coupée à la zone visible. Une capture très haute ne garde que son début.
 pub fn decode_thumb(path: &Path, max: (u32, u32)) -> windows::core::Result<Pixels> {
+    if path.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4")) {
+        return crate::clips::thumb(path, max);
+    }
     let p = decode_file(path, Some(max), true)?;
     let (w, h) = (p.w.min(max.0), p.h.min(max.1));
     if (w, h) == (p.w, p.h) {

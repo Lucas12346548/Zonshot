@@ -21,11 +21,53 @@ fn data(hwnd: HWND) -> NOTIFYICONDATAW {
     NOTIFYICONDATAW { cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32, hWnd: hwnd, uID: 1, ..Default::default() }
 }
 
-pub fn add(hwnd: HWND, tip: &str) {
+/// L'icône avec un point rouge : un enregistrement est en cours. Dessinée une fois, puis gardée.
+fn icon_rec() -> HICON {
+    use std::sync::atomic::{AtomicIsize, Ordering::Relaxed};
+    use windows::Win32::Graphics::Gdi::*;
+    static MADE: AtomicIsize = AtomicIsize::new(0);
+    let old = MADE.load(Relaxed);
+    if old != 0 {
+        return HICON(old as *mut _);
+    }
+    unsafe {
+        let n = GetSystemMetrics(SM_CXSMICON).max(16);
+        let bi = BITMAPINFO {
+            bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: n, biHeight: -n, biPlanes: 1, biBitCount: 32, ..Default::default() },
+            ..Default::default()
+        };
+        let mut bits = std::ptr::null_mut();
+        let dc = CreateCompatibleDC(None);
+        let Ok(color) = CreateDIBSection(Some(dc), &bi, DIB_RGB_COLORS, &mut bits, None, 0) else { return icon(SM_CXSMICON) };
+        let was = SelectObject(dc, color.into());
+        let _ = DrawIconEx(dc, 0, 0, icon(SM_CXSMICON), n, n, 0, None, DI_NORMAL);
+        let _ = GdiFlush();
+        let px = std::slice::from_raw_parts_mut(bits as *mut [u8; 4], (n * n) as usize);
+        let (rad, m) = (n as f32 * 0.28, n as f32 * 0.71);
+        for (i, p) in px.iter_mut().enumerate() {
+            let (x, y) = ((i as i32 % n) as f32 + 0.5 - m, (i as i32 / n) as f32 + 0.5 - m);
+            // Bord adouci sur un pixel.
+            let a = (rad + 0.5 - (x * x + y * y).sqrt()).clamp(0.0, 1.0);
+            for (c, to) in p.iter_mut().zip([0x4Eu8, 0x3B, 0xFF, 0xFF]) {
+                *c = (*c as f32 * (1.0 - a) + to as f32 * a) as u8;
+            }
+        }
+        SelectObject(dc, was);
+        let _ = DeleteDC(dc);
+        let mask = CreateBitmap(n, n, 1, 1, None);
+        let made = CreateIconIndirect(&ICONINFO { fIcon: true.into(), hbmMask: mask, hbmColor: color, ..Default::default() }).unwrap_or(icon(SM_CXSMICON));
+        let _ = DeleteObject(mask.into());
+        let _ = DeleteObject(color.into());
+        MADE.store(made.0 as isize, Relaxed);
+        made
+    }
+}
+
+pub fn add(hwnd: HWND, tip: &str, rec: bool) {
     let mut d = data(hwnd);
     d.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     d.uCallbackMessage = WM_TRAY;
-    d.hIcon = icon(SM_CXSMICON);
+    d.hIcon = if rec { icon_rec() } else { icon(SM_CXSMICON) };
     for (o, c) in d.szTip.iter_mut().zip(format!("Zonshot\n{tip}").encode_utf16().take(127)) {
         *o = c;
     }

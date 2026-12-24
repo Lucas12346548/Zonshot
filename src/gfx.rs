@@ -422,6 +422,11 @@ impl<'a> P<'a> {
         if rad >= 5.0 { rad * self.round.get() } else { rad }
     }
 
+    /// Arrondi exact, sans tenir compte du réglage des coins.
+    pub fn fill_plain(&self, b: R, rad: f32, c: C) {
+        unsafe { self.rt.FillRoundedRectangle(&Self::rr(b, rad), self.solid(c)) }
+    }
+
     pub fn fill(&self, b: R, rad: f32, c: C) {
         let rad = self.rad(rad);
         unsafe {
@@ -820,6 +825,20 @@ impl<'a> P<'a> {
                 }
             }
             Ic::Bolt => poly(&[(13.0, 3.5), (5.0, 13.5), (11.2, 13.5), (10.6, 20.5), (19.0, 10.2), (12.6, 10.2), (13.0, 3.5)]),
+            Ic::Film => {
+                bx(3.0, 6.5, 12.5, 11.0, 2.4);
+                poly(&[(15.5, 11.0), (21.0, 7.8), (21.0, 16.2), (15.5, 13.0)]);
+            }
+            Ic::Rec => {
+                ring(12.0, 12.0, 8.6);
+                self.circle(p(12.0, 12.0), 4.4 * k, None, c);
+            }
+            Ic::Clip => {
+                self.arc(p(12.0, 12.0), 8.4 * k, -66.0, 232.0, (1.7 * k).max(1.2), c);
+                poly(&[(3.4, 5.6), (4.1, 9.6), (8.1, 8.9)]);
+                poly(&[(12.0, 7.6), (12.0, 12.2), (15.0, 14.0)]);
+            }
+            Ic::Play => self.poly_fill(&[p(8.0, 5.0), p(19.0, 12.0), p(8.0, 19.0)], c),
             Ic::Power => {
                 arc(12.0, 12.8, 7.6, -52.0, 232.0);
                 poly(&[(12.0, 3.8), (12.0, 11.4)]);
@@ -1066,6 +1085,10 @@ pub enum Ic {
     Palette,
     Bolt,
     Power,
+    Film,
+    Rec,
+    Clip,
+    Play,
     Pause,
     Screen,
 }

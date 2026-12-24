@@ -1,0 +1,40 @@
+name: Atelier video
+on:
+  push:
+    branches: [atelier-video]
+permissions:
+  contents: read
+jobs:
+  compiler:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: atelier-${{ github.sha }}
+          restore-keys: atelier-
+      - run: |
+          sudo apt-get update -q; sudo apt-get install -yq mingw-w64
+          rustup toolchain install 1.97.0 --profile minimal --target x86_64-pc-windows-gnu --no-self-update; rustup default 1.97.0
+          cargo build --release --locked --target x86_64-pc-windows-gnu
+      - uses: actions/upload-artifact@v4
+        with:
+          name: zonshot
+          path: target/x86_64-pc-windows-gnu/release/zonshot.exe
+  filmer:
+    needs: compiler
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: zonshot
+          path: sortie
+      - uses: LABSN/sound-ci-helpers@v1
+        continue-on-error: true
+      - shell: pwsh
+        run: ./essais/video.ps1 -Images

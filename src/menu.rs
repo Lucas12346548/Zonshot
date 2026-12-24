@@ -45,6 +45,8 @@ struct Menu {
     last: Option<Last>,
     seen: Instant,
     paused: bool,
+    /// État de la vidéo donné par le gardien (voir `CORE_VIDEO_STATE`).
+    video: usize,
     /// Texte de l'entrée de mise à jour, si elle a un sens dans cette version.
     update: Option<String>,
     at: (i32, i32),
@@ -113,8 +115,9 @@ unsafe fn go(args: &[String]) -> windows::core::Result<()> {
     let k = dx as f32 / 96.0;
     let arg = |i: usize| args.get(i).cloned().unwrap_or_default();
     let update = Some(arg(1)).filter(|s| !s.is_empty());
-    let rows = 6 + update.is_some() as usize;
-    let h = 70.0 + 78.0 + 12.0 + 66.0 + 10.0 + rows as f32 * RH + 2.0 * 11.0 + 8.0;
+    let film = if cfg.video.on { 62.0 } else { 0.0 };
+    let rows = 7 + update.is_some() as usize;
+    let h = 70.0 + 78.0 + film + 12.0 + 66.0 + 10.0 + rows as f32 * RH + 2.0 * 11.0 + 8.0;
     let (pw, ph) = (((W + 2.0 * M) * k).ceil() as i32, ((h + 2.0 * M) * k).ceil() as i32);
     // Au-dessus de l'icône, ou en dessous si la barre des tâches est en haut.
     let (wa, m) = (mi.rcWork, (M * k) as i32);
@@ -130,7 +133,7 @@ unsafe fn go(args: &[String]) -> windows::core::Result<()> {
     let now = Instant::now();
     MENU.with(|a| {
         *a.borrow_mut() = Some(Menu {
-            hwnd, cfg, ui, cv: None, thumb: None, logo: None, last: None, seen: now, paused: arg(0) == "1", update,
+            hwnd, cfg, ui, cv: None, thumb: None, logo: None, last: None, seen: now, paused: arg(0) == "1", video: arg(2).parse().unwrap_or(0), update,
             at: (x, y), k, h, t0: now, tick: now, leaving: None, said: None, gone: false,
         })
     });
@@ -237,8 +240,39 @@ impl Menu {
             }
         }
 
+        // Vidéo : filmer ou arrêter, garder un clip.
+        let mut y = y + 78.0;
+        if self.cfg.video.on {
+            let (rec, on) = (self.video & 4 != 0, self.video & 2 != 0);
+            let secs = (self.video >> 8) as u64 + t0.elapsed().as_secs();
+            let (rk, ck) = (self.cfg.video.rec_key.label(), self.cfg.video.clip_key.label());
+            let time = format!("Arrêter, {}", crate::clips::clock(secs));
+            let tw = (w - 8.0) / 2.0;
+            let red = rgb(0xFF3B4E);
+            for (i, (ic, name, key, act, live)) in
+                [(Ic::Rec, if rec { time.as_str() } else { "Filmer" }, rk.as_str(), "video", true), (Ic::Clip, "Garder le clip", if on { ck.as_str() } else { "Replay arrêté" }, "clip", on)].into_iter().enumerate()
+            {
+                let e = enter(ui, 3 + i);
+                let me = id(act);
+                let c = r(x + i as f32 * (tw + 8.0), y + 8.0 + (1.0 - e) * 12.0, tw, 54.0);
+                let q = if live { ui.zone(c, me, true) } else { Default::default() };
+                let hv = ui.anim(sub(me, 1), (live && (q.hover || ui.focused(me))) as u8 as f32, 150.0);
+                p.with(e * if live { 1.0 } else { 0.55 }, |p| {
+                    p.fill(c, 11.0, if rec && i == 0 { blend(card_hi(), red, 0.22) } else { card_hi() });
+                    p.with(hv, |p| p.fill_brand(c, 11.0));
+                    p.icon(ic, (c.x + 25.0, c.mid().1), 21.0 + 1.5 * hv, blend(if i == 0 { red } else { accent() }, on_brand(), hv));
+                    p.text(name, r(c.x + 45.0, c.y + 9.0, c.w - 50.0, 19.0), 13.0, 600, Al::L, blend(fg(), on_brand(), hv));
+                    p.text(key, r(c.x + 45.0, c.y + 27.0, c.w - 50.0, 16.0), 11.0, 400, Al::L, blend(soft(), on_brand(), hv));
+                });
+                if q.clicked {
+                    self.say(&format!("menu\n{act}"));
+                }
+            }
+            y += 62.0;
+        }
+
         // Dernière capture
-        let y = y + 78.0 + 12.0;
+        let y = y + 12.0;
         let e = enter(ui, 4);
         let c = r(x, y + (1.0 - e) * 12.0, w, 66.0);
         let shot = self.last.as_ref().and_then(|l| l.path.clone().map(|p| (p, l.when)));
@@ -282,6 +316,7 @@ impl Menu {
         let update = self.update.clone();
         let rows: Vec<Option<(Ic, &str, &str)>> = [
             Some((Ic::Gallery, "Ouvrir la galerie", "galerie")),
+            Some((Ic::Film, "Vidéos", "videos")),
             Some((Ic::Folder, "Dossier des captures", "dossier")),
             Some((Ic::Chart, "Statistiques", "stats")),
             None,
@@ -409,6 +444,9 @@ fn redraw() {
         }
         if moving || a.leaving.is_some() {
             SetTimer(Some(a.hwnd), 1, 10, None);
+        } else if a.video & 4 != 0 {
+            // L'heure de l'enregistrement avance.
+            SetTimer(Some(a.hwnd), 1, 500, None);
         } else {
             let _ = KillTimer(Some(a.hwnd), 1);
         }
