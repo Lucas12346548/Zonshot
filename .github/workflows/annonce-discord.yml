@@ -1,0 +1,122 @@
+# Annonce chaque nouvelle version dans Discord : mention, nouveautés et bouton de téléchargement.
+# Secret DISCORD_WEBHOOK : l'URL du webhook Discord. Variable DISCORD_ID : le compte à mentionner.
+name: Annonce Discord
+
+on:
+  # Les versions publiées par "Publier" ne déclenchent pas l'événement release : on attend la fin de ce flux.
+  workflow_run:
+    workflows: ['Publier']
+    types: [completed]
+  # Version publiée à la main.
+  release:
+    types: [published]
+  # Essai : annonce la version choisie, ou la dernière.
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Version à annoncer (vide = la dernière)
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  annoncer:
+    if: github.event_name != 'workflow_run' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Envoyer l'annonce
+        shell: python
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          MENTION: ${{ vars.DISCORD_ID }}
+          EVENEMENT: ${{ github.event_name }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+          DEBUT: ${{ github.event.workflow_run.run_started_at }}
+          NOM: Zonshot
+          COULEUR: '8B2CF5'
+        run: |
+          import json, os, re, subprocess, sys, time, urllib.error, urllib.request
+
+          env = os.environ
+          depot, nom = env["GITHUB_REPOSITORY"], env["NOM"]
+
+          def fin(message, code=0):
+              print(message)
+              sys.exit(code)
+
+          webhook = env["WEBHOOK"].strip().rstrip("/").removesuffix("/github")
+          if not webhook:
+              fin("::warning::Secret DISCORD_WEBHOOK absent : pas d'annonce.")
+
+          chemin = f"tags/{env['TAG']}" if env["TAG"] else "latest"
+          r = json.loads(subprocess.check_output(["gh", "api", f"repos/{depot}/releases/{chemin}"]))
+          if env["EVENEMENT"] != "workflow_dispatch" and r["prerelease"]:
+              fin("Préversion : pas d'annonce.")
+          if env["EVENEMENT"] == "workflow_run":
+              # Le flux tourne aussi sans rien publier, et une version faite à la main est déjà annoncée.
+              if r["author"]["login"] != "github-actions[bot]" or r["published_at"] < env["DEBUT"]:
+                  fin("Pas de nouvelle version : pas d'annonce.")
+
+          # Nouveautés : "1. texte" devient une puce, coupé entre deux lignes si c'est trop long.
+          lignes, taille = [], 0
+          for ligne in (r["body"] or "").splitlines():
+              ligne = re.sub(r"^\s*(?:\d+\.|[*-])\s+", "- ", ligne.rstrip())
+              taille += len(ligne) + 1
+              if taille > 3500:
+                  lignes.append("- La suite est sur GitHub.")
+                  break
+              lignes.append(ligne)
+          nouveautes = "\n".join(lignes).strip() or "Les détails sont sur GitHub."
+
+          images = f"https://raw.githubusercontent.com/{depot}/main/images"
+          titre = r["name"] or f"{nom} {r['tag_name']}"
+          exe = [a for a in r["assets"] if re.search(r"(setup|installateur).*\.exe$", a["name"], re.I)]
+          champs = [{"name": "🏷️ Version", "value": r["tag_name"].removeprefix("v"), "inline": True}]
+          boutons = [{"type": 2, "style": 5, "label": "Voir sur GitHub", "emoji": {"name": "✨"}, "url": r["html_url"]}]
+          if exe:
+              mo = f"{exe[0]['size'] / 1e6:.1f}".replace(".", ",")
+              champs.append({"name": "📦 Installateur", "value": f"{mo} Mo", "inline": True})
+              boutons.insert(0, {"type": 2, "style": 5, "label": "Télécharger", "emoji": {"name": "⬇️"}, "url": exe[0]["browser_download_url"]})
+
+          mention = env["MENTION"].strip()
+          message = {
+              "username": nom,
+              "avatar_url": f"{images}/logo.png",
+              "content": (f"<@{mention}> " if mention else "") + f"🚀 **{titre}** est disponible !",
+              "allowed_mentions": {"parse": [], "users": [mention] if mention else []},
+              "embeds": [{
+                  "author": {"name": nom, "icon_url": f"{images}/logo.png", "url": f"https://github.com/{depot}"},
+                  "title": titre,
+                  "url": r["html_url"],
+                  "description": f"### Nouveautés\n{nouveautes}",
+                  "color": int(env["COULEUR"], 16),
+                  "fields": champs,
+                  "image": {"url": f"{images}/banniere.png"},
+                  "footer": {"text": "Gratuit et open source"},
+                  "timestamp": r["published_at"],
+              }],
+              "components": [{"type": 1, "components": boutons}],
+          }
+
+          for essai in range(4):
+              requete = urllib.request.Request(
+                  f"{webhook}?wait=true&with_components=true",
+                  json.dumps(message).encode(),
+                  {"Content-Type": "application/json", "User-Agent": f"DiscordBot (https://github.com/{depot}, 1.0)"},
+              )
+              try:
+                  with urllib.request.urlopen(requete, timeout=20) as reponse:
+                      recu = json.load(reponse)
+                  fin(f"Annonce envoyée : {titre}, {len(recu.get('components', []))} rangée de boutons, {len(recu.get('mentions', []))} mention.")
+              except urllib.error.HTTPError as e:
+                  # Jamais l'URL dans le journal : c'est un secret.
+                  print(f"Discord répond {e.code} : {e.read().decode(errors='replace')[:500]}")
+                  if e.code != 429 and e.code < 500:
+                      break
+              except urllib.error.URLError as e:
+                  print(f"Discord injoignable : {e.reason}")
+              time.sleep(5 * (essai + 1))
+          fin("::error::Annonce non envoyée.", 1)
