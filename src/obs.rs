@@ -112,6 +112,7 @@ api! {
     obs_output_release(Ptr);
     obs_output_set_video_encoder(Ptr, Ptr);
     obs_output_set_audio_encoder(Ptr, Ptr, usize);
+    obs_output_set_mixers(Ptr, usize);
     obs_output_start(Ptr) -> bool;
     obs_output_stop(Ptr);
     obs_output_force_stop(Ptr);

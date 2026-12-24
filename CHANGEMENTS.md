@@ -1,5 +1,8 @@
 # Changements
 
+## Version 1.12.1
+1. Pistes séparées corrigées. Avec le son du PC et le micro sur leurs propres pistes, l'enregistrement écrit bien les trois pistes (mixage, PC, micro). Les logiciels de montage les voient séparées.
+
 ## Version 1.12.0
 1. Huit nouveaux thèmes : Océan, Minuit, Néon, Rubis, Or, Menthe, Ciel, Sable.
 2. Le lecteur accepte beaucoup plus de formats dans l'onglet Vidéos : MKV, AVI, MOV, WMV, FLV, TS, 3GP, OGV, MXF, DivX et d'autres.

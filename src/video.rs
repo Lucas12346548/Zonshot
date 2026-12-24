@@ -312,6 +312,8 @@ impl Engine {
                 self.audio.push(a);
             }
         }
+        // Dire à la sortie quelles pistes écrire, sinon OBS n'en garde qu'une (la piste mixée).
+        (self.obs.obs_output_set_mixers)(out, (1usize << self.cfg.sounds()) - 1);
         for (i, a) in self.audio.iter().enumerate() {
             (self.obs.obs_output_set_audio_encoder)(out, *a, i);
         }
