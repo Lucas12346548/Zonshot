@@ -9,7 +9,6 @@
 <a href="https://github.com/Lucas12346548/Zonshot/releases"><img src="https://img.shields.io/github/downloads/Lucas12346548/Zonshot/total?label=t%C3%A9l%C3%A9chargements&color=0a84ff" alt="Nombre de téléchargements"></a>
 <img src="https://img.shields.io/badge/Windows-10%20et%2011%2C%2064%20bits-0a84ff" alt="Windows 10 et 11, 64 bits">
 <a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-0a84ff" alt="Licence MIT"></a>
-<a href="#sécurité"><img src="https://img.shields.io/endpoint?url=https%3A%2F%2Fraw.githubusercontent.com%2FLucas12346548%2FZonshot%2Fvirustotal%2Fbadge.json&cacheSeconds=300" alt="Résultat VirusTotal"></a>
 </p>
 
 <p align="center"><a href="https://github.com/Lucas12346548/Zonshot/releases/latest"><img src="https://img.shields.io/badge/T%C3%A9l%C3%A9charger%20pour%20Windows-0a84ff?style=for-the-badge" height="46" alt="Télécharger pour Windows"></a></p>
@@ -219,12 +218,6 @@ Zonshot est coupé en deux. Un petit gardien reste actif pour le raccourci et la
 Pendant un jeu en plein écran, Zonshot n'affiche rien et n'ouvre rien. Tes captures sont enregistrées en silence, et le jeu garde la priorité.
 
 La page À propos montre la RAM utilisée sur ton PC, en veille et fenêtre ouverte.
-
-## Sécurité
-
-<a href="https://github.com/Lucas12346548/Zonshot/deployments/VirusTotal"><img src="https://raw.githubusercontent.com/Lucas12346548/Zonshot/virustotal/carte.svg" width="760" alt="Résultat de l'analyse VirusTotal de la dernière version"></a>
-
-Avant la publication d'une nouvelle version, l'installateur et la version sans installation passent chez [VirusTotal](https://www.virustotal.com). Le rapport est dans les notes de la version et dans "Deployments".
 
 ## Vie privée
 

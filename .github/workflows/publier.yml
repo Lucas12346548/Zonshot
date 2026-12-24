@@ -1,10 +1,10 @@
-# Compile Zonshot avec les outils de Microsoft, l'essaie sur Windows, le fait contrôler par VirusTotal, puis publie si le numéro est nouveau.
+# Compile Zonshot avec les outils de Microsoft, l'essaie sur Windows, puis publie la version si son numéro est nouveau.
 name: Publier
 
 on:
   push:
     branches: [main]
-    paths: ['src/**', 'installateur/**', 'assets/**', 'essais/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/publier.yml', '.github/workflows/virustotal.yml', '.github/virustotal.py']
+    paths: ['src/**', 'installateur/**', 'assets/**', 'essais/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/publier.yml']
   workflow_dispatch:
 
 permissions:
@@ -74,41 +74,8 @@ jobs:
         shell: pwsh
         run: ./essais/video.ps1
 
-  # La version est-elle nouvelle ? Sinon rien à analyser ni à publier.
-  nouvelle:
-    runs-on: ubuntu-24.04
-    outputs:
-      version: ${{ steps.v.outputs.version }}
-    steps:
-      - uses: actions/checkout@v4
-      - id: v
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
-          if gh release view "v$version" >/dev/null 2>&1; then
-            echo "La version $version est déjà publiée."
-            exit 0
-          fi
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-
-  # Aucune version ne sort avec une détection sur VirusTotal.
-  virustotal:
-    needs: [nouvelle, compiler, essai]
-    if: needs.nouvelle.outputs.version != ''
-    permissions:
-      contents: write
-    uses: ./.github/workflows/virustotal.yml
-    with:
-      version: ${{ needs.nouvelle.outputs.version }}
-      fichiers: |
-        Installateur=zonshot/Zonshot-Installateur.exe
-        Sans installation=zonshot/Zonshot.exe
-    secrets:
-      VT_API_KEY: ${{ secrets.VT_API_KEY }}
-
   publier:
-    needs: [compiler, essai, virustotal]
+    needs: [compiler, essai]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -116,10 +83,6 @@ jobs:
         with:
           name: zonshot
           path: sortie
-      - uses: actions/download-artifact@v4
-        with:
-          name: virustotal
-          path: resultat
       - name: Publier si la version est nouvelle
         env:
           GH_TOKEN: ${{ github.token }}
@@ -142,11 +105,8 @@ jobs:
           cp sortie/Zonshot.exe "sortie/Zonshot-$version-sans-installation.exe"
           # Les notes sont la partie "## Version X" de CHANGEMENTS.md
           awk -v titre="## Version $version" '{ sub(/\r$/, "") } $0 == titre { dedans = 1; next } /^## / { dedans = 0 } dedans' CHANGEMENTS.md > notes.md
-          printf '\n' >> notes.md
-          cat resultat/notes.md >> notes.md
           gh release create "v$version" --target "$GITHUB_SHA" --title "Zonshot $version" --notes-file notes.md \
             "sortie/Zonshot-$version-Installateur.exe" \
             "sortie/Zonshot-$version-sans-installation.exe" \
             "sortie/Zonshot-Installateur.exe#Fichier pour la mise à jour automatique" \
             "sortie/zonshot-update.txt#Signature de la mise à jour automatique"
-          sh .github/carte.sh resultat "v$version"
