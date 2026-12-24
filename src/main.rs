@@ -23,6 +23,7 @@ mod pages;
 mod link;
 mod panels;
 mod player;
+mod wallpaper;
 mod reel;
 mod resident;
 mod store;
@@ -732,6 +733,14 @@ fn exec(c: Cmd) {
         Cmd::CopyLink(p) => {
             let Some(l) = with(|a| a.live_link(&p).cloned()).flatten() else { return };
             copy_link(p, l);
+        }
+        Cmd::Wallpaper(p, mon) => {
+            if wallpaper::set(&p, mon.as_deref()) {
+                let d = if mon.is_some() { "Appliqué à l'écran choisi." } else { "Appliqué au bureau." };
+                toast(Toast::new("wall", Kind::Ok, "Fond d'écran changé", d));
+            } else {
+                toast(Toast::new("wall", Kind::Error, "Changement impossible", "Windows a refusé de changer le fond d'écran."));
+            }
         }
         Cmd::Trash(p) => trash(p),
         Cmd::Restore(p) => restore(p),

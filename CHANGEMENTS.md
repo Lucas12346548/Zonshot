@@ -1,5 +1,9 @@
 # Changements
 
+## Version 1.10.4
+1. Clic droit sur une image, puis Définir en fond d'écran.
+2. Avec plusieurs écrans, tu choisis l'écran, ou tous les écrans d'un coup.
+
 ## Version 1.10.3
 1. Page Vidéos à deux onglets. Clips : tes captures et tes replays. Vidéos : un dossier que tu choisis, gardé en mémoire.
 2. Lecteur vidéo intégré. Un clic sur une vidéo l'ouvre dans Zonshot avec lecture, pause, barre d'avancement, son et plein écran.

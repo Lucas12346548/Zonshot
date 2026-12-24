@@ -18,6 +18,8 @@ pub enum Of {
     Format,
     /// Copie d'une capture dans un autre format.
     Convert(PathBuf),
+    /// Choix de l'écran pour le fond d'écran.
+    Wallpaper(PathBuf),
     /// Écran à filmer, micro à enregistrer.
     Screens,
     Mics,
@@ -62,6 +64,8 @@ enum Do {
     Sort(Sort),
     Format(Format),
     Convert(PathBuf),
+    /// Ouvre le choix de l'écran, ou pose le fond tout de suite s'il n'y a qu'un écran.
+    Wall(PathBuf),
     Screen(String),
     Mic(String),
     Nothing,
@@ -140,6 +144,13 @@ impl App {
                 .filter(|f| Format::of(p) != Some(**f))
                 .map(|f| it(Ic::Gallery, &format!("{}, {}", f.name(), f.hint()), Do::Cmd(Cmd::Convert(p.clone(), *f))))
                 .collect(),
+            Of::Wallpaper(p) => std::iter::once(it(Ic::Grid, "Tous les écrans", Do::Cmd(Cmd::Wallpaper(p.clone(), None))))
+                .chain(
+                    self.wall_screens
+                        .iter()
+                        .map(|(label, id)| it(Ic::Screen, label, Do::Cmd(Cmd::Wallpaper(p.clone(), Some(id.clone()))))),
+                )
+                .collect(),
             Of::Col(c) => vec![
                 it(Ic::Edit, "Renommer", Do::Name(*c)),
                 None,
@@ -165,6 +176,7 @@ impl App {
                     it(Ic::Refresh, "Convertir en…", Do::Convert(p.clone())),
                     it(Ic::Path, "Copier le chemin", c(Cmd::CopyPath(p.clone()))),
                     it(Ic::Folder, "Ouvrir le dossier", c(Cmd::Reveal(p.clone()))),
+                    it(Ic::Screen, "Définir en fond d'écran", Do::Wall(p.clone())),
                     None,
                 ];
                 if self.uploads.contains_key(p) {
@@ -195,7 +207,7 @@ impl App {
         let Some(m) = &self.menu else { return };
         let (of, at, t0) = (m.of.clone(), m.at, m.t0);
         let items = self.items(&of);
-        let mw = if matches!(of, Of::Screens | Of::Mics) { 340.0 } else { 236.0 };
+        let mw = if matches!(of, Of::Screens | Of::Mics | Of::Wallpaper(_)) { 340.0 } else { 236.0 };
         let mh = items.iter().map(|i| if i.is_some() { 34.0 } else { 11.0 }).sum::<f32>() + 12.0;
         let x = if at.0 + mw > w - 8.0 { at.0 - mw } else { at.0 }.max(8.0);
         let y = if at.1 + mh > h - 8.0 { (at.1 - mh).max((h - mh - 8.0).clamp(8.0, at.1)) } else { at.1 };
@@ -287,6 +299,15 @@ impl App {
                 self.cmds.push(Cmd::Save);
             }
             Some(Do::Convert(f)) => self.open_menu(at, Of::Convert(f)),
+            Some(Do::Wall(f)) => {
+                self.wall_screens = crate::wallpaper::monitors();
+                // Un seul écran : inutile de demander, on pose le fond tout de suite.
+                if self.wall_screens.len() <= 1 {
+                    self.cmds.push(Cmd::Wallpaper(f, None));
+                } else {
+                    self.open_menu(at, Of::Wallpaper(f));
+                }
+            }
             Some(Do::Screen(s)) => {
                 self.cfg.video.screen = s;
                 self.cmds.push(Cmd::Save);

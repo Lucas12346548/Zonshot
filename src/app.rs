@@ -48,6 +48,8 @@ pub enum Cmd {
     /// Taille de cette image dans chaque format.
     Measure(PathBuf),
     CopyLink(PathBuf),
+    /// Pose l'image en fond d'écran. None : tous les écrans ; Some(id) : un écran précis.
+    Wallpaper(PathBuf, Option<String>),
     Trash(PathBuf),
     Restore(PathBuf),
     Purge(PathBuf),
@@ -227,6 +229,8 @@ pub struct App {
     pub player_seek: Option<f64>,
     /// Volume du lecteur, de 0 à 100.
     pub player_vol: u32,
+    /// Écrans trouvés quand on choisit un fond d'écran : étiquette et identifiant.
+    pub wall_screens: Vec<(String, String)>,
     pub uploads: HashMap<PathBuf, f32>,
     /// Envois qui attendent leur tour, et envois en cours.
     pub queue: std::collections::VecDeque<PathBuf>,
@@ -340,6 +344,7 @@ impl App {
             player_ui: Instant::now(),
             player_seek: None,
             player_vol: 100,
+            wall_screens: Vec::new(),
             uploads: HashMap::new(),
             queue: Default::default(),
             sending: 0,
