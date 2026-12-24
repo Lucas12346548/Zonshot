@@ -84,7 +84,7 @@ struct Release {
     sha: [u8; 32],
 }
 
-fn hex<const N: usize>(s: &str) -> Option<[u8; N]> {
+pub fn hex<const N: usize>(s: &str) -> Option<[u8; N]> {
     if s.len() != N * 2 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
@@ -95,7 +95,7 @@ fn hex<const N: usize>(s: &str) -> Option<[u8; N]> {
     Some(out)
 }
 
-fn sha256(data: &[u8]) -> Option<[u8; 32]> {
+pub fn sha256(data: &[u8]) -> Option<[u8; 32]> {
     let mut out = [0; 32];
     unsafe { BCryptHash(BCRYPT_SHA256_ALG_HANDLE, None, data, &mut out).ok().ok()? };
     Some(out)
@@ -136,7 +136,7 @@ fn read_sheet(text: &str, key: &str) -> Option<Release> {
     Some(Release { version: version.into(), size, sha: hex(sha)? })
 }
 
-struct Handle(*mut core::ffi::c_void);
+pub struct Handle(pub *mut core::ffi::c_void);
 impl Drop for Handle {
     fn drop(&mut self) {
         if !self.0.is_null() {

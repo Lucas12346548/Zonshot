@@ -18,6 +18,9 @@ pub enum Of {
     Format,
     /// Copie d'une capture dans un autre format.
     Convert(PathBuf),
+    /// Écran à filmer, micro à enregistrer.
+    Screens,
+    Mics,
 }
 
 pub struct Menu {
@@ -42,6 +45,7 @@ pub enum Dialog {
     Replace,
     LeaveEditor,
     QuitApp,
+    DropEngine,
 }
 
 #[derive(Clone)]
@@ -58,6 +62,8 @@ enum Do {
     Sort(Sort),
     Format(Format),
     Convert(PathBuf),
+    Screen(String),
+    Mic(String),
     Nothing,
 }
 
@@ -107,6 +113,28 @@ impl App {
                 .iter()
                 .map(|f| Some(It { ic: Ic::Check, name: format!("{}, {}", f.name(), f.hint()), act: Do::Format(*f), red: false, on: self.cfg.format == *f }))
                 .collect(),
+            Of::Screens => {
+                let v = &self.cfg.video.screen;
+                let list = self.video.info.as_ref().map(|i| i.screens.as_slice()).unwrap_or(&[]);
+                let known = list.iter().any(|s| s.id == *v);
+                list.iter()
+                    .map(|s| {
+                        // L'écran principal est suivi, même si on le change dans Windows.
+                        let id = if s.main { String::new() } else { s.id.clone() };
+                        let on = if known { s.id == *v } else { s.main };
+                        Some(It { ic: Ic::Check, name: format!("{}, {} × {}", s.name, s.size.0, s.size.1), act: Do::Screen(id), red: false, on })
+                    })
+                    .collect()
+            }
+            Of::Mics => {
+                let v = &self.cfg.video.mic_id;
+                let list = self.video.info.as_ref().map(|i| i.mics.as_slice()).unwrap_or(&[]);
+                let known = list.iter().any(|m| m.0 == *v);
+                std::iter::once(("", "Celui de Windows"))
+                    .chain(list.iter().map(|m| (m.0.as_str(), m.1.as_str())))
+                    .map(|(id, name)| Some(It { ic: Ic::Check, name: name.into(), act: Do::Mic(id.into()), red: false, on: if known { id == v } else { id.is_empty() } }))
+                    .collect()
+            }
             Of::Convert(p) => Format::ALL
                 .iter()
                 .filter(|f| Format::of(p) != Some(**f))
@@ -167,7 +195,7 @@ impl App {
         let Some(m) = &self.menu else { return };
         let (of, at, t0) = (m.of.clone(), m.at, m.t0);
         let items = self.items(&of);
-        let mw = 236.0;
+        let mw = if matches!(of, Of::Screens | Of::Mics) { 340.0 } else { 236.0 };
         let mh = items.iter().map(|i| if i.is_some() { 34.0 } else { 11.0 }).sum::<f32>() + 12.0;
         let x = if at.0 + mw > w - 8.0 { at.0 - mw } else { at.0 }.max(8.0);
         let y = if at.1 + mh > h - 8.0 { (at.1 - mh).max((h - mh - 8.0).clamp(8.0, at.1)) } else { at.1 };
@@ -214,7 +242,7 @@ impl App {
                 }
                 let c = if i.red { danger() } else if off { soft() } else { fg() };
                 let m = (row.x + 20.0, row.mid().1);
-                if !matches!(of, Of::Sort | Of::Format) || i.on {
+                if !matches!(of, Of::Sort | Of::Format | Of::Screens | Of::Mics) || i.on {
                     p.icon(i.ic, m, 18.0, if i.on { accent() } else if i.red || off { c } else { blend(soft(), accent(), hv) });
                 }
                 p.text(&i.name, r(row.x + 40.0, row.y, row.w - 48.0, 33.0), 14.0, 400, Al::L, c);
@@ -259,6 +287,14 @@ impl App {
                 self.cmds.push(Cmd::Save);
             }
             Some(Do::Convert(f)) => self.open_menu(at, Of::Convert(f)),
+            Some(Do::Screen(s)) => {
+                self.cfg.video.screen = s;
+                self.cmds.push(Cmd::Save);
+            }
+            Some(Do::Mic(s)) => {
+                self.cfg.video.mic_id = s;
+                self.cmds.push(Cmd::Save);
+            }
             Some(Do::Nothing) | None => {}
         }
     }
@@ -343,6 +379,12 @@ impl App {
                 "Quitter",
                 Btn::Danger,
             ),
+            Dialog::DropEngine => (
+                "Supprimer le moteur vidéo ?",
+                "La vidéo et le replay s'arrêtent. Tes vidéos restent dans leur dossier. Tu pourras réinstaller le moteur ici.".to_string(),
+                "Supprimer",
+                Btn::Danger,
+            ),
             Dialog::QuitApp => (
                 "Quitter Zonshot ?",
                 "Une image est en cours de modification. Tes changements seront perdus.".to_string(),
@@ -390,6 +432,7 @@ impl App {
             }
             Dialog::Replace => self.cmds.push(Cmd::EditorSave(true)),
             Dialog::LeaveEditor => self.close_editor(),
+            Dialog::DropEngine => self.cmds.push(Cmd::Video(crate::clips::Do::Remove)),
             Dialog::QuitApp => {
                 self.editor = None;
                 self.cmds.push(Cmd::Quit);

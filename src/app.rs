@@ -64,6 +64,7 @@ pub enum Cmd {
     Save,
     TestHosts,
     WatchMemory,
+    Video(crate::clips::Do),
     /// `true` : installe la version trouvée. `false` : cherche.
     Update(bool),
     Minimize,
@@ -81,12 +82,13 @@ pub enum Page {
     Links = 7,
     Stats = 8,
     Look = 9,
+    Videos = 10,
 }
 
 impl Page {
     /// Place dans le menu, pour que les pages glissent dans le bon sens.
     fn rank(self) -> u8 {
-        [Page::Home, Page::Gallery, Page::Links, Page::Stats, Page::Look, Page::Settings, Page::Guide, Page::About]
+        [Page::Home, Page::Gallery, Page::Links, Page::Videos, Page::Stats, Page::Look, Page::Settings, Page::Guide, Page::About]
             .iter()
             .position(|p| *p == self)
             .unwrap_or(0) as u8
@@ -189,7 +191,7 @@ pub struct App {
     pub(crate) page_t0: Instant,
     /// Sens d'arrivée de la page : 1 par le bas, -1 par le haut.
     page_dir: f32,
-    pub(crate) scroll: [Scroll; 10], // accueil, galerie, paramètres, à propos, collections, choix de collection, guide, liens, statistiques, apparence
+    pub(crate) scroll: [Scroll; 12], // accueil, galerie, paramètres, à propos, collections, choix de collection, guide, liens, statistiques, apparence, réglages de la vidéo, vidéos
     pub ui: Ui,
     pub gfx: Option<Gfx>,
     pub size: (u32, u32),
@@ -232,13 +234,14 @@ pub struct App {
     decoder: Option<Decoder>,
     need: Vec<PathBuf>,
     pub recording: bool,
-    pub hotkey_ok: bool,
+    /// Raccourcis libres : capture, GIF, vidéo, clip.
+    pub key_ok: [bool; 4],
     /// Dernier raccourci demandé à Windows.
-    pub registered: Option<[sys::Hotkey; 2]>,
-    /// Le raccourci en cours de choix est celui des GIF.
-    pub rec_gif: bool,
-    pub gif_ok: bool,
+    pub registered: Option<[Option<sys::Hotkey>; 4]>,
+    /// Raccourci en cours de choix, dans le même ordre.
+    pub rec_key: usize,
     pub asked: bool,
+    pub video: crate::clips::Video,
     /// Fenêtre masquée le temps d'une capture.
     pub held: bool,
     /// Un premier ordre du gardien a été traité.
@@ -337,11 +340,11 @@ impl App {
             decoder: None,
             need: Vec::new(),
             recording: false,
-            hotkey_ok: true,
+            key_ok: [true; 4],
             registered: None,
-            rec_gif: false,
-            gif_ok: true,
+            rec_key: 0,
             asked: false,
+            video: Default::default(),
             held: false,
             served: false,
             last_order: Instant::now(),
@@ -529,6 +532,10 @@ impl App {
             self.page_t0 = Instant::now();
             self.recording = false;
             self.ui.focus = 0;
+            self.video.tab = false;
+            if p == Page::Videos {
+                self.cmds.push(Cmd::Video(crate::clips::Do::Refresh));
+            }
         }
         self.menu = None;
     }
@@ -812,6 +819,7 @@ impl App {
                 Page::Links => self.links_page(ui, p, area, oy),
                 Page::Stats => self.stats_page(ui, p, area, oy),
                 Page::Look => self.look_page(ui, p, area, oy),
+                Page::Videos => self.videos_page(ui, p, area, oy),
             });
             self.sidebar(ui, p, g, h);
             self.viewer(ui, p, w, h);
@@ -947,6 +955,7 @@ impl App {
             gal(View::Fav),
             gal(View::Pin),
             self.page == Page::Links,
+            self.page == Page::Videos,
             self.page == Page::Stats,
             gal(View::Bin),
             self.page == Page::Look,
@@ -960,6 +969,7 @@ impl App {
             (Ic::Star, "Favoris", self.counts.0),
             (Ic::Pin, "Épinglées", self.counts.1),
             (Ic::Link, "Liens", self.links.len()),
+            (Ic::Film, "Vidéos", 0),
             (Ic::Chart, "Statistiques", 0),
             (Ic::Trash, "Corbeille", self.bin.len()),
             (Ic::Palette, "Apparence", 0),
@@ -968,15 +978,15 @@ impl App {
             (Ic::Info, "À propos", 0),
         ];
         // Une petite fenêtre resserre les lignes plutôt que de cacher les collections.
-        let rh = if h < 680.0 { 34.0 } else { 39.0 };
+        let rh = if h < 640.0 { 30.0 } else if h < 720.0 { 34.0 } else { 38.0 };
         let top = y + 56.0;
         let low = panel.bottom() - 8.0 - 4.0 * rh;
         let at = |i: usize| match i {
-            0..=5 => r(x, top + i as f32 * rh, w, rh - 3.0),
-            6..=8 => r(x, low + (i - 6) as f32 * rh, w, rh - 3.0),
-            _ => r(x + (i - 9) as f32 * (w * 0.45), low + 3.0 * rh, if i == 9 { w * 0.45 - 2.0 } else { w * 0.55 }, rh - 3.0),
+            0..=6 => r(x, top + i as f32 * rh, w, rh - 3.0),
+            7..=9 => r(x, low + (i - 7) as f32 * rh, w, rh - 3.0),
+            _ => r(x + (i - 10) as f32 * (w * 0.45), low + 3.0 * rh, if i == 10 { w * 0.45 - 2.0 } else { w * 0.55 }, rh - 3.0),
         };
-        let head = top + 6.0 * rh + 6.0;
+        let head = top + 7.0 * rh + 6.0;
         let zone = r(panel.x, head + 32.0, panel.w, low - 8.0 - head - 32.0);
         let cols = self.lib.cols.clone();
         let cur_col = match self.view {
@@ -997,6 +1007,10 @@ impl App {
 
         for (i, (ic, name, n)) in rows.into_iter().enumerate() {
             let q = self.nav_row(ui, p, at(i), id(name), ic, name, now[i], n);
+            if i == 5 && self.video.filming() {
+                let b = at(i);
+                p.circle((b.right() - 18.0, b.mid().1), 4.5, None, rgb(0xFF3B4E));
+            }
             if q.clicked {
                 match i {
                     0 => self.set_page(Page::Home),
@@ -1004,11 +1018,12 @@ impl App {
                     2 => self.set_view(View::Fav),
                     3 => self.set_view(View::Pin),
                     4 => self.set_page(Page::Links),
-                    5 => self.set_page(Page::Stats),
-                    6 => self.set_view(View::Bin),
-                    7 => self.set_page(Page::Look),
-                    8 => self.set_page(Page::Settings),
-                    9 => self.set_page(Page::Guide),
+                    5 => self.set_page(Page::Videos),
+                    6 => self.set_page(Page::Stats),
+                    7 => self.set_view(View::Bin),
+                    8 => self.set_page(Page::Look),
+                    9 => self.set_page(Page::Settings),
+                    10 => self.set_page(Page::Guide),
                     _ => self.set_page(Page::About),
                 }
             }
@@ -1758,6 +1773,19 @@ impl App {
         p.text("Paramètres", r(a.x + PAD, 54.0, 300.0, 40.0), 28.0, 700, Al::L, fg());
         let w = (a.w - 2.0 * PAD).min(780.0);
         let x = a.x + PAD;
+        if let Some(i) = ui.segment(p, id("set-tab"), r(x + w - 220.0, 56.0, 220.0, 38.0), &["Général", "Vidéo"], self.video.tab as usize) {
+            self.recording = false;
+            if i == 1 {
+                self.open_video_settings();
+            } else {
+                self.video.tab = false;
+            }
+            self.page_t0 = Instant::now();
+        }
+        if self.video.tab {
+            self.video_settings(ui, p, a, oy);
+            return;
+        }
         const RH: f32 = 66.0;
         let jpg = self.cfg.format == Format::Jpg;
         let groups: [(&str, usize); 7] = [
@@ -1794,12 +1822,12 @@ impl App {
 
             // Capture
             let g = open(p, 0);
-            let rec = self.recording && !self.rec_gif;
+            let rec = self.recording && self.rec_key == 0;
             let label = if rec { "Appuie sur une touche".into() } else { self.cfg.hotkey.label() };
             let bw = (p.width(&label, 14.0, 600) + 40.0).max(110.0);
             let (d, c) = if rec {
                 ("Échap pour garder le raccourci actuel.", soft())
-            } else if self.hotkey_ok {
+            } else if self.key_ok[0] {
                 ("Fonctionne partout, même quand Zonshot est réduit. Clique pour changer.", soft())
             } else {
                 ("Déjà pris par une autre application. Choisis une autre touche.", warn())
@@ -1809,7 +1837,7 @@ impl App {
                 && !self.recording
             {
                 self.recording = true;
-                self.rec_gif = false;
+                self.rec_key = 0;
                 ui.focus = id("hotkey");
                 ui.keys.clear();
             }
@@ -1832,12 +1860,12 @@ impl App {
 
             // GIF
             let g = open(p, 1);
-            let rec = self.recording && self.rec_gif;
+            let rec = self.recording && self.rec_key == 1;
             let label = if rec { "Appuie sur une touche".into() } else { self.cfg.gif_key.label() };
             let bw = (p.width(&label, 14.0, 600) + 40.0).max(110.0);
             let (d, c) = if rec {
                 ("Échap pour garder le raccourci actuel.", soft())
-            } else if self.gif_ok {
+            } else if self.key_ok[1] {
                 ("Une fois pour choisir la zone, une deuxième fois pour terminer. 60 s au maximum.", soft())
             } else {
                 ("Déjà pris par une autre application. Choisis une autre touche.", warn())
@@ -1845,7 +1873,7 @@ impl App {
             row(p, g, "Raccourci GIF", d, bw, c);
             if ui.button(p, id("gifkey"), r(rx - bw, g + 14.0, bw, 38.0), None, &label, if rec { Btn::Main } else { Btn::Plain }) && !self.recording {
                 self.recording = true;
-                self.rec_gif = true;
+                self.rec_key = 1;
                 ui.focus = id("gifkey");
                 ui.keys.clear();
             }

@@ -1,5 +1,14 @@
 # Changements
 
+## Version 1.9.0
+1. Vidéo : enregistre ton écran avec le moteur d'OBS Studio. OBS n'est jamais ouvert, tout se règle dans Zonshot.
+2. Replay : Ctrl + F10 garde les dernières secondes, de 15 secondes à 5 minutes.
+3. Réglages : 3 qualités prêtes et une personnalisée, choix de l'écran, souris, son du PC, micro, volumes, réduction de bruit, pistes séparées.
+4. Le replay peut attendre un jeu en plein écran. Le reste du temps, le moteur est fermé et ne prend aucune RAM.
+5. Page Vidéos : lire, copier, ranger ou supprimer tes vidéos et tes clips.
+6. Menu près de l'horloge : filmer, arrêter et garder un clip.
+7. Le moteur se télécharge en un clic, 23 Mo, et se supprime en un clic.
+
 ## Version 1.8.2
 1. Lecture d'un GIF : une boucle de dessin occupait un cœur entier du processeur. Corrigé, il en faut environ 20 fois moins.
 2. Menus : les animations s'arrêtent à 76 images par seconde au lieu de suivre un écran à 144 ou 240 Hz. Le processeur travaille au moins deux fois moins.

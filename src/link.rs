@@ -15,8 +15,13 @@ pub const UI_CLASS: PCWSTR = w!("ZonshotUi");
 pub const CORE_READY: u32 = WM_APP + 20;
 pub const CORE_CAPTURE: u32 = WM_APP + 21;
 pub const CORE_RELOAD: u32 = WM_APP + 22;
-/// 1 : suspend le raccourci. 0 : relit les réglages et le remet. Réponse 1 si les raccourcis sont actifs, 2 si celui des captures est pris, 3 si c'est celui des GIF.
+/// 1 : suspend les raccourcis. 0 : relit les réglages et les remet. Réponse : `KEYS`, plus un bit par raccourci déjà pris ailleurs.
 pub const CORE_PAUSE: u32 = WM_APP + 23;
+pub const KEYS: usize = 0x100;
+/// Vidéo : 0 commence ou termine un enregistrement, 1 garde les dernières secondes, 2 coupe le moteur (réponse 1 quand il est fermé), 3 le relance.
+pub const CORE_VIDEO: u32 = WM_APP + 41;
+/// Réponse : bit 0 moteur lancé, bit 1 replay en marche, bit 2 enregistrement, bit 3 démarrage, puis les secondes filmées à partir du bit 8.
+pub const CORE_VIDEO_STATE: u32 = WM_APP + 42;
 pub const CORE_QUIT: u32 = WM_APP + 24;
 /// Filme une zone, ou arrête le film en cours.
 pub const CORE_FILM: u32 = WM_APP + 26;

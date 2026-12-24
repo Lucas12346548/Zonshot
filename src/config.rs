@@ -37,6 +37,176 @@ pub struct Config {
     pub anims: bool,
     /// La page de bienvenue a été vue.
     pub welcomed: bool,
+    pub video: Video,
+}
+
+/// Vidéo : tout ce qui se règle, sans jamais ouvrir OBS.
+#[derive(Clone, PartialEq, Debug)]
+pub struct Video {
+    pub on: bool,
+    /// Place dans `PRESETS`. La dernière place : réglages personnels.
+    pub preset: usize,
+    /// Hauteur de l'image, 0 pour celle de l'écran.
+    pub height: u32,
+    pub fps: u32,
+    pub quality: usize,
+    /// Écran à filmer, vide pour l'écran principal.
+    pub screen: String,
+    pub cursor: bool,
+    pub desk: bool,
+    pub desk_vol: u32,
+    pub mic: bool,
+    /// Micro choisi, vide pour celui de Windows.
+    pub mic_id: String,
+    pub mic_vol: u32,
+    pub denoise: bool,
+    /// Son du PC et micro aussi sur leurs propres pistes.
+    pub tracks: bool,
+    pub replay: bool,
+    pub secs: u32,
+    /// Le replay ne tourne que devant un programme en plein écran.
+    pub games: bool,
+    pub dir: PathBuf,
+    pub rec_key: Hotkey,
+    pub clip_key: Hotkey,
+}
+
+/// Nom, hauteur, images par seconde, qualité.
+pub const PRESETS: [(&str, u32, u32, usize); 3] = [("Léger", 720, 30, 0), ("Standard", 720, 60, 1), ("Qualité", 1080, 60, 1)];
+pub const CUSTOM_PRESET: usize = PRESETS.len();
+pub const HEIGHTS: [u32; 5] = [480, 720, 1080, 1440, 0];
+pub const FPS: [u32; 3] = [30, 60, 120];
+pub const SECS: [u32; 5] = [15, 30, 60, 120, 300];
+
+impl Default for Video {
+    fn default() -> Self {
+        Video {
+            on: false,
+            preset: 0,
+            height: 720,
+            fps: 60,
+            quality: 1,
+            screen: String::new(),
+            cursor: true,
+            desk: true,
+            desk_vol: 100,
+            mic: false,
+            mic_id: String::new(),
+            mic_vol: 100,
+            denoise: true,
+            tracks: false,
+            replay: false,
+            secs: 30,
+            games: true,
+            dir: sys::default_clips_dir(),
+            rec_key: Hotkey { mods: 2, vk: 0x78 },
+            clip_key: Hotkey { mods: 2, vk: 0x79 },
+        }
+    }
+}
+
+impl Video {
+    /// Hauteur, images par seconde et qualité retenues.
+    pub fn plan(&self) -> (u32, u32, usize) {
+        PRESETS.get(self.preset).map_or((self.height, self.fps, self.quality), |p| (p.1, p.2, p.3))
+    }
+
+    /// Taille de la vidéo pour cet écran. Jamais plus grande que l'écran.
+    pub fn size(&self, screen: (u32, u32)) -> (u32, u32) {
+        let (w, h) = (screen.0.max(32), screen.1.max(32));
+        let to = match self.plan().0 {
+            0 => h,
+            n => n.min(h),
+        };
+        // OBS demande une largeur multiple de 4 et une hauteur paire.
+        (((w as u64 * to as u64 + h as u64 / 2) / h as u64) as u32 & !3, to & !1)
+    }
+
+    /// Débit au plus haut, en kilobits par seconde. Une image calme en utilise bien moins.
+    pub fn kbps(&self, screen: (u32, u32)) -> u32 {
+        let ((w, h), (_, fps, q)) = (self.size(screen), self.plan());
+        // Une image de plus par seconde coûte moins cher que la précédente.
+        let speed = 30.0 + (fps as f32 - 30.0).max(0.0) * 0.6;
+        let bits = w as f32 * h as f32 * speed * [0.085, 0.105, 0.17][q.min(2)];
+        ((bits / 1000.0) as u32).clamp(800, 60_000)
+    }
+
+    /// Ce qui demande un nouveau départ du moteur. Le reste change sans le couper.
+    pub fn engine(&self) -> Video {
+        let (height, fps, quality) = self.plan();
+        let d = Video::default();
+        Video {
+            on: true, preset: CUSTOM_PRESET, height, fps, quality, desk_vol: 0, mic_vol: 0, replay: false, games: false,
+            rec_key: d.rec_key, clip_key: d.clip_key, ..self.clone()
+        }
+    }
+
+    pub fn sounds(&self) -> usize {
+        if self.tracks && self.desk && self.mic { 3 } else { 1 }
+    }
+
+    /// RAM que le replay peut prendre au plus, en Mo.
+    pub fn replay_mb(&self, screen: (u32, u32)) -> u32 {
+        ((self.kbps(screen) as f32 * 1.1 + 160.0 * self.sounds() as f32) * self.secs as f32 / 8000.0).ceil() as u32
+    }
+
+    fn read(&mut self, k: &str, v: &str) {
+        let b = v == "1";
+        let key = |old: Hotkey| match v.split_once(',').map(|(m, k)| (m.parse(), k.parse())) {
+            Some((Ok(mods), Ok(vk))) if (Hotkey { mods, vk }).usable() => Hotkey { mods, vk },
+            _ => old,
+        };
+        match k {
+            "on" => self.on = b,
+            "preset" => self.preset = v.parse().ok().filter(|i| *i <= CUSTOM_PRESET).unwrap_or(self.preset),
+            "height" => self.height = v.parse().ok().filter(|n| HEIGHTS.contains(n)).unwrap_or(self.height),
+            "fps" => self.fps = v.parse().ok().filter(|n| FPS.contains(n)).unwrap_or(self.fps),
+            "quality" => self.quality = v.parse().ok().filter(|n| *n < 3).unwrap_or(self.quality),
+            "screen" => self.screen = v.into(),
+            "cursor" => self.cursor = b,
+            "desk" => self.desk = b,
+            "desk_vol" => self.desk_vol = v.parse().unwrap_or(100).min(100),
+            "mic" => self.mic = b,
+            "mic_id" => self.mic_id = v.into(),
+            "mic_vol" => self.mic_vol = v.parse().unwrap_or(100).min(200),
+            "denoise" => self.denoise = b,
+            "tracks" => self.tracks = b,
+            "replay" => self.replay = b,
+            "secs" => self.secs = v.parse().ok().filter(|n| SECS.contains(n)).unwrap_or(self.secs),
+            "games" => self.games = b,
+            "dir" if !v.is_empty() => self.dir = PathBuf::from(v),
+            "rec_key" => self.rec_key = key(self.rec_key),
+            "clip_key" => self.clip_key = key(self.clip_key),
+            _ => {}
+        }
+    }
+
+    fn write(&self) -> String {
+        let b = |x: bool| x as u8;
+        let list: [(&str, String); 20] = [
+            ("on", b(self.on).to_string()),
+            ("preset", self.preset.to_string()),
+            ("height", self.height.to_string()),
+            ("fps", self.fps.to_string()),
+            ("quality", self.quality.to_string()),
+            ("screen", self.screen.clone()),
+            ("cursor", b(self.cursor).to_string()),
+            ("desk", b(self.desk).to_string()),
+            ("desk_vol", self.desk_vol.to_string()),
+            ("mic", b(self.mic).to_string()),
+            ("mic_id", self.mic_id.clone()),
+            ("mic_vol", self.mic_vol.to_string()),
+            ("denoise", b(self.denoise).to_string()),
+            ("tracks", b(self.tracks).to_string()),
+            ("replay", b(self.replay).to_string()),
+            ("secs", self.secs.to_string()),
+            ("games", b(self.games).to_string()),
+            ("dir", self.dir.display().to_string()),
+            ("rec_key", format!("{},{}", self.rec_key.mods, self.rec_key.vk)),
+            ("clip_key", format!("{},{}", self.clip_key.mods, self.clip_key.vk)),
+        ];
+        list.iter().map(|(k, v)| format!("video_{k}={v}\n")).collect()
+    }
 }
 
 pub const GIF_FPS: [u32; 3] = [10, 15, 20];
@@ -105,6 +275,7 @@ impl Default for Config {
             corners: 1,
             anims: true,
             welcomed: false,
+            video: Video::default(),
         }
     }
 }
@@ -127,6 +298,10 @@ impl Config {
             let Some((k, v)) = line.split_once('=') else { continue };
             let (k, v) = (k.trim(), v.trim());
             let b = v == "1";
+            if let Some(k) = k.strip_prefix("video_") {
+                c.video.read(k, v);
+                continue;
+            }
             match k {
                 "hotkey" => {
                     if let Some((m, vk)) = v.split_once(',') {
@@ -187,7 +362,22 @@ impl Config {
             self.format.ext(), self.quality, self.notify as u8, self.host,
             self.gif_key.mods, self.gif_key.vk, self.gif_fps, self.gif_max,
             self.theme, self.accent, self.custom, self.corners, b(self.anims), b(self.welcomed)
-        )
+        ) + &self.video.write()
+    }
+
+    /// Raccourcis demandés à Windows : capture, GIF, vidéo, clip. Les deux derniers n'existent qu'avec la vidéo.
+    pub fn keys(&self) -> [Option<Hotkey>; 4] {
+        let v = |k: Hotkey| self.video.on.then_some(k);
+        [Some(self.hotkey), Some(self.gif_key), v(self.video.rec_key), v(self.video.clip_key)]
+    }
+
+    pub fn key_mut(&mut self, i: usize) -> &mut Hotkey {
+        match i {
+            0 => &mut self.hotkey,
+            1 => &mut self.gif_key,
+            2 => &mut self.video.rec_key,
+            _ => &mut self.video.clip_key,
+        }
     }
 
     /// Sans notification, rien ne proposerait d'enregistrer : une capture ni enregistrée ni copiée serait perdue.
@@ -237,6 +427,27 @@ mod tests {
         // Réglages d'une ancienne version : rien ne change pour l'utilisateur.
         let old = Config::parse("hotkey=0,119\nautosave=1\n");
         assert_eq!((old.format, old.quality, old.notify), (Format::Png, 92, Notify::All));
+    }
+    #[test]
+    fn video() {
+        let mut c = Config::default();
+        c.video = Video {
+            on: true, preset: CUSTOM_PRESET, height: 1440, fps: 120, quality: 2, screen: "\\\\?\\DISPLAY#A=B".into(), cursor: false, desk: false, desk_vol: 40, mic: true,
+            mic_id: "{0.0.1}.{x}".into(), mic_vol: 180, denoise: false, tracks: true, replay: true, secs: 300, games: false, dir: PathBuf::from("E:\\Clips = jeux"),
+            rec_key: Hotkey { mods: 6, vk: 0x52 }, clip_key: Hotkey { mods: 1, vk: 0x79 },
+        };
+        assert_eq!(Config::parse(&c.serialize()).video, c.video);
+        let d = Config::parse("video_preset=9\nvideo_secs=7\nvideo_fps=61\nvideo_mic_vol=999\nvideo_rec_key=0,65\n").video;
+        assert_eq!((d.preset, d.secs, d.fps, d.mic_vol, d.rec_key), (0, 30, 60, 200, Video::default().rec_key));
+        let of = |preset| Video { preset, ..Video::default() };
+        assert_eq!(of(0).size((1920, 1080)), (1280, 720));
+        assert_eq!(of(2).size((1366, 768)), (1364, 768));
+        assert_eq!(of(2).size((2560, 1440)), (1920, 1080));
+        assert_eq!(of(1).size((3440, 1440)), (1720, 720));
+        let rate = |p| of(p).kbps((1920, 1080));
+        assert!(rate(0) < rate(1) && rate(1) < rate(2), "{} {} {}", rate(0), rate(1), rate(2));
+        assert!((2000..2800).contains(&rate(0)) && (9000..11500).contains(&rate(2)), "{} {}", rate(0), rate(2));
+        assert!(of(0).replay_mb((1920, 1080)) < 12);
     }
     #[test]
     fn garbage_is_ignored() {

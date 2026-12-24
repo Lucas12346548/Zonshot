@@ -3,7 +3,7 @@ members = ["installateur"]
 
 [package]
 name = "zonshot"
-version = "1.8.2"
+version = "1.9.0"
 edition = "2021"
 description = "Capture d'écran légère pour Windows 10 et 11"
 
@@ -25,6 +25,8 @@ image-webp = "0.2"
 jpeg-encoder = { version = "0.6", default-features = false, features = ["std"] }
 gif = { version = "0.14", default-features = false, features = ["std", "color_quant"] }
 weezl = "0.1"
+# Décompresse le moteur vidéo téléchargé.
+miniz_oxide = "0.9"
 
 [dependencies.windows]
 version = "0.62"
@@ -38,6 +40,8 @@ features = [
   "Win32_Graphics_Dxgi_Common",
   "Win32_Graphics_Gdi",
   "Win32_Graphics_Imaging",
+  "Win32_Media_Audio",
+  "Win32_Devices_Display",
   "Win32_Networking_WinHttp",
   "Win32_Security",
   "Win32_Security_Cryptography",
@@ -45,6 +49,7 @@ features = [
   "Win32_System_Com",
   "Win32_System_Com_StructuredStorage",
   "Win32_System_DataExchange",
+  "Win32_System_Diagnostics_Debug",
   "Win32_System_LibraryLoader",
   "Win32_System_Memory",
   "Win32_System_Ole",
@@ -61,6 +66,7 @@ features = [
   "Win32_UI_Input_KeyboardAndMouse",
   "Win32_UI_Shell",
   "Win32_UI_Shell_Common",
+  "Win32_UI_Shell_PropertiesSystem",
   "Win32_UI_WindowsAndMessaging",
 ]
 

@@ -5,6 +5,7 @@ mod anim;
 mod app;
 mod capture;
 mod clipboard;
+mod clips;
 mod config;
 mod drop;
 mod film;
@@ -16,16 +17,20 @@ mod imaging;
 mod library;
 mod look;
 mod menu;
+mod moteur;
+mod obs;
 mod pages;
 mod link;
 mod panels;
 mod resident;
 mod store;
+mod screens;
 mod sys;
 mod toast;
 mod tray;
 mod ui;
 mod update;
+mod video;
 mod worker;
 
 /// Tests seulement : compte la mémoire réellement réservée par Zonshot, pour repérer une fuite.
@@ -128,6 +133,8 @@ const TIMER_MEM: usize = 5;
 const TIMER_PLAY: usize = 6;
 /// Fenêtre ouverte sans rien dessiner depuis un moment : elle rend sa mémoire.
 const TIMER_REST: usize = 7;
+/// État de l'enregistrement, seulement quand une page de la vidéo est ouverte.
+const TIMER_VIDEO: usize = 8;
 static RESTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// Un ordre du gardien attend d'être traité.
 const WM_ORDER: u32 = WM_APP + 5;
@@ -162,6 +169,12 @@ fn toast(t: Toast) {
             Notify::Off => false,
         };
         if ok {
+            // Une notification ne doit pas se retrouver dans la vidéo.
+            if a.cfg.video.on {
+                unsafe {
+                    let _ = SetWindowDisplayAffinity(a.toasts.hwnd, WDA_EXCLUDEFROMCAPTURE);
+                }
+            }
             a.toasts.push(t);
             return false;
         }
@@ -186,6 +199,16 @@ fn main() {
         }
         if has("--maj-installer") {
             std::process::exit(update::run_install());
+        }
+        if has("--moteur-installer") {
+            std::process::exit(moteur::run_install());
+        }
+        if has("--video-essai") {
+            std::process::exit(video::run_test());
+        }
+        if has("--video") {
+            video::run(&std::env::args().skip(2).collect::<Vec<_>>());
+            return;
         }
         if has("--gif") {
             film::run();
@@ -392,6 +415,7 @@ fn close_if_idle(h: HWND) {
     }
     let idle = with(|a| {
         a.uploads.is_empty()
+            && a.video.load.is_none()
             && a.toasts.is_empty()
             && !a.held
             && !a.editor.as_ref().is_some_and(|e| e.dirty() || e.saving)
@@ -426,12 +450,40 @@ fn order(s: &str) {
         }
         "settings" => show(Some(Page::Settings)),
         "stats" => show(Some(Page::Stats)),
+        "videos" => {
+            // Aussi quand la page est déjà ouverte : la liste a pu changer.
+            with(|a| a.cmds.push(Cmd::Video(clips::Do::Refresh)));
+            show(Some(Page::Videos));
+        }
+        "filme" => {
+            read_video();
+            let k = with(|a| a.cfg.video.rec_key.label()).unwrap_or_default();
+            toast(Toast::new("film", Kind::Ok, "Enregistrement en cours", &format!("{k} pour arrêter.")));
+        }
+        "film" | "clip" => {
+            read_video();
+            let (path, replay, ms) = (PathBuf::from(arg(1)), f[0] == "clip", arg(2).parse().unwrap_or(0));
+            if with(|a| a.page == Page::Videos) == Some(true) {
+                with(|a| a.cmds.push(Cmd::Video(clips::Do::Refresh)));
+            }
+            worker::heavy(move || {
+                let thumb = format::decode_thumb(&path, (184, 128)).ok();
+                worker::post(Msg::Filmed { path, replay, ms, thumb });
+            });
+        }
+        "novideo" => {
+            read_video();
+            let mut t = Toast::new("film", Kind::Error, "Vidéo", &arg(1));
+            t.buttons = vec![("Réglages", Act::VideoSettings)];
+            t.secs = 9.0;
+            toast(t);
+        }
         "view" => view(PathBuf::from(arg(1))),
         "copy" => exec(Cmd::CopyImage(PathBuf::from(arg(1)))),
         "link" => act(Act::Link(PathBuf::from(arg(1)))),
         "quit" => quit(),
         "badkey" => {
-            with(|a| a.hotkey_ok = false);
+            with(|a| a.key_ok[0] = false);
             bad_key();
         }
         "majdispo" => {
@@ -534,17 +586,18 @@ fn after() {
         }
         v.into_iter().for_each(exec);
     }
-    let Some((want, have)) = with(|a| ((!a.recording).then_some([a.cfg.hotkey, a.cfg.gif_key]), a.registered)) else { return };
+    let Some((want, have)) = with(|a| ((!a.recording).then(|| a.cfg.keys()), a.registered)) else { return };
     if want == have {
         return;
     }
     // Le raccourci est suspendu pendant qu'on en choisit un autre, puis le gardien relit les réglages.
     let said = link::ask_core(link::CORE_PAUSE, want.is_none() as usize);
-    let ok = said != 2;
+    // Sans réponse, le gardien est occupé : on ne l'accuse pas d'un raccourci déjà pris.
+    let bad = if said & link::KEYS != 0 && want.is_some() { said & 15 } else { 0 };
+    let ok = bad & 1 == 0;
     let first = with(|a| {
         a.registered = want;
-        a.hotkey_ok = ok || want.is_none();
-        a.gif_ok = said != 3 || want.is_none();
+        a.key_ok = [0, 1, 2, 3].map(|i| bad >> i & 1 == 0);
         !std::mem::replace(&mut a.asked, true)
     });
     if !ok && want.is_some() && first == Some(false) {
@@ -755,6 +808,7 @@ fn exec(c: Cmd) {
             }
         }
         Cmd::Update(install) => update_core(install),
+        Cmd::Video(d) => video(d),
         Cmd::Minimize => unsafe {
             let _ = ShowWindow(h, SW_MINIMIZE);
         },
@@ -976,6 +1030,153 @@ fn update_core(install: bool) {
     link::post_core(link::CORE_UPDATE, install as usize);
 }
 
+fn read_video() {
+    let s = link::ask_core(link::CORE_VIDEO_STATE, 0);
+    let new = with(|a| {
+        let new = (a.video.state ^ s) & 15 != 0;
+        a.video.state = s;
+        a.video.at = std::time::Instant::now();
+        new
+    });
+    if new == Some(true) {
+        repaint(false);
+    }
+}
+
+/// Une page de la vidéo est à l'écran.
+fn on_video() -> bool {
+    let h = main_hwnd();
+    with(|a| a.page == Page::Videos || a.page == Page::Settings && a.video.tab) == Some(true) && unsafe { IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() }
+}
+
+/// Images que le PC n'a pas eu le temps de faire, en pour cent.
+fn lateness(s: &str) -> String {
+    match s.parse::<u32>() {
+        Ok(n) if n >= 5 => format!(", mais {n} % des images en retard. Choisis Léger."),
+        _ => ".".into(),
+    }
+}
+
+fn install_engine() {
+    use std::io::BufRead;
+    use std::os::windows::process::CommandExt;
+    let run = std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--moteur-installer").creation_flags(NO_WINDOW).stdout(std::process::Stdio::piped()).spawn());
+    let mut last = String::new();
+    if let Ok(mut c) = run {
+        for l in c.stdout.take().into_iter().flat_map(|o| std::io::BufReader::new(o).lines()).map_while(Result::ok) {
+            last = l.clone();
+            worker::post(Msg::Engine(l));
+        }
+        let _ = c.wait();
+    }
+    if last != "ok" && !last.starts_with("err ") {
+        worker::post(Msg::Engine("err L'installation s'est arrêtée. Réessaie.".into()));
+    }
+}
+
+fn remove_engine() {
+    // Le moteur ferme d'abord ses fichiers.
+    for _ in 0..40 {
+        if link::ask_core(link::CORE_VIDEO, 2) != 0 || link::core().is_none() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(250));
+    }
+    let r = moteur::remove();
+    link::ask_core(link::CORE_VIDEO, 3);
+    worker::post(Msg::Engine(match r {
+        Ok(()) => "parti".into(),
+        Err(e) => format!("reste {}", sys::why(&e)),
+    }));
+}
+
+fn test_engine() {
+    use std::os::windows::process::CommandExt;
+    let r = moteur::exe().and_then(|e| std::process::Command::new(e).arg("--video-essai").creation_flags(NO_WINDOW).output());
+    let said = r.map(|o| String::from_utf8_lossy(&o.stdout).into_owned()).unwrap_or_default();
+    let f: Vec<&str> = said.split('\n').collect();
+    worker::post(Msg::Tested(match f[..] {
+        ["ok", "processeur", plan, late, _] => Ok(format!("Ça marche avec le processeur. {plan}{}", lateness(late))),
+        ["ok", card, plan, late, _] => Ok(format!("Ça marche avec la carte {card}. {plan}{}", lateness(late))),
+        ["err", why] if !why.is_empty() => Err(why.into()),
+        _ => Err("Le moteur s'est arrêté pendant l'essai.".into()),
+    }));
+}
+
+const NO_WINDOW: u32 = 0x0800_0000;
+
+fn video(d: clips::Do) {
+    use clips::Do;
+    let h = main_hwnd();
+    match d {
+        Do::Record | Do::Clip => {
+            link::post_core(link::CORE_VIDEO, (d == Do::Clip) as usize);
+            unsafe {
+                SetTimer(Some(h), TIMER_VIDEO, 250, None);
+            }
+        }
+        Do::Refresh => {
+            read_video();
+            unsafe {
+                SetTimer(Some(h), TIMER_VIDEO, 1000, None);
+            }
+            let Some(dir) = with(|a| a.cfg.video.dir.clone()) else { return };
+            worker::spawn(move || worker::post(Msg::Video(Box::new(clips::look(&dir)))));
+        }
+        Do::Install => {
+            std::thread::spawn(install_engine);
+        }
+        Do::Remove => {
+            with(|a| {
+                a.cfg.video.on = false;
+                a.video.test = None;
+                a.cmds.push(Cmd::Save);
+            });
+            worker::spawn(remove_engine);
+        }
+        Do::Test => worker::spawn(test_engine),
+        Do::Runtime => {
+            sys::shell_open(moteur::RUNTIME_URL);
+        }
+        Do::Browse => {
+            let Some(d) = with(|a| a.cfg.video.dir.clone()) else { return };
+            let Some(n) = sys::pick_folder(h, "Dossier des vidéos", &d) else { return };
+            let probe = n.join(format!(".zonshot-{}", std::process::id()));
+            if std::fs::write(&probe, b"").is_ok() {
+                let _ = std::fs::remove_file(&probe);
+                with(|a| {
+                    a.cfg.video.dir = n;
+                    a.cmds.push(Cmd::Save);
+                    a.cmds.push(Cmd::Video(Do::Refresh));
+                });
+            } else {
+                toast(Toast::new("dir", Kind::Error, "Dossier refusé", "Zonshot ne peut pas écrire à cet endroit."));
+            }
+        }
+        Do::Play(p) => exec(Cmd::OpenWith(p)),
+        Do::CopyFile(p) => {
+            if clipboard::set_file(h, &p) {
+                toast(Toast::new("copy", Kind::Ok, "Vidéo copiée", "Colle-la avec Ctrl + V."));
+            } else {
+                clipboard_busy();
+            }
+        }
+        Do::Trash(p) => {
+            if sys::recycle(h, &p) {
+                with(|a| {
+                    if let Some(i) = &mut a.video.info {
+                        i.list.retain(|c| c.shot.path != p);
+                    }
+                });
+                toast(Toast::new("del", Kind::Ok, "Vidéo supprimée", "Elle est dans la corbeille de Windows."));
+            } else if p.exists() {
+                toast(Toast::new("del", Kind::Error, "Suppression impossible", "La vidéo est utilisée ou protégée."));
+            }
+            repaint(false);
+        }
+    }
+}
+
 fn read_update() {
     let n = link::ask_core(link::CORE_UPDATE_FOUND, 0);
     with(|a| a.update = n);
@@ -1001,6 +1202,12 @@ fn act(a: Act) {
         Act::Restore(p) => restore(p),
         Act::Update => update_core(true),
         Act::Settings => show(Some(Page::Settings)),
+        Act::Play(p) => exec(Cmd::OpenWith(p)),
+        Act::Reveal(p) => exec(Cmd::Reveal(p)),
+        Act::VideoSettings => {
+            show(Some(Page::Settings));
+            with(|a| a.open_video_settings());
+        }
         Act::Link(p) => {
             let ok = with(|a| a.cfg.link_ok);
             if ok == Some(false) {
@@ -1569,6 +1776,53 @@ fn work(m: Msg) {
                 toast(t);
             }
         }
+        Msg::Video(i) => {
+            with(|a| a.video.info = Some(*i));
+        }
+        Msg::Engine(s) => {
+            let f: Vec<&str> = s.split(' ').collect();
+            match f[..] {
+                ["p", done, all] => {
+                    with(|a| a.video.load = Some((done.parse().unwrap_or(0), all.parse().unwrap_or(0))));
+                }
+                ["ok"] => {
+                    with(|a| {
+                        a.video.load = None;
+                        a.cfg.video.on = true;
+                        a.cmds.push(Cmd::Save);
+                        a.cmds.push(Cmd::Video(clips::Do::Refresh));
+                    });
+                }
+                ["err", ..] => {
+                    with(|a| {
+                        a.video.load = None;
+                        a.video.fail = s[4..].into();
+                    });
+                }
+                _ => {
+                    with(|a| a.cmds.push(Cmd::Video(clips::Do::Refresh)));
+                    if let Some(why) = s.strip_prefix("reste ") {
+                        toast(Toast::new("film", Kind::Error, "Suppression incomplète", why));
+                    }
+                }
+            }
+        }
+        Msg::Tested(r) => {
+            with(|a| {
+                a.video.testing = false;
+                a.video.test = Some(r);
+            });
+        }
+        Msg::Filmed { path, replay, ms, thumb } => {
+            let size = std::fs::metadata(&path).map_or(0, |m| m.len());
+            let body = if replay { sys::pretty_size(size) } else { format!("{}, {}", clips::clock(ms / 1000), sys::pretty_size(size)) };
+            let mut t = Toast::new("film", Kind::Ok, if replay { "Clip enregistré" } else { "Vidéo enregistrée" }, &body);
+            t.thumb = thumb;
+            t.open = Some(Act::Play(path.clone()));
+            t.buttons = vec![("Dossier", Act::Reveal(path))];
+            t.secs = 6.0;
+            toast(t);
+        }
         Msg::Ping(v) => {
             with(|a| {
                 a.ping = Some(v);
@@ -1589,11 +1843,13 @@ fn record_key(vk: u32) {
         with(|a| a.recording = false);
     } else if k.usable() && !(vk == 0x73 && k.mods == 1) {
         let same = with(|a| {
-            let (mine, other) = if a.rec_gif { (&mut a.cfg.gif_key, a.cfg.hotkey) } else { (&mut a.cfg.hotkey, a.cfg.gif_key) };
-            if k == other {
+            let me = a.rec_key;
+            // Aussi les raccourcis de la vidéo quand elle est coupée : elle peut être remise plus tard.
+            let v = &a.cfg.video;
+            if [a.cfg.hotkey, a.cfg.gif_key, v.rec_key, v.clip_key].iter().enumerate().any(|(i, o)| i != me && *o == k) {
                 return true;
             }
-            *mine = k;
+            *a.cfg.key_mut(me) = k;
             a.recording = false;
             a.cmds.push(Cmd::Save);
             false
@@ -1676,7 +1932,7 @@ extern "system" fn main_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
                     RESTING.store(true, std::sync::atomic::Ordering::Relaxed);
                     SetTimer(Some(h), TIMER_REST, if GetForegroundWindow() == h { 5000 } else { 1500 }, None);
                 }
-                if with(|a| !a.cmds.is_empty() || a.registered != (!a.recording).then_some([a.cfg.hotkey, a.cfg.gif_key])) == Some(true) {
+                if with(|a| !a.cmds.is_empty() || a.registered != (!a.recording).then(|| a.cfg.keys())) == Some(true) {
                     // Traité hors du dessin.
                     let _ = PostMessageW(Some(h), WM_NULL, WPARAM(1), LPARAM(0));
                 }
@@ -1945,6 +2201,16 @@ extern "system" fn main_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
                 }
                 read_update();
                 repaint(false);
+                return LRESULT(0);
+            }
+            WM_TIMER if wp.0 == TIMER_VIDEO => {
+                if on_video() {
+                    read_video();
+                    let soon = with(|a| a.video.starting()) == Some(true);
+                    SetTimer(Some(h), TIMER_VIDEO, if soon { 250 } else { 1000 }, None);
+                } else {
+                    let _ = KillTimer(Some(h), TIMER_VIDEO);
+                }
                 return LRESULT(0);
             }
             WM_TIMER if wp.0 == TIMER_NOTE => {

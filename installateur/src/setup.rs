@@ -198,6 +198,8 @@ fn close_running() -> Res<()> {
         }
     }
     wait_gone(ui, 5.0);
+    // Un enregistrement en cours finit d'écrire son fichier.
+    wait_gone(w!("ZonshotVideo"), 10.0);
     // Laisse Windows libérer le fichier .exe.
     std::thread::sleep(Duration::from_millis(250));
     Ok(())
@@ -464,6 +466,11 @@ pub fn uninstall(dir: &Path, settings: bool, step: impl Fn(f32, &'static str)) -
             let _ = RegDeleteValueW(k, w!("Zonshot"));
             let _ = RegCloseKey(k);
         }
+    }
+    // Le moteur vidéo est retiré dans tous les cas : 53 Mo qui ne servent à rien sans Zonshot.
+    if let Some(d) = known(&FOLDERID_LocalAppData) {
+        let _ = std::fs::remove_dir_all(d.join("Zonshot").join("Moteur video"));
+        let _ = std::fs::remove_dir(d.join("Zonshot"));
     }
     if settings {
         drop_settings();

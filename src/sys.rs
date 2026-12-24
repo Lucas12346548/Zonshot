@@ -31,6 +31,15 @@ pub fn data_dir() -> PathBuf {
     d
 }
 
+/// Fichiers lourds, propres à ce PC.
+pub fn local_dir() -> PathBuf {
+    known_folder(&FOLDERID_LocalAppData).unwrap_or_else(std::env::temp_dir).join("Zonshot")
+}
+
+pub fn default_clips_dir() -> PathBuf {
+    known_folder(&FOLDERID_Videos).unwrap_or_else(data_dir).join("Zonshot")
+}
+
 pub fn default_shots_dir() -> PathBuf {
     known_folder(&FOLDERID_Pictures)
         .unwrap_or_else(data_dir)
@@ -123,6 +132,36 @@ pub fn gaming() -> bool {
     unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN)
 }
 
+/// Un programme occupe tout un écran : un jeu, même en fenêtre sans bordure, ou une vidéo.
+pub fn full_screen() -> bool {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+    if gaming() {
+        return true;
+    }
+    unsafe {
+        let h = GetForegroundWindow();
+        if h.is_invalid() || IsIconic(h).as_bool() || !IsWindowVisible(h).as_bool() {
+            return false;
+        }
+        let mut name = [0u16; 64];
+        let n = GetClassNameW(h, &mut name).max(0) as usize;
+        // Le bureau et l'écran des tâches couvrent aussi tout l'écran.
+        let class = String::from_utf16_lossy(&name[..n]);
+        if ["Progman", "WorkerW", "XamlExplorerHostIslandWindow", "MultitaskingViewFrame", "Windows.UI.Core.CoreWindow"].contains(&class.as_str()) || class.starts_with("Zonshot") {
+            return false;
+        }
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        let mut r = RECT::default();
+        if !GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() || GetWindowRect(h, &mut r).is_err() {
+            return false;
+        }
+        let m = mi.rcMonitor;
+        // Une fenêtre agrandie garde sa barre de titre : elle n'est pas en plein écran.
+        let framed = GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION.0 == WS_CAPTION.0;
+        !framed && r.left <= m.left && r.top <= m.top && r.right >= m.right && r.bottom >= m.bottom
+    }
+}
+
 pub fn animations_enabled() -> bool {
     unsafe {
         let mut on = windows::core::BOOL(1);
@@ -155,6 +194,23 @@ pub fn system_fn(dll: PCWSTR, name: windows::core::PCSTR) -> windows::core::Resu
     unsafe {
         let m = LoadLibraryExW(dll, None, LOAD_LIBRARY_SEARCH_SYSTEM32)?;
         GetProcAddress(m, name).ok_or_else(windows::core::Error::from_thread)
+    }
+}
+
+/// Met un fichier dans la corbeille de Windows. Si ce disque n'en a pas, Windows demande avant d'effacer.
+pub fn recycle(hwnd: HWND, p: &Path) -> bool {
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+    unsafe {
+        let run = || -> windows::core::Result<bool> {
+            let op: IFileOperation = CoCreateInstance(&FileOperation, None, CLSCTX_ALL)?;
+            op.SetOwnerWindow(hwnd)?;
+            op.SetOperationFlags(FOFX_RECYCLEONDELETE | FOFX_ADDUNDORECORD | FOF_ALLOWUNDO | FOF_WANTNUKEWARNING | FOF_NOCONFIRMATION | FOF_SILENT)?;
+            let item: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(p.as_os_str()), None)?;
+            op.DeleteItem(&item, None)?;
+            op.PerformOperations()?;
+            Ok(!op.GetAnyOperationsAborted()?.as_bool())
+        };
+        run().unwrap_or(false) && !p.exists()
     }
 }
 

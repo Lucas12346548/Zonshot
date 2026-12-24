@@ -29,6 +29,11 @@ pub enum Act {
     Link(PathBuf),
     /// Installe la version trouvée.
     Update,
+    /// Lit une vidéo, ou montre son fichier.
+    Play(PathBuf),
+    Reveal(PathBuf),
+    /// Réglages de la vidéo.
+    VideoSettings,
 }
 
 #[derive(Clone, Copy, PartialEq)]

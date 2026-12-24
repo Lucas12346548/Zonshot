@@ -1,10 +1,10 @@
 //! Le gardien : la seule partie qui reste en mémoire. Raccourci global, capture, enregistrement, icône.
-use crate::config::{Config, Notify};
+use crate::config::{self, Config, Notify};
 use crate::format;
 use crate::imaging::{self, Pixels};
 use crate::link::*;
 use crate::sys::{self, Hotkey};
-use crate::{clipboard, store, tray, update};
+use crate::{clipboard, moteur, store, tray, update, video};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::time::Instant;
@@ -20,16 +20,21 @@ const FILM_END: u32 = WM_APP + 32;
 const UPDATE_CHECKED: u32 = WM_APP + 33;
 const UPDATE_FAILED: u32 = WM_APP + 34;
 const MENU_DO: u32 = WM_APP + 35;
+const VIDEO_END: u32 = WM_APP + 36;
+const VIDEO_TIMER: usize = 2;
 const UPDATE_TIMER: usize = 1;
 const HOTKEY_ID: i32 = 1;
 const GIF_ID: i32 = 2;
+const REC_ID: i32 = 3;
+const CLIP_ID: i32 = 4;
 
 struct Core {
     hwnd: HWND,
     cfg: Config,
-    /// Raccourcis demandés à Windows : capture, puis GIF.
-    reg: Option<[Hotkey; 2]>,
-    ok: [bool; 2],
+    /// Raccourcis demandés à Windows : capture, GIF, vidéo, clip.
+    reg: [Option<Hotkey>; 4],
+    ok: [bool; 4],
+    video: Video,
     /// Un film est en cours, ou sa zone est en train d'être choisie.
     filming: bool,
     paused: bool,
@@ -47,6 +52,27 @@ struct Core {
     /// La recherche en cours a été demandée : on répond même si rien n'est nouveau.
     asked: bool,
     installing: Option<Instant>,
+}
+
+/// Suivi du moteur vidéo, qui vit dans son propre programme.
+#[derive(Default)]
+struct Video {
+    /// Le programme est lancé.
+    up: bool,
+    /// Il a répondu au moins une fois.
+    ready: bool,
+    replay: bool,
+    film: Option<Instant>,
+    /// Fermeture demandée par Zonshot : ce n'est pas une panne.
+    closing: bool,
+    /// Pannes à la suite. Après trois, le replay ne se relance plus tout seul.
+    fails: u32,
+    /// Dernière fois qu'un programme occupait tout l'écran.
+    seen: Option<Instant>,
+    /// Réglages avec lesquels le moteur a démarré.
+    with: Option<config::Video>,
+    /// Le moteur est en train d'être changé ou effacé.
+    locked: bool,
 }
 
 struct Shot {
@@ -78,8 +104,9 @@ pub unsafe fn run(auto: bool) -> windows::core::Result<()> {
         *c.borrow_mut() = Some(Core {
             hwnd,
             cfg,
-            reg: None,
-            ok: [true; 2],
+            reg: [None; 4],
+            ok: [true; 4],
+            video: Video::default(),
             filming: false,
             paused: false,
             suspended: false,
@@ -101,6 +128,7 @@ pub unsafe fn run(auto: bool) -> windows::core::Result<()> {
     if !sync()[0] {
         notify("badkey", true);
     }
+    video_sync();
     if !hidden {
         open("show");
     }
@@ -116,22 +144,26 @@ pub unsafe fn run(auto: bool) -> windows::core::Result<()> {
 }
 
 fn tip() -> String {
-    with(|c| if c.suspended { "Raccourcis suspendus".into() } else { format!("Capturer : {}", c.cfg.hotkey.label()) }).unwrap_or_default()
+    with(|c| if c.video.film.is_some() { format!("Vidéo en cours. {} pour arrêter", c.cfg.video.rec_key.label()) } else if c.suspended { "Raccourcis suspendus".into() } else { format!("Capturer : {}", c.cfg.hotkey.label()) }).unwrap_or_default()
 }
 
 /// Aligne les raccourcis globaux et l'icône sur les réglages. Renvoie `false` pour un raccourci déjà pris.
-fn sync() -> [bool; 2] {
-    let Some((h, want, have, ok)) = with(|c| (c.hwnd, (!c.paused && !c.suspended).then_some([c.cfg.hotkey, c.cfg.gif_key]), c.reg, c.ok)) else { return [true; 2] };
-    tray::add(h, &tip());
-    if want == have && ok == [true; 2] {
+fn sync() -> [bool; 4] {
+    let Some((h, want, have, ok, film)) = with(|c| (c.hwnd, if c.paused || c.suspended { [None; 4] } else { c.cfg.keys() }, c.reg, c.ok, c.video.film.is_some())) else { return [true; 4] };
+    tray::add(h, &tip(), film);
+    if want == have && ok == [true; 4] {
         return ok;
     }
-    let mut ok = [true; 2];
-    for (i, id) in [HOTKEY_ID, GIF_ID].into_iter().enumerate() {
-        unsafe {
+    let mut ok = [true; 4];
+    let ids = [HOTKEY_ID, GIF_ID, REC_ID, CLIP_ID];
+    unsafe {
+        // Tous libérés d'abord : deux raccourcis peuvent avoir été échangés.
+        for id in ids {
             let _ = UnregisterHotKey(Some(h), id);
-            if let Some(k) = want {
-                ok[i] = RegisterHotKey(Some(h), id, HOT_KEY_MODIFIERS(k[i].mods) | MOD_NOREPEAT, k[i].vk).is_ok();
+        }
+        for (i, id) in ids.into_iter().enumerate() {
+            if let Some(k) = want[i] {
+                ok[i] = RegisterHotKey(Some(h), id, HOT_KEY_MODIFIERS(k.mods) | MOD_NOREPEAT, k.vk).is_ok();
             }
         }
     }
@@ -357,6 +389,221 @@ fn shot_ready(s: Option<Shot>) {
     }
 }
 
+// ------------------------------------------------------------------ vidéo
+
+/// Envoie un ordre au moteur vidéo. `false` : il ne tourne pas.
+fn to_video(msg: u32, w: usize) -> bool {
+    unsafe { FindWindowW(video::CLASS, None).is_ok_and(|h| PostMessageW(Some(h), msg, WPARAM(w), LPARAM(0)).is_ok()) }
+}
+
+/// Lance le moteur vidéo dans son propre programme.
+fn video_start(replay: bool, film: bool) {
+    let Some((me, busy)) = with(|c| {
+        let busy = c.video.up || c.video.locked;
+        if !busy {
+            c.video = Video { up: true, fails: c.video.fails, seen: c.video.seen, with: Some(c.cfg.video.clone()), ..Default::default() };
+        }
+        (c.hwnd.0 as isize, busy)
+    }) else {
+        return;
+    };
+    if busy {
+        return;
+    }
+    std::thread::spawn(move || {
+        let flag = |b: bool| if b { "1" } else { "0" };
+        let done = moteur::exe().and_then(|e| std::process::Command::new(e).arg("--video").arg(flag(replay)).arg(flag(film)).status());
+        unsafe {
+            let _ = PostMessageW(Some(HWND(me as *mut _)), VIDEO_END, WPARAM(done.is_ok_and(|s| s.success()) as usize), LPARAM(0));
+        }
+    });
+}
+
+fn video_usable() -> bool {
+    if with(|c| c.cfg.video.on) != Some(true) {
+        open("videos");
+        return false;
+    }
+    if !moteur::ready() {
+        notify("novideo\nLe moteur vidéo n'est pas installé. Ouvre les paramètres vidéo.", true);
+        return false;
+    }
+    true
+}
+
+/// Commence ou termine un enregistrement.
+fn record() {
+    if !video_usable() || to_video(video::RECORD, 0) {
+        return;
+    }
+    // Un moteur en train de démarrer ou de se fermer finit d'abord.
+    if let Some(false) = with(|c| c.video.up) {
+        with(|c| c.video.fails = 0);
+        let keep = replay_wanted();
+        video_start(keep, true);
+    }
+}
+
+fn clip() {
+    if !video_usable() {
+        return;
+    }
+    if with(|c| c.video.replay) == Some(true) && to_video(video::CLIP, 0) {
+        return;
+    }
+    let why = match with(|c| (c.cfg.video.replay, c.cfg.video.games)) {
+        Some((true, true)) => "Le replay démarre quand un programme est en plein écran.",
+        Some((true, false)) => "Le replay démarre. Réessaie dans quelques secondes.",
+        _ => "Le replay est coupé. Active-le dans les paramètres vidéo.",
+    };
+    notify(&format!("novideo\n{why}"), true);
+}
+
+/// Le replay doit-il tourner maintenant ?
+fn replay_wanted() -> bool {
+    /// En sortant du plein écran, on garde le replay un moment : le temps de revenir, ou de garder un clip.
+    const GRACE: u64 = 45;
+    with(|c| {
+        let v = &c.cfg.video;
+        if !v.on || !v.replay || c.video.fails >= 3 || c.video.locked {
+            return false;
+        }
+        if !v.games {
+            return true;
+        }
+        if sys::full_screen() {
+            c.video.seen = Some(Instant::now());
+        }
+        c.video.seen.is_some_and(|t| t.elapsed().as_secs() < GRACE)
+    })
+    .unwrap_or(false)
+}
+
+/// Aligne le moteur vidéo sur les réglages. Appelé après un changement, puis toutes les trois secondes si le replay attend un jeu.
+fn video_sync() {
+    let Some((h, v)) = with(|c| (c.hwnd, c.cfg.video.clone())) else { return };
+    let watch = v.on && v.replay;
+    unsafe {
+        if watch {
+            SetTimer(Some(h), VIDEO_TIMER, 3000, None);
+        } else {
+            let _ = KillTimer(Some(h), VIDEO_TIMER);
+        }
+    }
+    let want = replay_wanted();
+    let Some((up, ready, on, film, old)) = with(|c| (c.video.up, c.video.ready, c.video.replay, c.video.film.is_some(), c.video.with.clone())) else { return };
+    if !up {
+        if want && moteur::ready() {
+            video_start(true, false);
+        }
+        return;
+    }
+    if !ready {
+        return;
+    }
+    // Le volume change en direct. Le reste demande un nouveau départ, après l'enregistrement en cours.
+    if let Some(old) = old {
+        let same = old.engine() == v.engine();
+        if (old.desk_vol, old.mic_vol) != (v.desk_vol, v.mic_vol) && same {
+            to_video(video::SOUND, 0);
+            with(|c| c.video.with = Some(v.clone()));
+        }
+        if !same && !film {
+            video_close();
+            return;
+        }
+    }
+    if want != on {
+        to_video(video::REPLAY, want as usize);
+    }
+}
+
+fn video_close() {
+    with(|c| c.video.closing = true);
+    to_video(video::QUIT, 0);
+}
+
+/// Nouvelles du moteur vidéo.
+fn video_said(s: &str) {
+    let f: Vec<&str> = s.split('\n').collect();
+    match f[1..] {
+        ["etat", replay, film, _] => {
+            let was = with(|c| {
+                let was = c.video.film.is_some();
+                c.video.ready = true;
+                c.video.replay = replay == "1";
+                c.video.film = if film == "1" { c.video.film.or(Some(Instant::now())) } else { None };
+                if replay == "1" || film == "1" {
+                    c.video.fails = 0;
+                }
+                was
+            });
+            if was == Some(false) && film == "1" {
+                notify("filme", false);
+            }
+            sync();
+            video_sync();
+        }
+        ["film", path, ms] => notify(&format!("film\n{path}\n{ms}"), false),
+        ["clip", path] => {
+            // En plein écran, un petit son confirme sans rien afficher.
+            if sys::gaming() {
+                unsafe {
+                    let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_OK);
+                }
+            }
+            notify(&format!("clip\n{path}"), false);
+        }
+        ["err", why] => {
+            // Un moteur qui refuse de démarrer n'est pas relancé en boucle.
+            with(|c| if !c.video.ready { c.video.fails = 3 });
+            notify(&format!("novideo\n{why}"), true);
+        }
+        _ => {}
+    }
+}
+
+fn video_end(ok: bool) {
+    let Some(asked) = with(|c| {
+        let v = std::mem::take(&mut c.video);
+        c.video.locked = v.locked;
+        c.video.seen = v.seen;
+        // Mort avant d'avoir répondu : inutile d'insister. Sinon, trois essais.
+        c.video.fails = if ok || v.closing { v.fails } else if v.ready { v.fails + 1 } else { 3 };
+        v.closing
+    }) else {
+        return;
+    };
+    if !ok && !asked {
+        notify("novideo\nLe moteur vidéo s'est arrêté tout seul.", true);
+    }
+    sync();
+    video_sync();
+}
+
+fn video_state() -> usize {
+    with(|c| {
+        let v = &c.video;
+        let secs = v.film.map_or(0, |t| t.elapsed().as_secs() as usize);
+        v.up as usize | (v.replay as usize) << 1 | (v.film.is_some() as usize) << 2 | ((v.up && !v.ready) as usize) << 3 | secs << 8
+    })
+    .unwrap_or(0)
+}
+
+/// Le moteur est coupé le temps d'être changé ou effacé. Répond 1 quand son programme est fermé.
+fn video_lock(on: bool) -> usize {
+    with(|c| {
+        c.video.locked = on;
+        c.video.fails = 0;
+    });
+    if on {
+        video_close();
+        return (with(|c| c.video.up) != Some(true)) as usize;
+    }
+    video_sync();
+    1
+}
+
 fn check_update(asked: bool) {
     let Some((me, busy)) = with(|c| {
         c.asked |= asked;
@@ -445,7 +692,7 @@ fn menu() -> bool {
         0 => "Chercher une mise à jour".into(),
         n => format!("Installer la version {}", update::label(n)),
     };
-    let ok = std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--menu").arg(if off { "1" } else { "0" }).arg(maj).spawn()).is_ok();
+    let ok = std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--menu").arg(if off { "1" } else { "0" }).arg(maj).arg(video_state().to_string()).spawn()).is_ok();
     if ok {
         with(|c| c.menu = Some(Instant::now()));
     }
@@ -460,11 +707,14 @@ fn menu_do(s: &str) {
         "zone" => shoot(),
         "ecran" => shoot_screen(),
         "gif" => film(),
+        "video" => record(),
+        "clip" => clip(),
         "vue" => open(&format!("view\n{path}")),
         "copie" => tell(&format!("copy\n{path}")),
         "lien" => open(&format!("link\n{path}")),
         "galerie" => open("gallery"),
         "stats" => open("stats"),
+        "videos" => open("videos"),
         "reglages" => open("settings"),
         "dossier" => {
             if let Some(d) = with(|c| c.cfg.dir.clone()) {
@@ -495,6 +745,15 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
         match m {
             WM_HOTKEY if wp.0 as i32 == HOTKEY_ID => shoot(),
             WM_HOTKEY if wp.0 as i32 == GIF_ID => film(),
+            WM_HOTKEY if wp.0 as i32 == REC_ID => record(),
+            WM_HOTKEY if wp.0 as i32 == CLIP_ID => clip(),
+            CORE_VIDEO => match wp.0 {
+                0 => record(),
+                1 => clip(),
+                n => return LRESULT(video_lock(n == 2) as isize),
+            },
+            CORE_VIDEO_STATE => return LRESULT(video_state() as isize),
+            VIDEO_END => video_end(wp.0 == 1),
             CORE_FILM => film(),
             FILM_END => film_end(&Box::from_raw(lp.0 as *mut String)),
             CORE_CAPTURE => {
@@ -512,7 +771,11 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 q.into_iter().flatten().for_each(|s| tell(&s));
             }
             CORE_RELOAD => {
-                with(|c| c.cfg = Config::load());
+                with(|c| {
+                    c.cfg = Config::load();
+                    c.video.fails = 0;
+                });
+                video_sync();
             }
             CORE_SUSPEND => {
                 with(|c| c.suspended = wp.0 == 1);
@@ -520,14 +783,17 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             }
             // Le menu attend la réponse : l'ordre est mis de côté, puis exécuté.
             WM_COPYDATA => {
-                let Some(s) = read_text(lp).filter(|s| s.starts_with("menu\n")) else { return LRESULT(0) };
+                let Some(s) = read_text(lp).filter(|s| s.starts_with("menu\n") || s.starts_with("video\n")) else { return LRESULT(0) };
                 let p = Box::into_raw(Box::new(s));
                 if PostMessageW(Some(h), MENU_DO, WPARAM(0), LPARAM(p as isize)).is_err() {
                     drop(Box::from_raw(p));
                 }
                 return LRESULT(1);
             }
-            MENU_DO => menu_do(&Box::from_raw(lp.0 as *mut String)),
+            MENU_DO => {
+                let s = Box::from_raw(lp.0 as *mut String);
+                if s.starts_with("video\n") { video_said(&s) } else { menu_do(&s) }
+            }
             CORE_PAUSE => {
                 with(|c| {
                     c.paused = wp.0 == 1;
@@ -535,11 +801,9 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                         c.cfg = Config::load();
                     }
                 });
-                return LRESULT(match sync() {
-                    [false, _] => 2,
-                    [_, false] => 3,
-                    _ => 1,
-                });
+                let bits = sync().iter().enumerate().fold(KEYS, |n, (i, ok)| n | (!ok as usize) << i);
+                video_sync();
+                return LRESULT(bits as isize);
             }
             CORE_QUIT => {
                 let _ = DestroyWindow(h);
@@ -563,6 +827,7 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 SetTimer(Some(h), UPDATE_TIMER, 24 * 3600 * 1000, None);
                 check_update(false);
             }
+            WM_TIMER if wp.0 == VIDEO_TIMER => video_sync(),
             SHOT_READY => {
                 shot_ready(*Box::from_raw(lp.0 as *mut Option<Shot>));
                 sys::trim_memory();
@@ -595,11 +860,12 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 if let Ok(f) = FindWindowW(crate::film::CLASS, None) {
                     let _ = PostMessageW(Some(f), crate::film::STOP, WPARAM(0), LPARAM(0));
                 }
+                to_video(video::QUIT, 0);
                 PostQuitMessage(0)
             }
             _ if m != 0 && with(|c| c.taskbar) == Some(m) => {
                 // L'explorateur a redémarré : on remet l'icône.
-                tray::add(h, &tip());
+                tray::add(h, &tip(), with(|c| c.video.film.is_some()) == Some(true));
             }
             _ => return DefWindowProcW(h, m, wp, lp),
         }

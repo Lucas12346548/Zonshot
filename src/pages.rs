@@ -223,12 +223,12 @@ impl App {
 
         let lx = hero.x + 34.0;
         p.text("Prêt à capturer", r(lx, hero.y + 38.0, left_w, 42.0), 30.0, 700, Al::L, fg());
-        let msg = if self.hotkey_ok {
+        let msg = if self.key_ok[0] {
             format!("Appuie sur {} depuis n'importe quelle application, puis dessine la zone à garder.", self.cfg.hotkey.label())
         } else {
             format!("{} est déjà pris par une autre application. Choisis un autre raccourci dans les paramètres.", self.cfg.hotkey.label())
         };
-        p.para(&msg, lx, hero.y + 88.0, left_w.min(400.0), 15.0, if self.hotkey_ok { soft() } else { warn() });
+        p.para(&msg, lx, hero.y + 88.0, left_w.min(400.0), 15.0, if self.key_ok[0] { soft() } else { warn() });
         if ui.button(p, id("new"), r(lx, hero.bottom() - 84.0, 212.0, 50.0), Some(Ic::Shot), "Nouvelle capture", Btn::Main) {
             self.cmds.push(Cmd::Capture);
         }
@@ -734,8 +734,8 @@ impl App {
                         p.text("Tes raccourcis", r(x, b.y + 40.0, cw, 40.0), 28.0, 700, Al::L, fg());
                         p.text("Ils marchent partout dans Windows, même quand la fenêtre de Zonshot est fermée.", r(x, b.y + 80.0, cw, 26.0), 14.5, 400, Al::L, soft());
                         let rows: [(bool, Ic, &str, &str, Hotkey, bool); 2] = [
-                            (false, Ic::Shot, "Capturer une zone", "L'image est enregistrée et copiée.", self.cfg.hotkey, self.hotkey_ok),
-                            (true, Ic::Gallery, "Filmer un GIF", "Une fois pour commencer, une fois pour finir.", self.cfg.gif_key, self.gif_ok),
+                            (false, Ic::Shot, "Capturer une zone", "L'image est enregistrée et copiée.", self.cfg.hotkey, self.key_ok[0]),
+                            (true, Ic::Gallery, "Filmer un GIF", "Une fois pour commencer, une fois pour finir.", self.cfg.gif_key, self.key_ok[1]),
                         ];
                         for (i, (gif, ic, t, d, key, ok)) in rows.into_iter().enumerate() {
                             let c = r(x, b.y + 128.0 + i as f32 * 104.0, cw, 92.0);
@@ -745,7 +745,7 @@ impl App {
                             p.with(0.24, |p| p.fill_brand(k, 11.0));
                             p.icon(ic, k.mid(), 25.0, accent());
                             p.text(t, r(c.x + 86.0, c.y + 22.0, c.w - 330.0, 26.0), 16.0, 600, Al::L, fg());
-                            let rec = self.recording && self.rec_gif == gif;
+                            let rec = self.recording && (self.rec_key == 1) == gif;
                             let (d, col) = if rec {
                                 ("Échap pour garder l'ancien.", soft())
                             } else if ok {
@@ -759,7 +759,7 @@ impl App {
                             let q = r(c.right() - lw - 20.0, c.y + 22.0, lw, 48.0);
                             if ui.button(p, sub(id("w-key"), i as u64), q, None, &l, if rec { Btn::Main } else { Btn::Plain }) && !self.recording {
                                 self.recording = true;
-                                self.rec_gif = gif;
+                                self.rec_key = gif as usize;
                                 ui.keys.clear();
                             }
                         }

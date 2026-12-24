@@ -35,6 +35,14 @@ pub enum Msg {
     Uploaded(PathBuf, Sent, Result<crate::host::Uploaded, String>),
     LinkState(PathBuf, String, bool),
     Ping([bool; 3]),
+    /// Moteur, écrans, micros et vidéos du dossier.
+    Video(Box<crate::clips::Info>),
+    /// Une ligne du téléchargement du moteur (voir `moteur::run_install`).
+    Engine(String),
+    /// Résultat de l'essai du moteur.
+    Tested(Result<String, String>),
+    /// Vidéo terminée : clip du replay ou non, durée en millisecondes, miniature.
+    Filmed { path: PathBuf, replay: bool, ms: u64, thumb: Option<Pixels> },
 }
 
 /// Ce qu'il faut retenir d'un fichier mis en ligne.

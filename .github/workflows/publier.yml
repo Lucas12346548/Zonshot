@@ -49,8 +49,10 @@ jobs:
 
   essai:
     needs: compiler
+    permissions:
+      contents: read
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
@@ -67,6 +69,9 @@ jobs:
       - name: Mesurer le processeur
         shell: pwsh
         run: ./essais/processeur.ps1
+      - name: Filmer l'écran avec le moteur d'OBS
+        shell: pwsh
+        run: ./essais/video.ps1
 
   publier:
     needs: [compiler, essai]
