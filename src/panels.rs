@@ -192,13 +192,13 @@ impl App {
         let mut run = None;
         p.with(t, |p| {
             p.shadow(b, 12.0, 20.0, 0.6);
-            p.fill(b, 12.0, rgb(0x1A2640));
-            p.stroke(b, 12.0, 1.0, rgba(0xFFFFFF, 0.13));
+            p.fill(b, 12.0, pop());
+            p.stroke(b, 12.0, 1.0, veil(0.13));
             let mut y = b.y + 6.0;
             let mut k = 0;
             for item in &items {
                 let Some(i) = item else {
-                    p.fill(r(b.x + 12.0, y + 5.0, mw - 24.0, 1.0), 0.0, LINE);
+                    p.fill(r(b.x + 12.0, y + 5.0, mw - 24.0, 1.0), 0.0, hair());
                     y += 11.0;
                     continue;
                 };
@@ -210,12 +210,12 @@ impl App {
                 let off = matches!(i.act, Do::Nothing);
                 let hv = ui.anim(sub(me, 1), (q.hover || ui.focused(me)) as u8 as f32, 90.0);
                 if !off {
-                    p.fill(row, 8.0, if i.red { rgba(0xE0405B, 0.24 * hv) } else { rgba(0xFFFFFF, 0.09 * hv) });
+                    p.fill(row, 8.0, if i.red { fade(danger(), 0.18 * hv) } else { veil(0.09 * hv) });
                 }
-                let c = if i.red { RED } else if off { SOFT } else { TEXT };
+                let c = if i.red { danger() } else if off { soft() } else { fg() };
                 let m = (row.x + 20.0, row.mid().1);
                 if !matches!(of, Of::Sort | Of::Format) || i.on {
-                    p.icon(i.ic, m, 18.0, if i.on { CYAN } else if i.red || off { c } else { blend(SOFT, CYAN, hv) });
+                    p.icon(i.ic, m, 18.0, if i.on { accent() } else if i.red || off { c } else { blend(soft(), accent(), hv) });
                 }
                 p.text(&i.name, r(row.x + 40.0, row.y, row.w - 48.0, 33.0), 14.0, 400, Al::L, c);
                 if q.clicked && !off {
@@ -287,9 +287,9 @@ impl App {
         let b = r((w - bw) / 2.0, (h - bh) / 2.0 + (1.0 - t) * 14.0, bw, bh);
         ui.zone(b, id("dlg-in"), false);
         p.shadow(b, 16.0, 26.0, 0.6);
-        p.fill(b, 16.0, rgb(0x1A2640));
-        p.stroke(b, 16.0, 1.0, rgba(0xFFFFFF, 0.13));
-        p.text(title, r(b.x + 28.0, b.y + 24.0, bw - 56.0, 32.0), 19.0, 600, Al::L, TEXT);
+        p.fill(b, 16.0, pop());
+        p.stroke(b, 16.0, 1.0, veil(0.13));
+        p.text(title, r(b.x + 28.0, b.y + 24.0, bw - 56.0, 32.0), 19.0, 600, Al::L, fg());
         b
     }
 
@@ -362,7 +362,7 @@ impl App {
         let mut no = close;
         p.with(t, |p| {
             let b = self.sheet(ui, p, w, h, t, bw, 166.0 + th, title);
-            p.para(&body, b.x + 28.0, b.y + 66.0, bw - 56.0, 14.0, SOFT);
+            p.para(&body, b.x + 28.0, b.y + 66.0, bw - 56.0, 14.0, soft());
             let y = b.bottom() - 62.0;
             no |= ui.button(p, id("dlg-no"), r(b.right() - 28.0 - 272.0, y, 124.0, 40.0), None, "Annuler", Btn::Plain);
             go |= ui.button(p, id("dlg-yes"), r(b.right() - 28.0 - 136.0, y, 136.0, 40.0), None, yes, kind);
@@ -442,15 +442,15 @@ impl App {
                 ix += c.w + 8.0;
                 let q = ui.zone(c, me, true);
                 let hv = ui.anim(sub(me, 1), q.hover as u8 as f32, 120.0);
-                p.fill(c, 15.0, blend(rgb(0x22304E), rgb(0x2F4168), hv));
-                p.text(n, r(c.x, c.y, c.w, c.h - 1.0), 13.0, 600, Al::M, blend(SOFT, TEXT, hv));
+                p.fill(c, 15.0, blend(card_hi(), fg(), 0.08 * hv));
+                p.text(n, r(c.x, c.y, c.w, c.h - 1.0), 13.0, 600, Al::M, blend(soft(), fg(), hv));
                 if q.clicked {
                     self.name = Input::of(n);
                     self.name_err = "";
                     ui.focus = id("name");
                 }
             }
-            p.text(self.name_err, r(x, b.y + 112.0 + extra, b.w - 56.0, 22.0), 13.0, 400, Al::L, AMBER);
+            p.text(self.name_err, r(x, b.y + 112.0 + extra, b.w - 56.0, 22.0), 13.0, 400, Al::L, warn());
             let y = b.bottom() - 62.0;
             no |= ui.button(p, id("dlg-no"), r(b.right() - 28.0 - 272.0, y, 124.0, 40.0), None, "Annuler", Btn::Plain);
             go |= ui.button(p, id("dlg-yes"), r(b.right() - 28.0 - 136.0, y, 136.0, 40.0), None, if fresh { "Créer" } else { "Renommer" }, Btn::Main);
@@ -512,16 +512,16 @@ impl App {
                     let q = ui.zone(row, me, true);
                     let hv = ui.anim(sub(me, 1), q.hover as u8 as f32, 110.0);
                     let on = ui.anim(sub(me, 2), mine.contains(c) as u8 as f32, 150.0);
-                    p.fill(row, 9.0, rgba(0xFFFFFF, 0.07 * hv));
+                    p.fill(row, 9.0, veil(0.07 * hv));
                     let k = r(row.x + 12.0, row.y + 10.0, 20.0, 20.0);
-                    p.stroke(k, 6.0, 1.5, rgba(0xFFFFFF, 0.35));
+                    p.stroke(k, 6.0, 1.5, veil(0.35));
                     p.with(on, |p| {
                         p.fill_brand(k, 6.0);
-                        p.icon(Ic::Check, k.mid(), 15.0, TEXT);
+                        p.icon(Ic::Check, k.mid(), 15.0, on_brand());
                     });
-                    p.text(name, r(row.x + 46.0, row.y, row.w - 56.0, 39.0), 14.0, 600, Al::L, TEXT);
+                    p.text(name, r(row.x + 46.0, row.y, row.w - 56.0, 39.0), 14.0, 600, Al::L, fg());
                     if ui.focused(me) {
-                        p.stroke(row, 9.0, 2.0, CYAN);
+                        p.stroke(row, 9.0, 2.0, accent());
                     }
                     if q.clicked {
                         let c = *c;

@@ -27,7 +27,7 @@ Windows 10 ou 11, 64 bits. Prends `Zonshot-Installateur.exe` pour l'installer. `
 
 ## Sommaire
 
-[Ce que fait le logiciel](#ce-que-fait-le-logiciel), [Installer](#installer), [Capturer](#capturer-une-image), [GIF](#filmer-un-gif), [Galerie](#galerie), [Éditeur](#éditeur), [Liens](#liens), [Formats](#formats-dimage), [Raccourcis](#raccourcis), [Questions](#questions), [Compiler](#compiler)
+[Ce que fait le logiciel](#ce-que-fait-le-logiciel), [Installer](#installer), [Capturer](#capturer-une-image), [GIF](#filmer-un-gif), [Galerie](#galerie), [Apparence](#apparence), [Statistiques](#statistiques), [Éditeur](#éditeur), [Liens](#liens), [Formats](#formats-dimage), [Raccourcis](#raccourcis), [Questions](#questions), [Compiler](#compiler)
 
 ## Ce que fait le logiciel
 
@@ -38,7 +38,8 @@ Windows 10 ou 11, 64 bits. Prends `Zonshot-Installateur.exe` pour l'installer. `
 5. Lien pour partager une image, sans créer de compte.
 6. Six formats : PNG, WebP, JPG, TIFF, BMP et GIF, avec un guide pour choisir.
 7. Démarrage avec Windows et icône près de l'horloge.
-8. Un programme de 2,5 Mo écrit en Rust, sans Electron ni navigateur intégré.
+8. Douze thèmes, une page Statistiques et un menu rapide près de l'horloge.
+9. Un programme de moins de 3 Mo écrit en Rust, sans Electron ni navigateur intégré.
 
 ![La galerie de Zonshot](images/galerie.png)
 
@@ -55,6 +56,10 @@ Pour vérifier le fichier, compare le résultat de `Get-FileHash` avec l'emprein
 **Mettre à jour** : Zonshot cherche une nouvelle version au démarrage puis une fois par jour. Il t'affiche "Nouvelle version" avec un bouton "Installer". Le même bouton est dans le menu près de l'horloge et dans la page À propos. Rien ne s'installe sans ton clic. Windows peut demander ton accord pour écrire dans le dossier du programme. Tes réglages, tes liens et ton classement sont gardés. La mise à jour automatique commence avec la version 1.7.0 : installe celle là à la main une fois.
 
 **Désinstaller** : Paramètres de Windows, Applications, Zonshot. Tes captures ne sont jamais supprimées. Tu choisis si les réglages partent aussi.
+
+Au premier lancement, une page de bienvenue te fait choisir un thème, tes raccourcis et ton dossier.
+
+<img src="images/bienvenue.png" width="640" alt="La page de bienvenue">
 
 ## Capturer une image
 
@@ -91,6 +96,26 @@ Toutes tes captures sont là, triées et faciles à retrouver.
 5. Corbeille : une image supprimée y reste tant que tu ne la vides pas.
 
 <img src="images/menu.png" width="720" alt="Le menu du clic droit sur une capture">
+
+## Apparence
+
+Douze thèmes, sombres et clairs. Tu peux aussi garder un thème et changer sa couleur, avec les huit proposées ou la tienne. Le cadre de capture, les notifications et le menu prennent les mêmes couleurs.
+
+![Quatre thèmes : Prune, Givre, Braise et Charbon](images/themes.png)
+
+L'arrondi des coins se règle aussi. Sur un PC peu puissant, coupe les animations.
+
+## Statistiques
+
+Tes captures par jour, par mois et par heure, tes formats, tes collections, ta série de jours et tes records. Tout est calculé sur ton PC.
+
+![La page Statistiques](images/statistiques.png)
+
+## Menu près de l'horloge
+
+Clic droit sur l'icône pour capturer une zone, tout l'écran ou un GIF, revoir la dernière capture ou suspendre les raccourcis.
+
+<img src="images/menu-horloge.png" width="640" alt="Le menu de Zonshot près de l'horloge">
 
 ## Éditeur
 
@@ -162,7 +187,9 @@ F8 et Ctrl + F8 se changent dans Paramètres.
 
 ## Mémoire
 
-Zonshot est coupé en deux. Un petit gardien reste actif pour le raccourci et la capture. La fenêtre se lance à la demande et se ferme quand tu n'en as plus besoin.
+Zonshot est coupé en deux. Un petit gardien reste actif pour le raccourci et la capture. La fenêtre, le menu près de l'horloge et l'enregistrement d'un GIF se lancent à la demande et se ferment ensuite.
+
+Pendant un jeu en plein écran, Zonshot n'affiche rien et n'ouvre rien. Tes captures sont enregistrées en silence, et le jeu garde la priorité.
 
 La page À propos montre la RAM utilisée sur ton PC, en veille et fenêtre ouverte.
 
@@ -172,7 +199,7 @@ La page À propos montre la RAM utilisée sur ton PC, en veille et fenêtre ouve
 2. Une image part sur Internet seulement si tu crées un lien ou si tu la déposes dans la page Liens.
 3. Zonshot n'envoie aucune statistique.
 4. Pour les mises à jour, Zonshot contacte GitHub. Il télécharge la fiche de la dernière version et vérifie sa signature.
-4. Les JPG mis en ligne partent sans le lieu ni le modèle de l'appareil photo.
+5. Les JPG mis en ligne partent sans le lieu ni le modèle de l'appareil photo.
 
 ## Questions
 

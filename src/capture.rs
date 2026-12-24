@@ -3,7 +3,7 @@
 //! Tout est dessiné en mémoire et seules les zones modifiées sont recopiées à l'écran.
 use crate::imaging::Pixels;
 use std::cell::Cell;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use windows::core::w;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Dwm::DwmFlush;
@@ -116,13 +116,26 @@ struct Ov {
     done: bool,
 }
 
-const VIOLET: [f32; 3] = [139.0, 44.0, 245.0];
-const BLUE: [f32; 3] = [66.0, 135.0, 255.0];
-const CYAN: [f32; 3] = [8.0, 201.0, 232.0];
+/// Dégradé du thème, lu pour chaque point du cadre : de simples entiers, sans verrou.
+static TINT: [AtomicU32; 3] = [AtomicU32::new(0x8B2CF5), AtomicU32::new(0x4287FF), AtomicU32::new(0x08C9E8)];
+
+/// Prend les couleurs choisies dans Apparence.
+pub fn tint(cfg: &crate::config::Config) {
+    let p = crate::look::overlay(cfg.theme, cfg.accent, cfg.custom);
+    for (t, c) in TINT.iter().zip(p.grad) {
+        let v = |x: f32| (x * 255.0).round() as u32;
+        t.store(v(c.r) << 16 | v(c.g) << 8 | v(c.b), Ordering::Relaxed);
+    }
+    crate::look::set_palette(p);
+}
 
 pub fn brand(t: f32) -> [f32; 3] {
     let t = t.clamp(0.0, 1.0) * 2.0;
-    let (a, b, f) = if t < 1.0 { (VIOLET, BLUE, t) } else { (BLUE, CYAN, t - 1.0) };
+    let c = |i: usize| {
+        let v = TINT[i].load(Ordering::Relaxed);
+        [(v >> 16) as f32, (v >> 8 & 255) as f32, (v & 255) as f32]
+    };
+    let (a, b, f) = if t < 1.0 { (c(0), c(1), t) } else { (c(1), c(2), t - 1.0) };
     [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f]
 }
 
@@ -389,7 +402,7 @@ impl Ov {
             if gx == 0 && gy == 0 && (fx == 0 || fy == 0 || fx == z - 1 || fy == z - 1) {
                 c = [255.0; 3];
             } else if (gx == 0) != (gy == 0) {
-                (0..3).for_each(|i| c[i] = c[i] * 0.72 + CYAN[i] * 0.28);
+                (0..3).for_each(|i| c[i] = c[i] * 0.72 + brand(1.0)[i] * 0.28);
             }
             (c, 1.0)
         });
@@ -539,6 +552,32 @@ pub fn run(opts: Opts) -> Result<Option<Pixels>, ()> {
         }
         Pixels { w: sw as u32, h: sh as u32, px }
     }))
+}
+
+/// Tout l'écran sous la souris, sans rien afficher.
+pub fn screen() -> Result<Pixels, ()> {
+    unsafe {
+        let _ = DwmFlush();
+        let mut p = POINT::default();
+        let _ = GetCursorPos(&mut p);
+        let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+        if !GetMonitorInfoW(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() {
+            return Err(());
+        }
+        let m = mi.rcMonitor;
+        let (w, h) = (m.right - m.left, m.bottom - m.top);
+        let dc = GetDC(None);
+        let d = Dib::new(dc, w, h);
+        let ok = d.as_ref().is_some_and(|d| BitBlt(d.dc, 0, 0, w, h, Some(dc), m.left, m.top, SRCCOPY | CAPTUREBLT).is_ok());
+        ReleaseDC(None, dc);
+        let d = d.filter(|_| ok).ok_or(())?;
+        let _ = GdiFlush();
+        let mut px = Vec::with_capacity(w as usize * h as usize * 4);
+        for y in 0..h {
+            px.extend(d.row(y, 0, w).iter().flat_map(|c| (c.get() | 0xFF00_0000).to_le_bytes()));
+        }
+        Ok(Pixels { w: w as u32, h: h as u32, px })
+    }
 }
 
 /// Seulement la zone, en coordonnées de l'écran.

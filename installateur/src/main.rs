@@ -10,6 +10,8 @@ mod clipboard;
 mod gfx;
 #[path = "../../src/imaging.rs"]
 mod imaging;
+#[path = "../../src/look.rs"]
+mod look;
 mod setup;
 #[path = "../../src/sys.rs"]
 mod sys;
@@ -367,7 +369,7 @@ impl App {
             p.image(i, q, q, 6.0, 1.0);
         }
         let t = if self.removing { "Zonshot - Désinstallation" } else { "Zonshot - Installateur" };
-        p.text(t, r(60.0, 0.0, 400.0, TOP - 1.0), 16.0, 400, Al::L, TEXT);
+        p.text(t, r(60.0, 0.0, 400.0, TOP - 1.0), 16.0, 400, Al::L, fg());
         for (i, ic) in [Ic::Min, Ic::Close].into_iter().enumerate() {
             let q = r(W - 124.0 + i as f32 * 60.0, 5.0, 56.0, TOP - 10.0);
             if ui.icon_button(p, sub(id("w"), i as u64), q, ic, rgb(0xD5DBF5), false) {
@@ -418,11 +420,11 @@ impl App {
         p.with(t, |p| {
             p.fill(b, 6.0, rgb(0x7A3BFF));
             p.with(0.55, |p| p.fill_brand(b, 6.0));
-            p.icon(Ic::Check, b.mid(), 18.0, TEXT);
+            p.icon(Ic::Check, b.mid(), 18.0, fg());
         });
-        p.text(name, r(b.right() + 20.0, y - 4.0, w + 10.0, 31.0), 16.5, 400, Al::L, blend(MUTED, TEXT, hv));
+        p.text(name, r(b.right() + 20.0, y - 4.0, w + 10.0, 31.0), 16.5, 400, Al::L, blend(MUTED, fg(), hv));
         if ui.focused(me) {
-            p.stroke(b.grow(3.0), 9.0, 2.0, CYAN);
+            p.stroke(b.grow(3.0), 9.0, 2.0, accent());
         }
         q.clicked
     }
@@ -441,7 +443,7 @@ impl App {
                 _ => art::gem(p, (m.0 + 4.0, m.1), 36.0),
             }
             let tx = x + if i == 0 { 67.0 } else { 76.0 };
-            p.text(a, r(tx, 239.0, w - 70.0, 23.0), 15.5, 600, Al::L, TEXT);
+            p.text(a, r(tx, 239.0, w - 70.0, 23.0), 15.5, 600, Al::L, fg());
             p.text(b, r(tx, 261.0, w - 70.0, 20.0), 14.0, 400, Al::L, MUTED);
         }
     }
@@ -450,7 +452,7 @@ impl App {
         self.head(p, "Bienvenue sur ", "Zonshot", "Un logiciel de capture d'écran moderne et performant");
         self.cards(p);
         art::folder(p, (X + 14.0, 356.0), 27.0);
-        p.text("Dossier d'installation", r(X + 45.0, 342.0, 300.0, 28.0), 16.5, 600, Al::L, TEXT);
+        p.text("Dossier d'installation", r(X + 45.0, 342.0, 300.0, 28.0), 16.5, 600, Al::L, fg());
         let mut t = std::mem::take(&mut self.path);
         let f = r(X + 3.0, 377.0, 471.0, 45.0);
         if ui.field(p, id("path"), f, &mut t, "C:\\Program Files\\Zonshot", None, self.hwnd) {
@@ -463,7 +465,7 @@ impl App {
         }
         p.stroke(r(X + 487.0, 377.0, 140.0, 45.0), 10.0, 1.2, rgba(0x7C9BFF, 0.38));
         if !self.path_err.is_empty() {
-            p.text(self.path_err, r(X + 3.0, 423.0, 620.0, 22.0), 13.0, 400, Al::L, AMBER);
+            p.text(self.path_err, r(X + 3.0, 423.0, 620.0, 22.0), 13.0, 400, Al::L, warn());
         }
         if self.check(ui, p, "Créer un raccourci sur le Bureau", 449.0, self.icon_on) {
             self.icon_on ^= true;
@@ -480,7 +482,7 @@ impl App {
             "Tes captures restent dans leur dossier, corbeille comprise. Tes favoris, collections et réglages sont gardés aussi, au cas où tu réinstalles Zonshot.",
             X, y, 600.0, 16.0, MUTED,
         );
-        p.text(&self.target.display().to_string(), r(X, y + h + 16.0, 600.0, 26.0), 15.0, 600, Al::L, TEXT);
+        p.text(&self.target.display().to_string(), r(X, y + h + 16.0, 600.0, 26.0), 15.0, 600, Al::L, fg());
         if self.check(ui, p, "Supprimer aussi les réglages, favoris et collections", y + h + 66.0, self.settings) {
             self.settings ^= true;
         }
@@ -490,7 +492,7 @@ impl App {
         let (a, l) = if self.removing { ("Désinstallation", "Encore un instant") } else { ("Installation", "Encore un instant") };
         self.head(p, a, "", l);
         let v = ui.anim_from(id("bar"), 0.0, self.step.0, 260.0);
-        p.text(self.step.1, r(X, 280.0, 500.0, 30.0), 17.0, 600, Al::L, TEXT);
+        p.text(self.step.1, r(X, 280.0, 500.0, 30.0), 17.0, 600, Al::L, fg());
         p.text(&format!("{} %", (v * 100.0).round()), r(X + 427.0, 280.0, 200.0, 30.0), 16.0, 400, Al::Rt, MUTED);
         let b = r(X, 322.0, 627.0, 10.0);
         p.fill(b, 5.0, rgba(0x6E7BFF, 0.2));
@@ -506,7 +508,7 @@ impl App {
         p.circle(m, 38.0 * t, None, rgba(0x8B2CF5, 0.22));
         p.with(t, |p| {
             p.stroke_brand(r(m.0 - 38.0, m.1 - 38.0, 76.0, 76.0), 38.0, 3.0);
-            p.icon(Ic::Check, m, 44.0, TEXT);
+            p.icon(Ic::Check, m, 44.0, fg());
         });
         if self.removing {
             self.head(p, "Zonshot est ", "désinstallé", "Tes captures n'ont pas bougé");
@@ -514,15 +516,15 @@ impl App {
             return;
         }
         self.head(p, "Zonshot est ", "prêt", if self.launch { "Il se lance dès que tu cliques sur Terminer" } else { "Tu le trouveras dans le menu Démarrer" });
-        p.para("Appuie sur F8, dessine une zone, relâche. Ta capture est enregistrée et copiée.", X + 104.0, 258.0, 500.0, 17.0, TEXT);
+        p.para("Appuie sur F8, dessine une zone, relâche. Ta capture est enregistrée et copiée.", X + 104.0, 258.0, 500.0, 17.0, fg());
         p.para("Pour le retirer un jour, passe par les applications dans les paramètres de Windows.", X, 372.0, 610.0, 14.5, MUTED);
     }
 
     fn failed(&mut self, ui: &mut Ui, p: &mut P, f: &Fail) {
         self.head(p, if self.removing { "Désinstallation en pause" } else { "Installation en pause" }, "", "Rien n'a été abîmé");
         let _ = ui;
-        p.icon(Ic::Warn, (X + 18.0, 246.0), 36.0, AMBER);
-        p.para(&f.text(), X + 54.0, 230.0, 560.0, 17.0, TEXT);
+        p.icon(Ic::Warn, (X + 18.0, 246.0), 36.0, warn());
+        p.para(&f.text(), X + 54.0, 230.0, 560.0, 17.0, fg());
     }
 
     fn footer(&mut self, ui: &mut Ui, p: &mut P) {
@@ -541,10 +543,10 @@ impl App {
             let me = id("terms");
             let q = ui.zone(b, me, true);
             let hv = ui.anim(sub(me, 1), q.hover as u8 as f32, 110.0);
-            p.text(l, b, 11.8, 400, Al::L, blend(rgb(0x2BC4F3), TEXT, hv));
+            p.text(l, b, 11.8, 400, Al::L, blend(rgb(0x2BC4F3), fg(), hv));
             p.fill(r(b.x, b.bottom() - 3.0, lw * hv, 1.0), 0.0, rgb(0x2BC4F3));
             if ui.focused(me) {
-                p.stroke(b.grow(3.0), 5.0, 2.0, CYAN);
+                p.stroke(b.grow(3.0), 5.0, 2.0, accent());
             }
             if q.clicked {
                 self.terms = Some(Instant::now());
@@ -564,8 +566,8 @@ impl App {
                 if icon {
                     let w = p.width(l, 18.0, 600) + 32.0;
                     let x = yes.x + (yes.w - w) / 2.0;
-                    art::download(p, (x + 11.0, 581.0), 21.0, TEXT);
-                    p.text(l, r(x + 32.0, yes.y, 120.0, 49.0), 18.0, 600, Al::L, TEXT);
+                    art::download(p, (x + 11.0, 581.0), 21.0, fg());
+                    p.text(l, r(x + 32.0, yes.y, 120.0, 49.0), 18.0, 600, Al::L, fg());
                 }
                 if hit || enter {
                     self.todo.push(Do::Go);
@@ -609,7 +611,7 @@ impl App {
             p.shadow(b, 16.0, 24.0, 0.6);
             p.fill(b, 16.0, rgb(0x111833));
             p.stroke(b, 16.0, 1.0, rgba(0x8C9BFF, 0.35));
-            p.text("Conditions d'utilisation", r(b.x + 32.0, b.y + 22.0, 500.0, 36.0), 21.0, 600, Al::L, TEXT);
+            p.text("Conditions d'utilisation", r(b.x + 32.0, b.y + 22.0, 500.0, 36.0), 21.0, 600, Al::L, fg());
             let mut y = b.y + 70.0;
             for s in TERMS.split("\n\n") {
                 y += p.para(s.trim(), b.x + 32.0, y, b.w - 64.0, 13.8, rgb(0xC5CCEA)) + 9.0;

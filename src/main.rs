@@ -14,6 +14,9 @@ mod gfx;
 mod host;
 mod imaging;
 mod library;
+mod look;
+mod menu;
+mod pages;
 mod link;
 mod panels;
 mod resident;
@@ -150,6 +153,10 @@ fn main() {
         }
         if has("--gif") {
             film::run();
+            return;
+        }
+        if has("--menu") {
+            menu::run(&std::env::args().skip(2).collect::<Vec<_>>());
             return;
         }
         if has("--ui") {
@@ -347,6 +354,10 @@ fn order(s: &str) {
             show(Some(Page::Gallery));
         }
         "settings" => show(Some(Page::Settings)),
+        "stats" => show(Some(Page::Stats)),
+        "view" => act(Act::Open(PathBuf::from(arg(1)))),
+        "copy" => exec(Cmd::CopyImage(PathBuf::from(arg(1)))),
+        "link" => act(Act::Link(PathBuf::from(arg(1)))),
         "quit" => quit(),
         "badkey" => {
             with(|a| a.hotkey_ok = false);
@@ -577,11 +588,14 @@ fn exec(c: Cmd) {
         Cmd::SaveLib => save_lib(),
         Cmd::LoadEditor(p) => edit(p),
         Cmd::PickColor => {
-            let cur = with(|a| a.editor.as_ref().map(|e| e.color())).flatten().unwrap_or(0xFF3B4E);
+            let cur = with(|a| a.editor.as_ref().map_or(a.cfg.custom, |e| e.color())).unwrap_or(0xFF3B4E);
             if let Some(c) = sys::pick_color(h, cur) {
                 with(|a| {
                     if let Some(e) = &mut a.editor {
                         e.picked = Some(c);
+                    } else {
+                        a.cfg.custom = c;
+                        a.set_look(a.cfg.theme, look::CUSTOM);
                     }
                 });
                 repaint(false);
@@ -1538,7 +1552,7 @@ extern "system" fn main_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
                 let _ = ScreenToClient(h, &mut p);
                 let k = with(|a| a.dpi).unwrap_or(96.0) / 96.0;
                 let (x, y) = (p.x as f32 / k, p.y as f32 / k);
-                let free = with(|a| [0, ui::id("view"), ui::id("ed-bg")].contains(&a.ui.hit((x, y)))).unwrap_or(false);
+                let free = with(|a| [0, ui::id("view"), ui::id("ed-bg"), ui::id("welcome")].contains(&a.ui.hit((x, y)))).unwrap_or(false);
                 if !IsZoomed(h).as_bool() && y < 5.0 {
                     let w = with(|a| a.dips().0).unwrap_or(0.0);
                     return LRESULT(if x < 10.0 { HTTOPLEFT } else if x > w - 10.0 { HTTOPRIGHT } else { HTTOP } as isize);
@@ -1772,7 +1786,7 @@ extern "system" fn main_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
                 return DefWindowProcW(h, m, wp, lp);
             }
             WM_SETTINGCHANGE => {
-                with(|a| a.ui.still = !sys::animations_enabled());
+                with(|a| a.set_still());
                 return DefWindowProcW(h, m, wp, lp);
             }
             WM_COPYDATA => {

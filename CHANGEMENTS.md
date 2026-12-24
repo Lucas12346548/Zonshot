@@ -1,5 +1,14 @@
 # Changements
 
+## Version 1.8.0
+1. Nouvelle interface : menu flottant, coins plus ronds, lueurs de couleur et animations.
+2. Apparence : 12 thèmes sombres et clairs, 8 couleurs, ta propre couleur et 3 arrondis. Le cadre de capture et les notifications suivent.
+3. Statistiques : captures par jour, par mois et par heure, activité, formats, collections, série de jours et records.
+4. Page de bienvenue au premier lancement : thème, raccourcis et réglages de départ.
+5. Nouveau menu près de l'horloge : zone, écran entier, GIF, dernière capture, suspendre les raccourcis.
+6. En jeu plein écran, Zonshot n'affiche rien et n'ouvre rien. L'enregistrement laisse la priorité au jeu.
+7. Animations réductibles pour les PC peu puissants.
+
 ## Version 1.7.0
 1. Mise à jour automatique : Zonshot annonce la nouvelle version et l'installe quand tu le demandes.
 2. Le menu près de l'horloge et la page À propos ont un bouton de mise à jour.

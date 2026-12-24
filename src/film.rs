@@ -86,6 +86,7 @@ pub fn run() {
 }
 
 unsafe fn film(cfg: &Config) -> Result<Option<(PathBuf, u64)>, String> {
+    capture::tint(cfg);
     let opts = capture::Opts { dim: cfg.dim, loupe: cfg.loupe, guides: cfg.guides, hint: "Choisis la zone à filmer. Échap pour annuler." };
     let Some(z) = capture::pick(opts).map_err(|_| "Windows a refusé l'accès à l'écran.")? else { return Ok(None) };
     // L'écran de sélection doit avoir disparu avant la première image.
@@ -320,17 +321,17 @@ fn redraw() {
             let mut p = P::new(&cv.kit, &cv.fonts);
             let b = r(M, M, W, H);
             p.shadow(b, 14.0, 10.0, 0.5);
-            p.fill(b, 14.0, rgb(0x162036));
-            p.stroke(b, 14.0, 1.0, rgba(0xFFFFFF, 0.14));
+            p.fill(b, 14.0, pop());
+            p.stroke(b, 14.0, 1.0, veil(0.14));
             let s = a.t0.elapsed().as_secs().min(MAX_SECS);
             let blink = if a.t0.elapsed().subsec_millis() < 500 { 1.0 } else { 0.35 };
-            p.circle((b.x + 22.0, b.mid().1), 6.0, None, fade(RED, blink));
-            p.text(&format!("{}:{:02}", s / 60, s % 60), r(b.x + 38.0, b.y, 44.0, H - 1.0), 15.0, 600, Al::L, TEXT);
-            p.text(&sys::pretty_size(a.live.bytes.load(Relaxed)), r(b.x + 84.0, b.y, 76.0, H - 1.0), 13.0, 400, Al::L, SOFT);
+            p.circle((b.x + 22.0, b.mid().1), 6.0, None, fade(danger(), blink));
+            p.text(&format!("{}:{:02}", s / 60, s % 60), r(b.x + 38.0, b.y, 44.0, H - 1.0), 15.0, 600, Al::L, fg());
+            p.text(&sys::pretty_size(a.live.bytes.load(Relaxed)), r(b.x + 84.0, b.y, 76.0, H - 1.0), 13.0, 400, Al::L, soft());
             if ui.button(&mut p, id("stop"), r(b.right() - 158.0, b.y + 9.0, 104.0, 36.0), None, "Terminer", Btn::Main) {
                 act = Some(false);
             }
-            if ui.icon_button(&mut p, id("cancel"), r(b.right() - 46.0, b.y + 9.0, 36.0, 36.0), Ic::Close, SOFT, false) {
+            if ui.icon_button(&mut p, id("cancel"), r(b.right() - 46.0, b.y + 9.0, 36.0, 36.0), Ic::Close, soft(), false) {
                 act = Some(true);
             }
         }

@@ -1,5 +1,6 @@
 //! Réglages, conservés dans %APPDATA%\Zonshot\config.ini.
 use crate::format::Format;
+use crate::look;
 use crate::sys::{self, Hotkey};
 use std::path::PathBuf;
 
@@ -28,6 +29,14 @@ pub struct Config {
     pub gif_fps: u32,
     /// Plus grand côté du GIF, 0 pour la taille réelle.
     pub gif_max: u32,
+    /// Apparence : places dans `THEMES`, `ACCENTS` (0 : celui du thème) et `ROUND`.
+    pub theme: usize,
+    pub accent: usize,
+    pub custom: u32,
+    pub corners: usize,
+    pub anims: bool,
+    /// La page de bienvenue a été vue.
+    pub welcomed: bool,
 }
 
 pub const GIF_FPS: [u32; 3] = [10, 15, 20];
@@ -90,6 +99,12 @@ impl Default for Config {
             gif_key: Hotkey { mods: 2, vk: 0x77 },
             gif_fps: 15,
             gif_max: 800,
+            theme: 0,
+            accent: 0,
+            custom: 0xFF3B4E,
+            corners: 1,
+            anims: true,
+            welcomed: false,
         }
     }
 }
@@ -106,7 +121,8 @@ impl Config {
     }
 
     pub fn parse(text: &str) -> Config {
-        let mut c = Config::default();
+        // Des réglages sans cette ligne viennent d'une version sans page de bienvenue : Zonshot est déjà connu.
+        let mut c = Config { welcomed: true, ..Config::default() };
         for line in text.lines() {
             let Some((k, v)) = line.split_once('=') else { continue };
             let (k, v) = (k.trim(), v.trim());
@@ -132,6 +148,12 @@ impl Config {
                 }
                 "gif_fps" => c.gif_fps = v.parse().ok().filter(|n| GIF_FPS.contains(n)).unwrap_or(15),
                 "gif_max" => c.gif_max = v.parse().ok().filter(|n| GIF_MAX.contains(n)).unwrap_or(800),
+                "theme" => c.theme = v.parse().ok().filter(|i| *i < look::THEMES.len()).unwrap_or(0),
+                "accent" => c.accent = v.parse().ok().filter(|i| *i <= look::CUSTOM).unwrap_or(0),
+                "custom" => c.custom = u32::from_str_radix(v, 16).ok().filter(|n| *n <= 0xFFFFFF).unwrap_or(c.custom),
+                "corners" => c.corners = v.parse().ok().filter(|i| *i < look::ROUND.len()).unwrap_or(1),
+                "anims" => c.anims = b,
+                "welcomed" => c.welcomed = b,
                 "dim" => c.dim = v.parse().unwrap_or(c.dim).clamp(10, 80),
                 "loupe" => c.loupe = b,
                 "guides" => c.guides = b,
@@ -158,12 +180,13 @@ impl Config {
     pub fn serialize(&self) -> String {
         let b = |x: bool| x as u8;
         format!(
-            "hotkey={},{}\ndim={}\nloupe={}\nguides={}\ndir={}\nautosave={}\nautocopy={}\nautostart={}\nstart_min={}\nclose_tray={}\nfallback={}\nlink_ok={}\nlist_view={}\nsort={}\nformat={}\nquality={}\nnotify={}\nhost={}\ngif_key={},{}\ngif_fps={}\ngif_max={}\n",
+            "hotkey={},{}\ndim={}\nloupe={}\nguides={}\ndir={}\nautosave={}\nautocopy={}\nautostart={}\nstart_min={}\nclose_tray={}\nfallback={}\nlink_ok={}\nlist_view={}\nsort={}\nformat={}\nquality={}\nnotify={}\nhost={}\ngif_key={},{}\ngif_fps={}\ngif_max={}\ntheme={}\naccent={}\ncustom={:06X}\ncorners={}\nanims={}\nwelcomed={}\n",
             self.hotkey.mods, self.hotkey.vk, self.dim, b(self.loupe), b(self.guides), self.dir.display(),
             b(self.autosave), b(self.autocopy), b(self.autostart), b(self.start_min), b(self.close_tray),
             b(self.fallback), b(self.link_ok), b(self.list_view), self.sort as u8,
             self.format.ext(), self.quality, self.notify as u8, self.host,
-            self.gif_key.mods, self.gif_key.vk, self.gif_fps, self.gif_max
+            self.gif_key.mods, self.gif_key.vk, self.gif_fps, self.gif_max,
+            self.theme, self.accent, self.custom, self.corners, b(self.anims), b(self.welcomed)
         )
     }
 
@@ -195,10 +218,22 @@ mod tests {
         c.gif_key = Hotkey { mods: 6, vk: 0x47 };
         c.gif_fps = 20;
         c.gif_max = 0;
+        c.theme = 11;
+        c.accent = look::CUSTOM;
+        c.custom = 0x00FF7A;
+        c.corners = 2;
+        c.anims = false;
+        c.welcomed = true;
         let d = Config::parse(&c.serialize());
         assert_eq!(d.serialize(), c.serialize());
         assert_eq!((d.format, d.quality, d.notify, d.host), (Format::Webp, 70, Notify::Off, 2));
         assert_eq!(Config::parse("host=9\n").host, 0);
+        assert_eq!((d.theme, d.accent, d.custom, d.corners, d.anims), (11, look::CUSTOM, 0x00FF7A, 2, false));
+        let bad = Config::parse("theme=99\naccent=99\ncustom=zz\ncorners=7\n");
+        assert_eq!((bad.theme, bad.accent, bad.custom, bad.corners), (0, 0, 0xFF3B4E, 1));
+        // La page de bienvenue est pour une première installation, pas pour une mise à jour.
+        assert!(!Config::default().welcomed && Config::parse("hotkey=0,119\n").welcomed);
+        assert!(!Config::parse(&Config::default().serialize()).welcomed);
         // Réglages d'une ancienne version : rien ne change pour l'utilisateur.
         let old = Config::parse("hotkey=0,119\nautosave=1\n");
         assert_eq!((old.format, old.quality, old.notify), (Format::Png, 92, Notify::All));

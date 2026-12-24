@@ -27,6 +27,8 @@ pub const CLOSE_OK: usize = 77;
 pub const CORE_UPDATE: u32 = WM_APP + 27;
 /// Réponse : la version plus récente déjà trouvée (voir `update::number`), 0 sinon.
 pub const CORE_UPDATE_FOUND: u32 = WM_APP + 28;
+/// Menu près de l'horloge : 1 suspend les raccourcis, 0 les remet.
+pub const CORE_SUSPEND: u32 = WM_APP + 29;
 /// Relance de Zonshot alors qu'il tourne déjà. Même numéro que dans les versions précédentes.
 pub const CORE_SHOW: u32 = WM_APP + 3;
 

@@ -483,7 +483,14 @@ impl Op {
         self.b = m;
     }
 
+    /// Sur l'image, les coins gardent leur rayon exact, quel que soit l'arrondi de l'interface.
     pub fn draw(&self, p: &mut P) {
+        let round = p.round.replace(1.0);
+        self.draw_exact(p);
+        p.round.set(round);
+    }
+
+    fn draw_exact(&self, p: &mut P) {
         let c = rgba(self.st.color, self.st.opacity as f32 / 100.0);
         let w = self.st.width as f32;
         let b = self.rect();
@@ -660,7 +667,7 @@ impl App {
             e.set_style(9, s);
         }
         p.with(t, |p| {
-            p.fill(r(0.0, 0.0, w, h), 0.0, BG);
+            p.fill(r(0.0, 0.0, w, h), 0.0, bg());
             let area = r(LEFT, TOP, w - LEFT - RIGHT, h - TOP);
             self.canvas(ui, p, &mut e, area, free);
             self.ed_top(ui, p, &mut e, w, free);
@@ -715,17 +722,17 @@ impl App {
     }
 
     fn ed_top(&mut self, ui: &mut Ui, p: &mut P, e: &mut Editor, w: f32, free: bool) {
-        p.fill(r(0.0, 0.0, w, TOP), 0.0, SIDE);
-        p.fill(r(0.0, TOP - 1.0, w, 1.0), 0.0, LINE);
-        if ui.icon_button(p, id("ed-x"), r(12.0, 10.0, 38.0, 38.0), Ic::Prev, TEXT, true) && !e.saving {
+        p.fill(r(0.0, 0.0, w, TOP), 0.0, side());
+        p.fill(r(0.0, TOP - 1.0, w, 1.0), 0.0, hair());
+        if ui.icon_button(p, id("ed-x"), r(12.0, 10.0, 38.0, 38.0), Ic::Prev, fg(), true) && !e.saving {
             e.commit_text();
             self.leave_editor(ui, e);
         }
         let name = e.path.file_name().unwrap_or_default().to_string_lossy().into_owned();
         let nw = (w - 640.0).max(120.0);
-        p.text(&name, r(64.0, 9.0, nw, 22.0), 14.0, 600, Al::L, TEXT);
+        p.text(&name, r(64.0, 9.0, nw, 22.0), 14.0, 600, Al::L, fg());
         let c = e.st.crop;
-        p.text(&format!("{} × {} px", c.2 - c.0, c.3 - c.1), r(64.0, 29.0, nw, 18.0), 12.0, 400, Al::L, SOFT);
+        p.text(&format!("{} × {} px", c.2 - c.0, c.3 - c.1), r(64.0, 29.0, nw, 18.0), 12.0, 400, Al::L, soft());
 
         let x = w - 146.0 - 146.0;
         let label = if e.saving { "En cours" } else { "Enregistrer" };
@@ -739,7 +746,7 @@ impl App {
         for (i, (ic, n)) in [(Ic::Undo, e.undo.len()), (Ic::Redo, e.redo.len())].into_iter().enumerate() {
             let b = r(x - 96.0 + i as f32 * 42.0, 10.0, 38.0, 38.0);
             p.with(if n > 0 { 1.0 } else { 0.35 }, |p| {
-                if ui.icon_button(p, sub(id("ed-h"), i as u64), b, ic, TEXT, false) && free {
+                if ui.icon_button(p, sub(id("ed-h"), i as u64), b, ic, fg(), false) && free {
                     e.step(i == 0);
                     ui.moving = true;
                 }
@@ -748,12 +755,12 @@ impl App {
     }
 
     fn ed_tools(ui: &mut Ui, p: &mut P, e: &mut Editor, h: f32, free: bool) {
-        p.fill(r(0.0, TOP, LEFT, h - TOP), 0.0, SIDE);
-        p.fill(r(LEFT - 1.0, TOP, 1.0, h - TOP), 0.0, LINE);
+        p.fill(r(0.0, TOP, LEFT, h - TOP), 0.0, side());
+        p.fill(r(LEFT - 1.0, TOP, 1.0, h - TOP), 0.0, hair());
         let at = |i: usize| r(10.0, TOP + 12.0 + i as f32 * 42.0, LEFT - 20.0, 38.0);
         let y = ui.anim(id("ed-nav"), at(e.tool as usize).y, 170.0);
         let b = r(10.0, y, LEFT - 20.0, 38.0);
-        p.fill(b, 10.0, CARD_HI);
+        p.fill(b, 10.0, card_hi());
         p.fill_brand(r(b.x, y + 9.0, 3.0, 20.0), 1.5);
         for (i, (t, ic, name, _, k)) in TOOLS.into_iter().enumerate() {
             let b = at(i);
@@ -761,13 +768,13 @@ impl App {
             let q = ui.zone(b, me, true);
             let hv = ui.anim(sub(me, 1), q.hover as u8 as f32, 120.0);
             let on = ui.anim(sub(me, 2), (e.tool == t) as u8 as f32, 150.0);
-            p.fill(b, 10.0, rgba(0xFFFFFF, 0.05 * hv * (1.0 - on)));
-            let c = blend(SOFT, TEXT, hv.max(on));
+            p.fill(b, 10.0, veil(0.05 * hv * (1.0 - on)));
+            let c = blend(soft(), fg(), hv.max(on));
             p.icon(ic, (b.x + 22.0, b.mid().1), 19.0, c);
             p.text(name, r(b.x + 42.0, b.y, 74.0, b.h - 1.0), 13.5, 600, Al::L, c);
-            p.text(k, r(b.right() - 28.0, b.y, 18.0, b.h - 1.0), 11.0, 400, Al::Rt, fade(SOFT, 0.8));
+            p.text(k, r(b.right() - 28.0, b.y, 18.0, b.h - 1.0), 11.0, 400, Al::Rt, fade(soft(), 0.8));
             if ui.focused(me) {
-                p.stroke(b.grow(1.0), 11.0, 2.0, CYAN);
+                p.stroke(b.grow(1.0), 11.0, 2.0, accent());
             }
             if q.clicked && free {
                 e.set_tool(t);
@@ -777,19 +784,19 @@ impl App {
 
     fn ed_props(&mut self, ui: &mut Ui, p: &mut P, e: &mut Editor, w: f32, h: f32) {
         let x0 = w - RIGHT;
-        p.fill(r(x0, TOP, RIGHT, h - TOP), 0.0, SIDE);
-        p.fill(r(x0, TOP, 1.0, h - TOP), 0.0, LINE);
+        p.fill(r(x0, TOP, RIGHT, h - TOP), 0.0, side());
+        p.fill(r(x0, TOP, 1.0, h - TOP), 0.0, hair());
         let (x, pw) = (x0 + 20.0, RIGHT - 40.0);
         let mut y = TOP + 18.0;
         let kind = e.kind();
-        let head = |p: &mut P, y: f32, s: &str| p.text(s, r(x, y, pw, 20.0), 13.0, 600, Al::L, TEXT);
+        let head = |p: &mut P, y: f32, s: &str| p.text(s, r(x, y, pw, 20.0), 13.0, 600, Al::L, fg());
 
         if kind == Tool::Crop {
             head(p, y, "Recadrer");
             y += 28.0;
-            y += p.para("Tire les bords ou les coins, puis applique. Tu peux recadrer de nouveau plus tard sans rien perdre.", x, y, pw, 13.0, SOFT) + 16.0;
+            y += p.para("Tire les bords ou les coins, puis applique. Tu peux recadrer de nouveau plus tard sans rien perdre.", x, y, pw, 13.0, soft()) + 16.0;
             if let Some(c) = e.crop_edit {
-                p.text(&format!("{} × {} px", c.w.round(), c.h.round()), r(x, y, pw, 24.0), 16.0, 600, Al::L, TEXT);
+                p.text(&format!("{} × {} px", c.w.round(), c.h.round()), r(x, y, pw, 24.0), 16.0, 600, Al::L, fg());
                 y += 36.0;
             }
             if ui.button(p, id("crop-ok"), r(x, y, pw, 40.0), Some(Ic::Check), "Appliquer", Btn::Main) {
@@ -804,8 +811,8 @@ impl App {
         }
         if kind == Tool::Select {
             head(p, y, "Sélection");
-            p.para("Clique sur un élément pour le déplacer, le redimensionner ou changer son style. Suppr l'enlève.", x, y + 28.0, pw, 13.0, SOFT);
-            p.para("Molette pour zoomer. Espace et glisser pour se déplacer.", x, h - 70.0, pw, 12.5, SOFT);
+            p.para("Clique sur un élément pour le déplacer, le redimensionner ou changer son style. Suppr l'enlève.", x, y + 28.0, pw, 13.0, soft());
+            p.para("Molette pour zoomer. Espace et glisser pour se déplacer.", x, h - 70.0, pw, 12.5, soft());
             return;
         }
 
@@ -817,7 +824,7 @@ impl App {
         if kind == Tool::Blur {
             head(p, y, "Flou");
             y += 28.0;
-            y += p.para("Encadre un pseudo, un mail ou un mot de passe. Plus l'intensité est haute, moins on peut deviner le texte.", x, y, pw, 13.0, SOFT) + 18.0;
+            y += p.para("Encadre un pseudo, un mail ou un mot de passe. Plus l'intensité est haute, moins on peut deviner le texte.", x, y, pw, 13.0, soft()) + 18.0;
         } else {
             head(p, y, "Couleur");
             y += 28.0;
@@ -832,15 +839,15 @@ impl App {
                 let hv = ui.anim(sub(me, 1), q.hover as u8 as f32, 110.0);
                 let on = ui.anim(sub(me, 2), sel as u8 as f32, 140.0);
                 if custom && known {
-                    p.circle(m, 10.5 + hv, Some(1.5), SOFT);
-                    p.icon(Ic::Plus, m, 13.0, blend(SOFT, TEXT, hv));
+                    p.circle(m, 10.5 + hv, Some(1.5), soft());
+                    p.icon(Ic::Plus, m, 13.0, blend(soft(), fg(), hv));
                 } else {
                     p.circle(m, 10.5 + hv - 1.5 * on, None, rgb(v));
-                    p.circle(m, 10.5 + hv - 1.5 * on, Some(1.0), rgba(0xFFFFFF, 0.22));
+                    p.circle(m, 10.5 + hv - 1.5 * on, Some(1.0), veil(0.22));
                 }
-                p.with(on, |p| p.circle(m, 13.0, Some(2.0), TEXT));
+                p.with(on, |p| p.circle(m, 13.0, Some(2.0), fg()));
                 if ui.focused(me) {
-                    p.circle(m, 15.0, Some(2.0), CYAN);
+                    p.circle(m, 15.0, Some(2.0), accent());
                 }
                 if q.clicked {
                     if custom {
@@ -853,8 +860,8 @@ impl App {
             y += 84.0;
         }
         let mut slide = |ui: &mut Ui, p: &mut P, e: &mut Editor, k: u8, name: &str, unit: &str, v: u32, lo: u32, hi: u32| {
-            p.text(name, r(x, y, pw, 20.0), 13.0, 600, Al::L, TEXT);
-            p.text(&format!("{v} {unit}"), r(x, y, pw, 20.0), 13.0, 400, Al::Rt, SOFT);
+            p.text(name, r(x, y, pw, 20.0), 13.0, 600, Al::L, fg());
+            p.text(&format!("{v} {unit}"), r(x, y, pw, 20.0), 13.0, 400, Al::Rt, soft());
             if let Some(n) = ui.slider(p, sub(id("ed-s"), k as u64), r(x, y + 24.0, pw, 20.0), v.clamp(lo, hi), lo, hi) {
                 let mut s = e.style();
                 match k {
@@ -891,10 +898,10 @@ impl App {
                 let q = ui.zone(b, me, true);
                 let hv = ui.anim(sub(me, 1), q.hover as u8 as f32, 110.0);
                 let on = ui.anim(sub(me, 2), (st.font == i) as u8 as f32, 140.0);
-                p.fill(b, 8.0, rgba(0xFFFFFF, 0.06 * hv + 0.07 * on));
+                p.fill(b, 8.0, veil(0.06 * hv + 0.07 * on));
                 p.fill_brand(r(b.x, b.y + 7.0, 3.0 * on, 16.0), 1.5);
                 let fh = p.f.free_measure(FONTS[i], 14.0, FONTS[i]).1;
-                p.free_text(FONTS[i], b.x + 12.0, b.y + (30.0 - fh) / 2.0, 14.0, FONTS[i], blend(SOFT, TEXT, hv.max(on)));
+                p.free_text(FONTS[i], b.x + 12.0, b.y + (30.0 - fh) / 2.0, 14.0, FONTS[i], blend(soft(), fg(), hv.max(on)));
                 if q.clicked {
                     e.set_style(5, Style { font: i, ..st });
                 }
@@ -911,11 +918,11 @@ impl App {
     // ------------------------------------------------------------ zone de dessin
 
     fn canvas(&mut self, ui: &mut Ui, p: &mut P, e: &mut Editor, area: R, free: bool) {
-        p.fill(area, 0.0, WELL);
+        p.fill(area, 0.0, well());
         let me = id("canvas");
         let q = ui.zone(area, me, false);
         if e.failed {
-            p.text("Cette image est illisible ou a été déplacée.", area, 15.0, 400, Al::M, AMBER);
+            p.text("Cette image est illisible ou a été déplacée.", area, 15.0, 400, Al::M, warn());
             if free && ui.key(0x1B, 0) {
                 self.leave_editor(ui, e);
             }
@@ -1002,18 +1009,18 @@ impl App {
                 let cy = head.matches('\n').count() as f32 * lh;
                 let m = p.f.free_measure(if t.text.is_empty() { "A" } else { &t.text }, size, font);
                 let (a, c) = (scr(o.a), scr((o.a.0 + cx, o.a.1 + cy)));
-                p.stroke(r(a.0, a.1, m.0 * s, m.1 * s).grow(6.0), 6.0, 1.0, fade(CYAN, 0.7));
-                p.fill(r(c.0, c.1 + lh * s * 0.1, 2.0, lh * s * 0.8), 1.0, CYAN);
+                p.stroke(r(a.0, a.1, m.0 * s, m.1 * s).grow(6.0), 6.0, 1.0, fade(accent(), 0.7));
+                p.fill(r(c.0, c.1 + lh * s * 0.1, 2.0, lh * s * 0.8), 1.0, accent());
             }
             if let Some(o) = e.sel.and_then(|i| e.st.ops.get(i)).filter(|_| e.typing.is_none()) {
                 let b = o.bounds(p.f);
                 let (a, z) = (scr((b.x, b.y)), scr((b.right(), b.bottom())));
                 if o.kind != Tool::Arrow {
-                    p.stroke(r(a.0, a.1, z.0 - a.0, z.1 - a.1).grow(4.0), 5.0, 1.5, CYAN);
+                    p.stroke(r(a.0, a.1, z.0 - a.0, z.1 - a.1).grow(4.0), 5.0, 1.5, accent());
                 }
                 for g in o.grips() {
-                    p.circle(scr(g), 6.0, None, TEXT);
-                    p.circle(scr(g), 6.0, Some(2.0), CYAN);
+                    p.circle(scr(g), 6.0, None, white());
+                    p.circle(scr(g), 6.0, Some(2.0), accent());
                 }
             }
             if let Some(c) = e.crop_edit {
@@ -1035,8 +1042,8 @@ impl App {
         });
         if e.zoom > 1.0 {
             let b = r(area.x + 14.0, area.bottom() - 42.0, 66.0, 28.0);
-            p.fill(b, 8.0, rgba(0x0F172A, 0.92));
-            p.text(&format!("{} %", (s / k * 100.0).round()), b, 12.5, 600, Al::M, TEXT);
+            p.fill(b, 8.0, pill());
+            p.text(&format!("{} %", (s / k * 100.0).round()), b, 12.5, 600, Al::M, fg());
         }
     }
 

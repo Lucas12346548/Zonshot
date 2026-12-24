@@ -109,6 +109,20 @@ pub fn set_autostart(on: bool) -> bool {
     }
 }
 
+/// Le fil courant laisse passer les autres programmes.
+pub fn background_thread() {
+    use windows::Win32::System::Threading::*;
+    unsafe {
+        let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    }
+}
+
+/// Un jeu occupe tout l'écran.
+pub fn gaming() -> bool {
+    use windows::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_RUNNING_D3D_FULL_SCREEN};
+    unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN)
+}
+
 pub fn animations_enabled() -> bool {
     unsafe {
         let mut on = windows::core::BOOL(1);
@@ -245,6 +259,7 @@ pub struct Day {
     pub n: i64,
     pub month: (u16, u16),
     pub dow: u16, // 0 = lundi
+    pub hour: u16,
 }
 
 pub fn day_number(y: i64, m: i64, d: i64) -> i64 {
@@ -261,7 +276,20 @@ pub fn day(unix: i64) -> Day {
         n: day_number(t.wYear as i64, t.wMonth as i64, t.wDay as i64),
         month: (t.wYear, t.wMonth),
         dow: (t.wDayOfWeek + 6) % 7,
+        hour: t.wHour,
     }
+}
+
+/// Année, mois et jour d'un numéro de jour. L'inverse de `day_number`.
+pub fn civil(n: i64) -> (i64, i64, i64) {
+    let z = n + 719_468;
+    let era = z.div_euclid(146_097);
+    let doe = z - era * 146_097;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let (d, m) = (doy - (153 * mp + 2) / 5 + 1, if mp < 10 { mp + 3 } else { mp - 9 });
+    (yoe + era * 400 + (m <= 2) as i64, m, d)
 }
 
 /// Toutes les façons courantes d'écrire une date, pour la recherche.

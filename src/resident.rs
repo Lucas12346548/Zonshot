@@ -19,6 +19,7 @@ const CORE_CLOSING: u32 = WM_APP + 31;
 const FILM_END: u32 = WM_APP + 32;
 const UPDATE_CHECKED: u32 = WM_APP + 33;
 const UPDATE_FAILED: u32 = WM_APP + 34;
+const MENU_DO: u32 = WM_APP + 35;
 const UPDATE_TIMER: usize = 1;
 const HOTKEY_ID: i32 = 1;
 const GIF_ID: i32 = 2;
@@ -32,6 +33,10 @@ struct Core {
     /// Un film est en cours, ou sa zone est en train d'être choisie.
     filming: bool,
     paused: bool,
+    /// Suspendus depuis le menu, jusqu'à ce que l'utilisateur les remette.
+    suspended: bool,
+    /// Le menu est en train de s'ouvrir.
+    menu: Option<Instant>,
     ui: HWND,
     launched: Option<Instant>,
     queue: Vec<String>,
@@ -77,6 +82,8 @@ pub unsafe fn run(auto: bool) -> windows::core::Result<()> {
             ok: [true; 2],
             filming: false,
             paused: false,
+            suspended: false,
+            menu: None,
             ui: HWND::default(),
             launched: None,
             queue: Vec::new(),
@@ -108,12 +115,14 @@ pub unsafe fn run(auto: bool) -> windows::core::Result<()> {
     Ok(())
 }
 
+fn tip() -> String {
+    with(|c| if c.suspended { "Raccourcis suspendus".into() } else { format!("Capturer : {}", c.cfg.hotkey.label()) }).unwrap_or_default()
+}
+
 /// Aligne les raccourcis globaux et l'icône sur les réglages. Renvoie `false` pour un raccourci déjà pris.
 fn sync() -> [bool; 2] {
-    let Some((h, want, have, ok)) = with(|c| (c.hwnd, (!c.paused).then_some([c.cfg.hotkey, c.cfg.gif_key]), c.reg, c.ok)) else { return [true; 2] };
-    if let Some(k) = want {
-        tray::add(h, &k[0].label());
-    }
+    let Some((h, want, have, ok)) = with(|c| (c.hwnd, (!c.paused && !c.suspended).then_some([c.cfg.hotkey, c.cfg.gif_key]), c.reg, c.ok)) else { return [true; 2] };
+    tray::add(h, &tip());
     if want == have && ok == [true; 2] {
         return ok;
     }
@@ -161,6 +170,8 @@ fn tell(cmd: &str) {
 /// Un ordre qui affiche une notification. Si elle est coupée, l'interface n'est pas lancée pour rien.
 fn notify(cmd: &str, error: bool) {
     match with(|c| c.cfg.notify) {
+        // En jeu plein écran, rien ne se lance et rien ne passe devant le jeu.
+        _ if sys::gaming() => whisper(cmd),
         Some(Notify::All) => tell(cmd),
         Some(Notify::Errors) if error => tell(cmd),
         _ => whisper(cmd),
@@ -248,14 +259,45 @@ fn shoot() {
         return;
     }
     whisper("hold");
-    let Some(opts) = with(|c| crate::capture::Opts { dim: c.cfg.dim, loupe: c.cfg.loupe, guides: c.cfg.guides, hint: crate::capture::HINT }) else { return };
+    let Some(opts) = with(|c| {
+        crate::capture::tint(&c.cfg);
+        crate::capture::Opts { dim: c.cfg.dim, loupe: c.cfg.loupe, guides: c.cfg.guides, hint: crate::capture::HINT }
+    }) else { return };
     let r = crate::capture::run(opts);
     whisper("release");
     match r {
-        Ok(Some(px)) => {
+        Ok(Some(px)) => keep(px),
+        Ok(None) => {}
+        Err(()) => notify("noshot", true),
+    }
+    sys::trim_memory();
+    #[cfg(feature = "e2e")]
+    crate::count::report("gardien");
+}
+
+/// Capture tout l'écran, depuis le menu.
+fn shoot_screen() {
+    if taken() {
+        return;
+    }
+    whisper("hold");
+    // Le menu et la fenêtre de Zonshot doivent avoir quitté l'écran.
+    std::thread::sleep(std::time::Duration::from_millis(160));
+    let r = crate::capture::screen();
+    whisper("release");
+    match r {
+        Ok(px) => keep(px),
+        Err(()) => notify("noshot", true),
+    }
+}
+
+/// Enregistre et copie une image, en arrière-plan.
+fn keep(px: Pixels) {
             let Some((h, dir, fmt, q)) = with(|c| (c.hwnd.0 as isize, c.cfg.saves().then(|| c.cfg.dir.clone()), c.cfg.format, c.cfg.quality)) else { return };
             let stem = sys::file_stamp();
             std::thread::spawn(move || {
+                // Un jeu garde la priorité sur l'encodage.
+                sys::background_thread();
                 // Captures rapprochées : une seule est encodée à la fois.
                 let _g = crate::worker::one();
                 // Le presse-papiers et les fichiers d'attente restent en PNG, compris partout.
@@ -274,13 +316,6 @@ fn shoot() {
                     }
                 }
             });
-        }
-        Ok(None) => {}
-        Err(()) => notify("noshot", true),
-    }
-    sys::trim_memory();
-    #[cfg(feature = "e2e")]
-    crate::count::report("gardien");
 }
 
 fn shot_ready(s: Option<Shot>) {
@@ -391,6 +426,59 @@ fn install_update() {
     });
 }
 
+/// Ouvre le menu de Zonshot dans son propre processus. `false` : celui de Windows prend le relais.
+fn menu() -> bool {
+    unsafe {
+        if let Ok(h) = FindWindowW(crate::menu::CLASS, None) {
+            // Déjà ouvert : un deuxième clic le ferme.
+            let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
+            return true;
+        }
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+    let Some((off, found, wait)) = with(|c| (c.suspended, c.update, c.menu.is_some_and(|t| t.elapsed().as_millis() < 700))) else { return true };
+    if wait {
+        return true;
+    }
+    let maj = match found {
+        _ if !update::enabled() => String::new(),
+        0 => "Chercher une mise à jour".into(),
+        n => format!("Installer la version {}", update::label(n)),
+    };
+    let ok = std::env::current_exe().and_then(|e| std::process::Command::new(e).arg("--menu").arg(if off { "1" } else { "0" }).arg(maj).spawn()).is_ok();
+    if ok {
+        with(|c| c.menu = Some(Instant::now()));
+    }
+    ok
+}
+
+/// Choix fait dans le menu.
+fn menu_do(s: &str) {
+    let f: Vec<&str> = s.split('\n').collect();
+    let path = f.get(2).copied().unwrap_or("");
+    match f.get(1).copied().unwrap_or("") {
+        "zone" => shoot(),
+        "ecran" => shoot_screen(),
+        "gif" => film(),
+        "vue" => open(&format!("view\n{path}")),
+        "copie" => tell(&format!("copy\n{path}")),
+        "lien" => open(&format!("link\n{path}")),
+        "galerie" => open("gallery"),
+        "stats" => open("stats"),
+        "reglages" => open("settings"),
+        "dossier" => {
+            if let Some(d) = with(|c| c.cfg.dir.clone()) {
+                let _ = std::fs::create_dir_all(&d);
+                let _ = std::process::Command::new("explorer.exe").arg(d).spawn();
+            }
+        }
+        "maj" if with(|c| c.update != 0) == Some(true) => install_update(),
+        "maj" => check_update(true),
+        "quitter" => quit(),
+        _ => {}
+    }
+}
+
 /// L'interface demande confirmation si une image est en cours de modification.
 fn quit() {
     let Some((me, ui, h)) = with(|c| (c.hwnd, c.ui, c.hwnd)) else { return };
@@ -426,6 +514,20 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             CORE_RELOAD => {
                 with(|c| c.cfg = Config::load());
             }
+            CORE_SUSPEND => {
+                with(|c| c.suspended = wp.0 == 1);
+                sync();
+            }
+            // Le menu attend la réponse : l'ordre est mis de côté, puis exécuté.
+            WM_COPYDATA => {
+                let Some(s) = read_text(lp).filter(|s| s.starts_with("menu\n")) else { return LRESULT(0) };
+                let p = Box::into_raw(Box::new(s));
+                if PostMessageW(Some(h), MENU_DO, WPARAM(0), LPARAM(p as isize)).is_err() {
+                    drop(Box::from_raw(p));
+                }
+                return LRESULT(1);
+            }
+            MENU_DO => menu_do(&Box::from_raw(lp.0 as *mut String)),
             CORE_PAUSE => {
                 with(|c| {
                     c.paused = wp.0 == 1;
@@ -468,6 +570,9 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             tray::WM_TRAY => match lp.0 as u32 & 0xFFFF {
                 WM_LBUTTONUP => open("show"),
                 WM_RBUTTONUP | WM_CONTEXTMENU => {
+                    if menu() {
+                        return LRESULT(0);
+                    }
                     let (l, g) = with(|c| (c.cfg.hotkey.label(), c.cfg.gif_key.label())).unwrap_or_default();
                     let found = with(|c| c.update).unwrap_or(0);
                     let item = update::enabled().then(|| if found == 0 { "Chercher une mise à jour".to_string() } else { format!("Installer la version {}", update::label(found)) });
@@ -494,8 +599,7 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             }
             _ if m != 0 && with(|c| c.taskbar) == Some(m) => {
                 // L'explorateur a redémarré : on remet l'icône.
-                let l = with(|c| c.cfg.hotkey.label()).unwrap_or_default();
-                tray::add(h, &l);
+                tray::add(h, &tip());
             }
             _ => return DefWindowProcW(h, m, wp, lp),
         }

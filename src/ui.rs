@@ -183,6 +183,21 @@ impl Ui {
         a.0
     }
 
+    /// Place une valeur animée sans passer par les étapes.
+    pub fn jump(&mut self, i: Id, v: f32) {
+        self.anims.insert(i, (v, v, self.frame));
+    }
+
+    pub fn value(&self, i: Id) -> Option<f32> {
+        self.anims.get(&i).map(|a| a.0)
+    }
+
+    /// Nombre qui défile jusqu'à sa valeur, avec une fin exacte.
+    pub fn count(&mut self, i: Id, target: f32, ms: f32) -> f32 {
+        let v = self.anim_from(i, 0.0, 1.0, ms);
+        target * v
+    }
+
     /// Progression 0 à 1 depuis un instant donné, avec un arrêt en douceur.
     pub fn since(&mut self, t0: std::time::Instant, delay: f32, ms: f32) -> f32 {
         if self.still {
@@ -201,7 +216,7 @@ impl Ui {
 
     fn ring(&self, p: &P, b: R, rad: f32, i: Id) {
         if self.focused(i) {
-            p.stroke(b.grow(3.0), rad + 3.0, 2.0, CYAN);
+            p.stroke(b.grow(3.0), rad + 3.0, 2.0, accent());
         }
     }
 
@@ -211,22 +226,26 @@ impl Ui {
         let q = self.zone(b, i, true);
         let h = self.anim(sub(i, 1), q.hover as u8 as f32, 130.0);
         let d = self.anim(sub(i, 2), q.down as u8 as f32, 70.0);
-        let v = b.grow(-1.5 * d);
+        let v = b.grow(-2.0 * d).dy(-1.0 * h * (1.0 - d));
         let rad = 10.0;
-        let fg = match kind {
+        let ink = match kind {
             Btn::Main => {
+                // Le bouton principal se soulève et s'éclaire au survol.
+                if h > 0.02 {
+                    p.with(0.3 * h, |p| p.fill_brand(v.grow(3.0).dy(3.0), rad + 3.0));
+                }
                 p.fill_brand(v, rad);
-                p.fill(v, rad, rgba(0xFFFFFF, 0.13 * h));
-                TEXT
+                p.fill(v, rad, rgba(0xFFFFFF, 0.14 * h));
+                on_brand()
             }
             Btn::Plain => {
-                p.fill(v, rad, blend(CARD_HI, rgb(0x2B3B5C), h));
-                p.stroke(v, rad, 1.0, LINE);
-                TEXT
+                p.fill(v, rad, blend(card_hi(), fg(), 0.08 * h));
+                p.stroke(v, rad, 1.0, hair());
+                fg()
             }
             Btn::Danger => {
                 p.fill(v, rad, blend(rgb(0xC9304A), rgb(0xE0405B), h));
-                TEXT
+                white()
             }
         };
         p.fill(v, rad, rgba(0x000000, 0.18 * d));
@@ -235,9 +254,9 @@ impl Ui {
         let iw = if ic.is_some() { size + 14.0 } else { 0.0 };
         let x = v.x + (v.w - tw - iw) / 2.0;
         if let Some(k) = ic {
-            p.icon(k, (x + size / 2.0 + 1.0, v.mid().1), size + 5.0, fg);
+            p.icon(k, (x + size / 2.0 + 1.0, v.mid().1), size + 5.0, ink);
         }
-        p.text(label, r(x + iw, v.y, tw + 4.0, v.h - 1.0), size, 600, Al::L, fg);
+        p.text(label, r(x + iw, v.y, tw + 4.0, v.h - 1.0), size, 600, Al::L, ink);
         self.ring(p, b, rad, i);
         q.clicked
     }
@@ -246,8 +265,8 @@ impl Ui {
         let q = self.zone(b, i, true);
         let h = self.anim(sub(i, 1), q.hover as u8 as f32, 130.0);
         let d = self.anim(sub(i, 2), q.down as u8 as f32, 70.0);
-        p.fill(b, 8.0, rgba(0xFFFFFF, if on { 0.12 } else { 0.10 * h }));
-        p.icon(ic, b.mid(), 18.0 * (1.0 - 0.1 * d), if on { TEXT } else { blend(c, TEXT, h) });
+        p.fill(b, 8.0, veil(if on { 0.12 } else { 0.10 * h }));
+        p.icon(ic, b.mid(), 18.0 * (1.0 - 0.1 * d), if on { fg() } else { blend(c, fg(), h) });
         self.ring(p, b, 8.0, i);
         q.clicked
     }
@@ -257,27 +276,34 @@ impl Ui {
         let q = self.zone(b.grow(4.0), i, true);
         let t = self.anim(sub(i, 1), on as u8 as f32, 170.0);
         let h = self.anim(sub(i, 2), q.hover as u8 as f32, 130.0);
-        p.fill(b, 12.0, blend(rgb(0x33415F), rgb(0x42527A), h));
+        p.fill(b, 12.0, blend(track(), fg(), 0.1 * h));
         p.with(t, |p| p.fill_brand(b, 12.0));
-        p.circle((x + 12.0 + 20.0 * t, y + 12.0), 8.0 + 0.6 * h, None, TEXT);
+        // Le bouton s'étire pendant le trajet.
+        let s = 5.0 * (t * std::f32::consts::PI).sin() + 2.0 * q.down as u8 as f32;
+        let k = 8.0 + 0.6 * h;
+        let m = x + 12.0 + 20.0 * t;
+        p.fill(r(m - k - s * t, y + 12.0 - k, 2.0 * k + s, 2.0 * k), k, white());
         self.ring(p, b, 12.0, i);
         q.clicked
     }
 
     /// Choix exclusif entre quelques mots. Renvoie le nouveau choix.
     pub fn segment(&mut self, p: &mut P, i: Id, b: R, names: &[&str], cur: usize) -> Option<usize> {
-        p.fill(b, 10.0, rgb(0x101A30));
-        p.stroke(b, 10.0, 1.0, LINE);
+        p.fill(b, 10.0, well());
+        p.stroke(b, 10.0, 1.0, hair());
         let w = (b.w - 6.0) / names.len() as f32;
-        let x = self.anim(sub(i, 99), b.x + 3.0 + cur as f32 * w, 180.0);
-        p.fill_brand(r(x, b.y + 3.0, w, b.h - 6.0), 8.0);
+        // Les deux bords n'ont pas la même vitesse : le repère s'étire puis se pose.
+        let goal = b.x + 3.0 + cur as f32 * w;
+        let (x0, x1) = (self.anim(sub(i, 98), goal, 150.0), self.anim(sub(i, 99), goal, 260.0));
+        p.fill_brand(r(x0.min(x1), b.y + 3.0, w + (x0 - x1).abs(), b.h - 6.0), 8.0);
         let mut pick = None;
         for (k, n) in names.iter().enumerate() {
             let me = sub(i, k as u64);
             let c = r(b.x + 3.0 + k as f32 * w, b.y + 3.0, w, b.h - 6.0);
             let q = self.zone(c, me, true);
-            let h = self.anim(sub(me, 1), (q.hover || k == cur) as u8 as f32, 130.0);
-            p.text(n, r(c.x, c.y, c.w, c.h - 1.0), 13.5, 600, Al::M, blend(SOFT, TEXT, h));
+            let h = self.anim(sub(me, 1), q.hover as u8 as f32, 130.0);
+            let on = self.anim(sub(me, 2), (k == cur) as u8 as f32, 170.0);
+            p.text(n, r(c.x, c.y, c.w, c.h - 1.0), 13.5, 600, Al::M, blend(blend(soft(), fg(), h), on_brand(), on));
             self.ring(p, c, 8.0, me);
             if q.clicked && k != cur {
                 pick = Some(k);
@@ -308,9 +334,10 @@ impl Ui {
         let h = self.anim(sub(i, 1), (q.hover || q.down) as u8 as f32, 130.0);
         let y = b.mid().1;
         let kx = b.x + 8.0 + t * (b.w - 16.0);
-        p.fill(r(b.x, y - 2.5, b.w, 5.0), 2.5, rgb(0x33415F));
+        p.fill(r(b.x, y - 2.5, b.w, 5.0), 2.5, track());
         p.fill_brand(r(b.x, y - 2.5, kx - b.x, 5.0), 2.5);
-        p.circle((kx, y), 8.0 + h, None, TEXT);
+        p.circle((kx, y), 9.0 + h, None, white());
+        p.circle((kx, y), 9.0 + h, Some(1.0), veil(0.18));
         self.ring(p, b, 8.0, i);
         (n != v).then_some(n)
     }
@@ -336,18 +363,18 @@ impl Ui {
         }
         let changed = t.text != before;
         let f = self.anim(sub(me, 1), on as u8 as f32, 150.0);
-        p.fill(b, 10.0, CARD);
-        p.stroke(b, 10.0, 1.0, LINE);
+        p.fill(b, 10.0, card());
+        p.stroke(b, 10.0, 1.0, hair());
         p.with(f, |p| p.stroke_brand(b, 10.0, 1.5));
         let left = if let Some(ic) = ic {
-            p.icon(ic, (b.x + 19.0, b.mid().1), 17.0, SOFT);
+            p.icon(ic, (b.x + 19.0, b.mid().1), 17.0, soft());
             36.0
         } else {
             14.0
         };
         let tb = r(b.x + left, b.y, b.w - left - 30.0, b.h - 1.0);
         if t.text.is_empty() {
-            p.text(hint, tb, 14.0, 400, Al::L, SOFT);
+            p.text(hint, tb, 14.0, 400, Al::L, soft());
         }
         let head: String = t.text.chars().take(t.at).collect();
         let cx = p.width(&head, 14.0, 400);
@@ -355,13 +382,13 @@ impl Ui {
         p.clip(tb, |p| {
             if t.all {
                 let w = p.width(&t.text, 14.0, 400);
-                p.fill(r(tb.x - shift, b.y + 9.0, w, b.h - 18.0), 3.0, rgba(0x8B2CF5, 0.6));
+                p.fill(r(tb.x - shift, b.y + 9.0, w, b.h - 18.0), 3.0, fade(accent(), 0.4));
             }
             if !t.text.is_empty() {
-                p.text(&t.text, r(tb.x - shift, tb.y, 2000.0, tb.h), 14.0, 400, Al::L, TEXT);
+                p.text(&t.text, r(tb.x - shift, tb.y, 2000.0, tb.h), 14.0, 400, Al::L, fg());
             }
             if on && !t.all {
-                p.fill(r(tb.x + cx - shift, b.y + 10.0, 1.5, b.h - 20.0), 0.0, CYAN);
+                p.fill(r(tb.x + cx - shift, b.y + 10.0, 1.5, b.h - 20.0), 0.0, accent());
             }
         });
         changed

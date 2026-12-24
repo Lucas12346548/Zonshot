@@ -1,6 +1,6 @@
 //! Dessin avec Direct2D et DirectWrite, les moteurs graphiques natifs de Windows.
 use crate::imaging::Pixels;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use windows::core::{s, w, Interface, Result, GUID, HRESULT, PCWSTR};
@@ -56,39 +56,7 @@ impl R {
     }
 }
 
-pub type C = D2D1_COLOR_F;
-pub const fn rgb(v: u32) -> C {
-    rgba(v, 1.0)
-}
-pub const fn rgba(v: u32, a: f32) -> C {
-    C {
-        r: (v >> 16 & 255) as f32 / 255.0,
-        g: (v >> 8 & 255) as f32 / 255.0,
-        b: (v & 255) as f32 / 255.0,
-        a,
-    }
-}
-pub fn fade(c: C, a: f32) -> C {
-    C { a: c.a * a, ..c }
-}
-pub fn blend(a: C, b: C, t: f32) -> C {
-    let f = |x: f32, y: f32| x + (y - x) * t;
-    C { r: f(a.r, b.r), g: f(a.g, b.g), b: f(a.b, b.b), a: f(a.a, b.a) }
-}
-
-pub const BG: C = rgb(0x0F172A);
-pub const SIDE: C = rgb(0x0B1222);
-pub const CARD: C = rgb(0x172238);
-pub const CARD_HI: C = rgb(0x1F2C47);
-pub const WELL: C = rgb(0x0A1020);
-pub const LINE: C = rgba(0xFFFFFF, 0.08);
-pub const TEXT: C = rgb(0xF5F8FE);
-pub const SOFT: C = rgb(0xA9B6CE);
-pub const VIOLET: C = rgb(0x8B2CF5);
-pub const BLUE: C = rgb(0x4287FF);
-pub const CYAN: C = rgb(0x08C9E8);
-pub const RED: C = rgb(0xFF6B81);
-pub const AMBER: C = rgb(0xFFC15E);
+pub use crate::look::*;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Al {
@@ -269,21 +237,33 @@ pub struct Kit {
     rt: ID2D1RenderTarget,
     solid: ID2D1SolidColorBrush,
     grad: ID2D1LinearGradientBrush,
+    /// Lueurs du fond, créées par la fenêtre principale seulement.
+    glow: [Option<ID2D1Bitmap>; 2],
 }
 
 impl Kit {
     pub fn new(rt: ID2D1RenderTarget) -> Result<Kit> {
         unsafe {
-            let solid = rt.CreateSolidColorBrush(&TEXT, None)?;
-            let g = |position, color| D2D1_GRADIENT_STOP { position, color };
-            let stops = rt.CreateGradientStopCollection(
-                &[g(0.0, VIOLET), g(0.55, BLUE), g(1.0, CYAN)],
-                D2D1_GAMMA_2_2,
-                D2D1_EXTEND_MODE_CLAMP,
-            )?;
-            let grad = rt.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default(), None, &stops)?;
-            Ok(Kit { rt, solid, grad })
+            let solid = rt.CreateSolidColorBrush(&white(), None)?;
+            let grad = Self::linear(&rt, pal().grad)?;
+            Ok(Kit { rt, solid, grad, glow: Default::default() })
         }
+    }
+
+    fn linear(rt: &ID2D1RenderTarget, c: [C; 3]) -> Result<ID2D1LinearGradientBrush> {
+        unsafe {
+            let g = |position, color| D2D1_GRADIENT_STOP { position, color };
+            let stops = rt.CreateGradientStopCollection(&[g(0.0, c[0]), g(0.55, c[1]), g(1.0, c[2])], D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)?;
+            rt.CreateLinearGradientBrush(&D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES::default(), None, &stops)
+        }
+    }
+
+    /// Reprend les couleurs de la palette active.
+    pub fn recolor(&mut self) {
+        if let Ok(g) = Self::linear(&self.rt, pal().grad) {
+            self.grad = g;
+        }
+        self.glow = Default::default();
     }
 }
 
@@ -340,11 +320,13 @@ pub struct P<'a> {
     kit: Kit,
     /// Opacité appliquée à tout ce qui suit.
     pub a: f32,
+    /// Arrondi des coins choisi dans Apparence. L'éditeur le remet à 1 pour dessiner sur l'image.
+    pub round: Cell<f32>,
 }
 
 impl<'a> P<'a> {
     pub fn new(kit: &Kit, f: &'a Fonts) -> P<'a> {
-        P { rt: kit.rt.clone(), f, kit: kit.clone(), a: 1.0 }
+        P { rt: kit.rt.clone(), f, kit: kit.clone(), a: 1.0, round: Cell::new(1.0) }
     }
 
     pub fn with<T>(&mut self, a: f32, f: impl FnOnce(&mut Self) -> T) -> T {
@@ -377,7 +359,13 @@ impl<'a> P<'a> {
         D2D1_ROUNDED_RECT { rect: b.d2d(), radiusX: q, radiusY: q }
     }
 
+    /// Rayon tel qu'il sera dessiné. Les tout petits rayons ne changent pas.
+    fn rad(&self, rad: f32) -> f32 {
+        if rad >= 5.0 { rad * self.round.get() } else { rad }
+    }
+
     pub fn fill(&self, b: R, rad: f32, c: C) {
+        let rad = self.rad(rad);
         unsafe {
             if rad <= 0.0 {
                 self.rt.FillRectangle(&b.d2d(), self.solid(c));
@@ -388,24 +376,79 @@ impl<'a> P<'a> {
     }
 
     pub fn stroke(&self, b: R, rad: f32, w: f32, c: C) {
+        let rad = self.rad(rad).min(b.w / 2.0).min(b.h / 2.0);
         unsafe { self.rt.DrawRoundedRectangle(&Self::rr(b.grow(-w / 2.0), rad - w / 2.0), self.solid(c), w, None) }
     }
 
     pub fn fill_brand(&self, b: R, rad: f32) {
+        let rad = self.rad(rad);
         unsafe { self.rt.FillRoundedRectangle(&Self::rr(b, rad), self.grad(b)) }
     }
 
     pub fn stroke_brand(&self, b: R, rad: f32, w: f32) {
+        let rad = self.rad(rad).min(b.w / 2.0).min(b.h / 2.0);
         unsafe { self.rt.DrawRoundedRectangle(&Self::rr(b.grow(-w / 2.0), rad - w / 2.0), self.grad(b), w, None) }
     }
 
     /// Ombre douce : quelques contours très transparents, bien moins coûteux qu'un flou.
     pub fn shadow(&self, b: R, rad: f32, size: f32, a: f32) {
         let n = 6;
+        let (a, rad) = (a * pal().shadow, self.rad(rad));
         for i in 0..n {
             let g = size * (i + 1) as f32 / n as f32;
-            self.fill(b.grow(g).dy(size * 0.35), rad + g, rgba(0x020611, a / n as f32));
+            let b = b.grow(g).dy(size * 0.35);
+            unsafe { self.rt.FillRoundedRectangle(&Self::rr(b, rad + g), self.solid(rgba(0x020611, a / n as f32))) }
         }
+    }
+
+    /// Lueur ronde aux couleurs du thème, derrière les pages. `k` : première ou dernière couleur.
+    /// Une petite image de 48 Ko suffit : elle est étirée, et reste douce.
+    pub fn glow(&mut self, k: usize, m: (f32, f32), rad: f32, a: f32) {
+        const N: u32 = 110;
+        if self.kit.glow[k].is_none() {
+            let c = pal().grad[k * 2];
+            let mut px = Vec::with_capacity((N * N * 4) as usize);
+            for y in 0..N {
+                for x in 0..N {
+                    let f = |v: u32| (v as f32 + 0.5) / N as f32 * 2.0 - 1.0;
+                    let d = (f(x).powi(2) + f(y).powi(2)).sqrt().min(1.0);
+                    let e = 1.0 - d * d * (3.0 - 2.0 * d);
+                    px.extend([c.b * e, c.g * e, c.r * e, e].map(|v| (v * 255.0).round() as u8));
+                }
+            }
+            self.kit.glow[k] = self.bitmap(&Pixels { w: N, h: N, px }).ok();
+        }
+        if let Some(b) = &self.kit.glow[k] {
+            self.image_plain(b, r(m.0 - rad, m.1 - rad, 2.0 * rad, 2.0 * rad), a, false);
+        }
+    }
+
+    /// Garde les lueurs déjà créées pour l'image suivante.
+    pub fn keep(self, kit: &mut Kit) {
+        kit.glow = self.kit.glow.clone();
+    }
+
+    /// Forme remplie d'un dégradé précis, pour les aperçus de thèmes et de couleurs.
+    pub fn fill_grad(&self, b: R, rad: f32, c: [C; 3]) {
+        if let Ok(g) = Kit::linear(&self.rt, c) {
+            let ((cx, cy), (dx, dy)) = (b.mid(), (b.w * 0.5, b.h * 0.35));
+            unsafe {
+                g.SetStartPoint(Vector2 { X: cx - dx, Y: cy - dy });
+                g.SetEndPoint(Vector2 { X: cx + dx, Y: cy + dy });
+                g.SetOpacity(self.a);
+                self.rt.FillRoundedRectangle(&Self::rr(b, self.rad(rad)), &g);
+            }
+        }
+    }
+
+    /// Arc de cercle épais aux bouts ronds. Angles en degrés, 0 en haut, dans le sens des aiguilles d'une montre.
+    pub fn arc(&self, m: (f32, f32), rad: f32, from: f32, to: f32, w: f32, c: C) {
+        let n = (((to - from).abs() / 5.0).ceil() as usize).max(1);
+        let v: Vec<_> = (0..=n)
+            .map(|i| (from + (to - from) * i as f32 / n as f32 - 90.0).to_radians())
+            .map(|t| (m.0 + rad * t.cos(), m.1 + rad * t.sin()))
+            .collect();
+        self.poly_line(&v, w, c);
     }
 
     /// Contour en pointillés, pour une zone où déposer un fichier.
@@ -494,9 +537,9 @@ impl<'a> P<'a> {
             })
             .collect();
         if on > 0.01 {
-            self.poly_fill(&pts, fade(AMBER, on));
+            self.poly_fill(&pts, fade(rgb(0xFFB72B), on));
         }
-        let line = blend(c, AMBER, on);
+        let line = blend(c, rgb(0xFFB72B), on);
         for q in pts.windows(2) {
             self.line(q[0], q[1], (size / 13.0).max(1.2), line);
         }
@@ -650,7 +693,7 @@ impl<'a> P<'a> {
             };
             if let Ok(br) = self.rt.CreateBitmapBrush(bmp, Some(&bp), Some(&props)) {
                 let v = at.inter(&b);
-                self.rt.FillRoundedRectangle(&Self::rr(v, rad), &br);
+                self.rt.FillRoundedRectangle(&Self::rr(v, self.rad(rad)), &br);
             }
         }
     }
@@ -705,6 +748,37 @@ impl<'a> P<'a> {
                 poly(&[(4.0, 16.5), (6.5, 16.5)]);
                 poly(&[(11.5, 16.5), (20.0, 16.5)]);
                 ring(9.0, 16.5, 2.5);
+            }
+            Ic::Chart => {
+                poly(&[(4.0, 4.0), (4.0, 20.0), (20.0, 20.0)]);
+                for (x, y) in [(8.5, 13.0), (13.0, 8.0), (17.5, 10.5)] {
+                    self.line(p(x, 16.2), p(x, y), w * 1.7, c);
+                }
+            }
+            Ic::Palette => {
+                let v: Vec<_> = (0..=20)
+                    .map(|i| (-20.0f32 - i as f32 * 14.6).to_radians())
+                    .map(|t| (12.0 + 8.6 * t.cos(), 12.0 + 8.2 * t.sin()))
+                    .chain([(13.6, 19.6), (13.0, 17.6), (14.0, 15.6), (16.2, 15.0), (18.6, 15.0), (20.2, 13.2), (20.1, 9.2)])
+                    .collect();
+                poly(&v);
+                for (x, y) in [(8.0, 12.6), (9.6, 8.4), (14.0, 7.6)] {
+                    self.circle(p(x, y), 1.25 * k, None, c);
+                }
+            }
+            Ic::Bolt => poly(&[(13.0, 3.5), (5.0, 13.5), (11.2, 13.5), (10.6, 20.5), (19.0, 10.2), (12.6, 10.2), (13.0, 3.5)]),
+            Ic::Power => {
+                arc(12.0, 12.8, 7.6, -52.0, 232.0);
+                poly(&[(12.0, 3.8), (12.0, 11.4)]);
+            }
+            Ic::Pause => {
+                bx(6.2, 4.6, 4.0, 14.8, 1.4);
+                bx(13.8, 4.6, 4.0, 14.8, 1.4);
+            }
+            Ic::Screen => {
+                bx(3.2, 4.6, 17.6, 11.8, 2.4);
+                poly(&[(8.4, 20.0), (15.6, 20.0)]);
+                poly(&[(12.0, 16.4), (12.0, 20.0)]);
             }
             Ic::Up => {
                 poly(&[(12.0, 15.5), (12.0, 4.5)]);
@@ -935,6 +1009,12 @@ pub enum Ic {
     Down,
     Book,
     Up,
+    Chart,
+    Palette,
+    Bolt,
+    Power,
+    Pause,
+    Screen,
 }
 
 pub fn as_rt<T: Interface>(t: &T) -> Result<ID2D1RenderTarget> {
@@ -990,14 +1070,14 @@ mod leak {
             type Op<'a> = (&'a str, Box<dyn Fn(&P) + 'a>);
             let ops: Vec<Op> = vec![
                 ("rien (image vide)", Box::new(|_| {})),
-                ("rectangle", Box::new(|p| p.fill(k, 0.0, CARD))),
-                ("rectangle arrondi", Box::new(|p| p.fill(k, 10.0, CARD))),
-                ("contour", Box::new(|p| p.stroke(k, 10.0, 1.0, CARD))),
+                ("rectangle", Box::new(|p| p.fill(k, 0.0, card()))),
+                ("rectangle arrondi", Box::new(|p| p.fill(k, 10.0, card()))),
+                ("contour", Box::new(|p| p.stroke(k, 10.0, 1.0, card()))),
                 ("degrade", Box::new(|p| p.fill_brand(k, 10.0))),
-                ("ligne", Box::new(|p| p.line((1.0, 1.0), (90.0, 80.0), 2.0, TEXT))),
-                ("cercle", Box::new(|p| p.circle((50.0, 50.0), 20.0, None, TEXT))),
-                ("forme", Box::new(|p| p.poly_fill(&[(1.0, 1.0), (90.0, 5.0), (40.0, 80.0)], TEXT))),
-                ("texte", Box::new(|p| p.text("Bonjour", k, 14.0, 400, Al::L, TEXT))),
+                ("ligne", Box::new(|p| p.line((1.0, 1.0), (90.0, 80.0), 2.0, fg()))),
+                ("cercle", Box::new(|p| p.circle((50.0, 50.0), 20.0, None, fg()))),
+                ("forme", Box::new(|p| p.poly_fill(&[(1.0, 1.0), (90.0, 5.0), (40.0, 80.0)], fg()))),
+                ("texte", Box::new(|p| p.text("Bonjour", k, 14.0, 400, Al::L, fg()))),
                 ("mesure", Box::new(|p| { p.width("Bonjour", 14.0, 400); })),
                 ("image", Box::new(|p| p.image(&keep, k, k, 8.0, 1.0))),
             ];

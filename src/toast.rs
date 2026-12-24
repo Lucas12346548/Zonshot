@@ -85,11 +85,15 @@ pub struct Toasts {
     canvas: Option<Canvas>,
     last: Instant,
     held: bool,
+    /// Suivent les choix faits dans Apparence.
+    pub round: f32,
+    pub still: bool,
+    colors: Option<Palette>,
 }
 
 impl Toasts {
     pub fn new(hwnd: HWND) -> Toasts {
-        Toasts { hwnd, items: Vec::new(), canvas: None, last: Instant::now(), held: false }
+        Toasts { hwnd, items: Vec::new(), canvas: None, last: Instant::now(), held: false, round: 1.4, still: false, colors: None }
     }
 
     pub fn push(&mut self, t: Toast) {
@@ -202,10 +206,17 @@ impl Toasts {
         self.last = Instant::now();
         let (w, h) = (W + 2.0 * M, (H + 12.0) * MAXN as f32 + 2.0 * M);
         let (pw, ph) = ((w * k).ceil() as i32, (h * k).ceil() as i32);
-        let still = !crate::sys::animations_enabled();
+        let still = !crate::sys::animations_enabled() || self.still;
+        let round = self.round;
 
         if self.canvas.as_ref().is_none_or(|c| c.size != (pw, ph)) {
             self.canvas = Canvas::new(k, pw, ph);
+            self.colors = None;
+        }
+        // Le thème a changé depuis la dernière notification.
+        if self.colors != Some(pal()) {
+            self.colors = Some(pal());
+            self.canvas.as_mut()?.kit.recolor();
         }
         let cv = self.canvas.as_ref()?;
         let (dc, rt) = (cv.dc, &cv.rt);
@@ -215,6 +226,7 @@ impl Toasts {
             rt.BindDC(dc, &RECT { left: 0, top: 0, right: pw, bottom: ph })?;
             rt.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let mut p = P::new(&cv.kit, &cv.fonts);
+            p.round.set(round);
             rt.BeginDraw();
             rt.Clear(Some(&rgba(0, 0.0)));
             let n = self.items.len();
@@ -242,23 +254,23 @@ impl Toasts {
                 let t = &i.t;
                 p.with(a, |p| {
                     p.shadow(b, 14.0, 13.0, 0.55);
-                    p.fill(b, 14.0, rgb(0x162036));
-                    p.stroke(b, 14.0, 1.0, rgba(0xFFFFFF, 0.13));
+                    p.fill(b, 14.0, pop());
+                    p.stroke(b, 14.0, 1.0, veil(0.13));
                     let mut x = b.x + 14.0;
                     let ic = r(x, b.y + 24.0, 44.0, 44.0);
                     if let Some(bm) = t.thumb.as_ref().and_then(|t| p.bitmap(t).ok().map(|b| (b, t.w as f32, t.h as f32))) {
                         let c = r(b.x + 10.0, b.y + 10.0, 92.0, H - 20.0);
-                        p.fill(c, 8.0, WELL);
+                        p.fill(c, 8.0, well());
                         let z = (c.w / bm.1).max(c.h / bm.2).min(1.0);
                         let at = r(c.x + (c.w - bm.1 * z) / 2.0, c.y + (c.h - bm.2 * z) / 2.0, bm.1 * z, bm.2 * z);
                         p.image(&bm.0, at, c, 8.0, 1.0);
                         x = c.right() + 14.0;
                     } else {
                         let (sym, col) = match t.kind {
-                            Kind::Ok => (Ic::Check, CYAN),
-                            Kind::Link | Kind::Busy => (Ic::Link, CYAN),
-                            Kind::Warn => (Ic::Warn, AMBER),
-                            Kind::Error => (Ic::Warn, RED),
+                            Kind::Ok => (Ic::Check, accent()),
+                            Kind::Link | Kind::Busy => (Ic::Link, accent()),
+                            Kind::Warn => (Ic::Warn, warn()),
+                            Kind::Error => (Ic::Warn, danger()),
                         };
                         p.fill(ic, 12.0, fade(col, 0.14));
                         p.icon(sym, ic.mid(), 22.0, col);
@@ -268,9 +280,9 @@ impl Toasts {
                     for (name, act) in t.buttons.iter().rev() {
                         let bw = p.width(name, 13.0, 600) + 24.0;
                         let q = r(rx - bw, b.bottom() - 38.0, bw, 28.0);
-                        p.fill(q, 8.0, CARD_HI);
-                        p.stroke(q, 8.0, 1.0, rgba(0xFFFFFF, 0.14));
-                        p.text(name, r(q.x, q.y, q.w, q.h - 1.0), 13.0, 600, Al::M, TEXT);
+                        p.fill(q, 8.0, card_hi());
+                        p.stroke(q, 8.0, 1.0, veil(0.14));
+                        p.text(name, r(q.x, q.y, q.w, q.h - 1.0), 13.0, 600, Al::M, fg());
                         i.hits.push((q, Some(act.clone())));
                         rx -= bw + 8.0;
                     }
@@ -282,17 +294,17 @@ impl Toasts {
                         } else {
                             i.shown = v;
                         }
-                        p.text(&t.title, r(x, b.y + 24.0, tw - 50.0, 24.0), 14.5, 600, Al::L, TEXT);
-                        p.text(&format!("{} %", (i.shown * 100.0) as u32), r(x + tw - 50.0, b.y + 24.0, 50.0, 24.0), 13.0, 400, Al::Rt, SOFT);
+                        p.text(&t.title, r(x, b.y + 24.0, tw - 50.0, 24.0), 14.5, 600, Al::L, fg());
+                        p.text(&format!("{} %", (i.shown * 100.0) as u32), r(x + tw - 50.0, b.y + 24.0, 50.0, 24.0), 13.0, 400, Al::Rt, soft());
                         let bar = r(x, b.y + 58.0, tw, 6.0);
-                        p.fill(bar, 3.0, rgba(0xFFFFFF, 0.15));
+                        p.fill(bar, 3.0, veil(0.15));
                         p.fill_brand(r(bar.x, bar.y, (bar.w * i.shown).max(6.0), 6.0), 3.0);
                     } else if t.buttons.is_empty() {
-                        p.text(&t.title, r(x, b.y + 22.0, tw, 24.0), 14.5, 600, Al::L, TEXT);
-                        p.text(&t.body, r(x, b.y + 46.0, tw, 22.0), 13.0, 400, Al::L, SOFT);
+                        p.text(&t.title, r(x, b.y + 22.0, tw, 24.0), 14.5, 600, Al::L, fg());
+                        p.text(&t.body, r(x, b.y + 46.0, tw, 22.0), 13.0, 400, Al::L, soft());
                     } else {
-                        p.text(&t.title, r(x, b.y + 9.0, tw, 22.0), 14.0, 600, Al::L, TEXT);
-                        p.text(&t.body, r(x, b.y + 30.0, tw, 19.0), 12.0, 400, Al::L, SOFT);
+                        p.text(&t.title, r(x, b.y + 9.0, tw, 22.0), 14.0, 600, Al::L, fg());
+                        p.text(&t.body, r(x, b.y + 30.0, tw, 19.0), 12.0, 400, Al::L, soft());
                     }
                     // Un clic à côté des boutons ne doit pas faire perdre ce qu'ils proposent.
                     if t.buttons.is_empty() || t.open.is_some() {

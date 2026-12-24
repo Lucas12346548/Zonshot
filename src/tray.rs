@@ -21,12 +21,12 @@ fn data(hwnd: HWND) -> NOTIFYICONDATAW {
     NOTIFYICONDATAW { cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32, hWnd: hwnd, uID: 1, ..Default::default() }
 }
 
-pub fn add(hwnd: HWND, hotkey: &str) {
+pub fn add(hwnd: HWND, tip: &str) {
     let mut d = data(hwnd);
     d.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     d.uCallbackMessage = WM_TRAY;
     d.hIcon = icon(SM_CXSMICON);
-    for (o, c) in d.szTip.iter_mut().zip(format!("Zonshot\nCapturer : {hotkey}").encode_utf16().take(127)) {
+    for (o, c) in d.szTip.iter_mut().zip(format!("Zonshot\n{tip}").encode_utf16().take(127)) {
         *o = c;
     }
     unsafe {
@@ -42,7 +42,7 @@ pub fn remove(hwnd: HWND) {
     }
 }
 
-/// Affiche le menu et renvoie le numéro choisi, 0 si rien.
+/// Menu simple de Windows, si le menu de Zonshot ne peut pas s'ouvrir. Renvoie le numéro choisi, 0 si rien.
 pub fn menu(hwnd: HWND, hotkey: &str, gif: &str, update: Option<&str>) -> i32 {
     unsafe {
         let Ok(m) = CreatePopupMenu() else { return 0 };

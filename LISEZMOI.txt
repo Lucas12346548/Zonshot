@@ -1,4 +1,4 @@
-ZONSHOT 1.6.1
+ZONSHOT 1.8.0
 Capture d'écran légère pour Windows 10 et 11 (64 bits), écrite en Rust.
 
 
@@ -32,6 +32,21 @@ Appuie encore sur Ctrl + F8, ou sur Terminer, pour finir. La croix de la petite 
 60 secondes au maximum. Le cadre et la barre n'apparaissent pas dans le GIF (Windows 10 version 2004 et plus).
 Le GIF est rangé dans la galerie et copié : colle-le dans Discord avec Ctrl + V.
 Paramètres, GIF : raccourci, images par seconde et taille maximale.
+
+
+APPARENCE
+Douze thèmes, huit couleurs et ta propre couleur, trois arrondis.
+Sur un PC peu puissant, coupe les animations : Apparence, Animations.
+
+
+MENU PRÈS DE L'HORLOGE
+Clic droit sur l'icône : capturer une zone, tout l'écran ou un GIF, revoir la dernière capture,
+ouvrir le dossier, suspendre les raccourcis. Clic gauche : ouvre Zonshot.
+Le menu tourne dans un petit programme à part, fermé dès que tu as choisi.
+
+
+EN JEU
+Pendant un jeu en plein écran, Zonshot n'affiche rien et n'ouvre rien. Tes captures sont enregistrées en silence.
 
 
 PAGE LIENS
