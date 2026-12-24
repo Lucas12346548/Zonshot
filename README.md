@@ -13,7 +13,7 @@
 
 <p align="center"><a href="https://github.com/Lucas12346548/Zonshot/releases/latest"><img src="https://img.shields.io/badge/T%C3%A9l%C3%A9charger%20pour%20Windows-0a84ff?style=for-the-badge" height="46" alt="Télécharger pour Windows"></a></p>
 
-<p align="center"><a href="#installer">Installer</a> · <a href="#capturer-une-image">Capturer</a> · <a href="#filmer-un-gif">GIF</a> · <a href="#éditeur">Éditeur</a> · <a href="#questions">Questions</a></p>
+<p align="center"><a href="#installer">Installer</a> · <a href="#capturer-une-image">Capturer</a> · <a href="#filmer-un-gif">GIF</a> · <a href="#vidéo-et-replay">Vidéo</a> · <a href="#éditeur">Éditeur</a> · <a href="#questions">Questions</a></p>
 
 Appuie sur F8, dessine la zone, relâche. L'image est enregistrée et copiée, prête à coller. Aucun compte, aucune publicité, aucune télémétrie.
 
@@ -27,19 +27,20 @@ Windows 10 ou 11, 64 bits. La version est écrite dans le nom du fichier. Prends
 
 ## Sommaire
 
-[Ce que fait le logiciel](#ce-que-fait-le-logiciel), [Installer](#installer), [Capturer](#capturer-une-image), [GIF](#filmer-un-gif), [Galerie](#galerie), [Apparence](#apparence), [Statistiques](#statistiques), [Éditeur](#éditeur), [Liens](#liens), [Formats](#formats-dimage), [Raccourcis](#raccourcis), [Questions](#questions), [Compiler](#compiler)
+[Ce que fait le logiciel](#ce-que-fait-le-logiciel), [Installer](#installer), [Capturer](#capturer-une-image), [GIF](#filmer-un-gif), [Vidéo et replay](#vidéo-et-replay), [Galerie](#galerie), [Apparence](#apparence), [Statistiques](#statistiques), [Éditeur](#éditeur), [Liens](#liens), [Formats](#formats-dimage), [Raccourcis](#raccourcis), [Questions](#questions), [Compiler](#compiler)
 
 ## Ce que fait le logiciel
 
 1. Capture d'une zone avec un raccourci qui marche partout dans Windows. Tu peux choisir Impr écran.
 2. Film d'une zone en GIF animé, jusqu'à 60 secondes.
-3. Éditeur avec flèche, texte, dessin, flou, numéros, surligneur et recadrage.
-4. Galerie avec recherche, favoris, épingles, collections et corbeille.
-5. Lien pour partager une image, sans créer de compte.
-6. Six formats : PNG, WebP, JPG, TIFF, BMP et GIF, avec un guide pour choisir.
-7. Démarrage avec Windows et icône près de l'horloge.
-8. Douze thèmes, une page Statistiques et un menu rapide près de l'horloge.
-9. Un programme de moins de 3 Mo écrit en Rust, sans Electron ni navigateur intégré.
+3. Vidéo de l'écran avec le son, et replay des dernières secondes, avec le moteur d'OBS Studio. OBS n'est jamais ouvert.
+4. Éditeur avec flèche, texte, dessin, flou, numéros, surligneur et recadrage.
+5. Galerie avec recherche, favoris, épingles, collections et corbeille.
+6. Lien pour partager une image, sans créer de compte.
+7. Six formats : PNG, WebP, JPG, TIFF, BMP et GIF, avec un guide pour choisir.
+8. Démarrage avec Windows et icône près de l'horloge.
+9. Douze thèmes, une page Statistiques et un menu rapide près de l'horloge.
+10. Un programme de moins de 3 Mo écrit en Rust, sans Electron ni navigateur intégré.
 
 ![La galerie de Zonshot](images/galerie.png)
 
@@ -85,6 +86,25 @@ Ce GIF a été filmé avec Zonshot. Il dure 9 secondes et pèse 178 Ko :
 
 <img src="images/exemple-gif.gif" width="560" alt="Un petit jeu filmé avec Zonshot">
 
+## Vidéo et replay
+
+![La page Vidéos](images/videos.png)
+
+La première fois, clique sur "Installer le moteur" dans la page Vidéos. Zonshot prend sur la page officielle d'OBS Studio les seuls fichiers utiles, 23 Mo au lieu de 236, et vérifie chacun d'eux.
+
+1. Ctrl + F9 commence l'enregistrement, une deuxième fois le termine.
+2. Le replay garde en continu les 15 dernières secondes, jusqu'aux 5 dernières minutes. Ctrl + F10 en fait un fichier.
+3. Le replay peut attendre un programme en plein écran. Le reste du temps, rien ne tourne.
+4. Quatre qualités : Léger (720p, 30 images par seconde), Standard (720p, 60), Qualité (1080p, 60) et Personnalisé, jusqu'à la taille de ton écran à 120.
+5. Choix de l'écran, son du PC, micro, volumes, réduction de bruit et pistes séparées.
+6. Fichiers MP4 dans `Vidéos\Zonshot`, ou dans le dossier de ton choix. Un enregistrement coupé net reste lisible.
+
+![Les réglages de la vidéo](images/video-reglages.png)
+
+La carte graphique encode la vidéo quand elle le peut (NVIDIA, AMD ou Intel), sinon le processeur s'en charge. Sur un PC sans carte graphique, prends Léger.
+
+Le moteur tourne dans son propre programme, `Zonshot-video.exe`, et se ferme dès qu'il ne filme plus. Le replay garde ses images en RAM : Zonshot affiche le maximum en Mo avant que tu l'actives. Rien n'est injecté dans les jeux.
+
 ## Galerie
 
 Toutes tes captures sont là, triées et faciles à retrouver.
@@ -113,7 +133,7 @@ Tes captures par jour, par mois et par heure, tes formats, tes collections, ta s
 
 ## Menu près de l'horloge
 
-Clic droit sur l'icône pour capturer une zone, tout l'écran ou un GIF, revoir la dernière capture ou suspendre les raccourcis.
+Clic droit sur l'icône pour capturer une zone, tout l'écran ou un GIF, filmer, garder un clip, revoir la dernière capture ou suspendre les raccourcis.
 
 <img src="images/menu-horloge.png" width="640" alt="Le menu de Zonshot près de l'horloge">
 
@@ -170,6 +190,8 @@ Le bouton "Convertir" crée une copie dans un autre format. L'original ne change
 | --- | --- |
 | F8 | capturer une zone |
 | Ctrl + F8 | filmer une zone en GIF, puis terminer |
+| Ctrl + F9 | enregistrer l'écran en vidéo, puis terminer |
+| Ctrl + F10 | garder les dernières secondes du replay |
 | Échap | annuler, fermer |
 | Ctrl + F | chercher dans la galerie |
 | Flèches, Entrée | se déplacer, ouvrir |
@@ -181,13 +203,13 @@ Le bouton "Convertir" crée une copie dans un autre format. L'original ne change
 | Suppr | mettre à la corbeille |
 | F5 | actualiser |
 
-F8 et Ctrl + F8 se changent dans Paramètres.
+Les raccourcis F8, Ctrl + F8, Ctrl + F9 et Ctrl + F10 se changent dans Paramètres.
 
 ![Les paramètres](images/parametres.png)
 
 ## Mémoire
 
-Zonshot est coupé en deux. Un petit gardien reste actif pour le raccourci et la capture. La fenêtre, le menu près de l'horloge et l'enregistrement d'un GIF se lancent à la demande et se ferment ensuite.
+Zonshot est coupé en deux. Un petit gardien reste actif pour le raccourci et la capture. La fenêtre, le menu près de l'horloge, l'enregistrement d'un GIF et le moteur vidéo se lancent à la demande et se ferment ensuite.
 
 Pendant un jeu en plein écran, Zonshot n'affiche rien et n'ouvre rien. Tes captures sont enregistrées en silence, et le jeu garde la priorité.
 
@@ -198,7 +220,7 @@ La page À propos montre la RAM utilisée sur ton PC, en veille et fenêtre ouve
 1. Tes captures restent sur ton PC.
 2. Une image part sur Internet seulement si tu crées un lien ou si tu la déposes dans la page Liens.
 3. Zonshot n'envoie aucune statistique.
-4. Pour les mises à jour, Zonshot contacte GitHub. Il télécharge la fiche de la dernière version et vérifie sa signature.
+4. Pour les mises à jour, Zonshot contacte GitHub. Il télécharge la fiche de la dernière version et vérifie sa signature. Le moteur vidéo vient aussi de GitHub, quand tu cliques sur "Installer le moteur".
 5. Les JPG mis en ligne partent sans le lieu ni le modèle de l'appareil photo.
 
 ## Questions
@@ -207,7 +229,7 @@ La page À propos montre la RAM utilisée sur ton PC, en veille et fenêtre ouve
 Ouvre Paramètres, clique sur le raccourci et appuie sur Impr écran. Si Windows ouvre son propre outil, coupe cette option dans les paramètres de Windows : Accessibilité, Clavier sur Windows 11, ou Options d'ergonomie, Clavier sur Windows 10.
 
 **Où sont mes fichiers ?**
-Les captures sont dans `Images\Zonshot`. Les réglages, les liens et le classement sont dans `%APPDATA%\Zonshot`.
+Les captures sont dans `Images\Zonshot`, les vidéos dans `Vidéos\Zonshot`. Le moteur vidéo est dans `%LOCALAPPDATA%\Zonshot`. Les réglages, les liens et le classement sont dans `%APPDATA%\Zonshot`.
 
 **Comment couper les notifications ?**
 Paramètres, Notifications : Toutes, Erreurs ou Aucune.
@@ -266,4 +288,4 @@ Les captures de cette page viennent d'un PC de test, avec des images et des lien
 
 ## Licence
 
-[MIT](LICENSE) pour le code de ce dépôt. Les composants tiers gardent la leur, voir [licences](licences).
+[MIT](LICENSE) pour le code de ce dépôt. Les composants tiers gardent la leur, voir [licences](licences). Le moteur vidéo est celui d'[OBS Studio](https://github.com/obsproject/obs-studio), un logiciel libre sous licence GPL version 2 ou ultérieure. Zonshot ne le contient pas : il le télécharge à ta demande. Zonshot n'est pas lié au projet OBS.

@@ -179,6 +179,11 @@ pub fn thumb(p: &Path, max: (u32, u32)) -> windows::core::Result<crate::imaging:
     use windows::Win32::Foundation::{E_FAIL, SIZE};
     use windows::Win32::Graphics::Gdi::*;
     use windows::Win32::UI::Shell::*;
+    // Essais sous Linux : Windows n'est pas là pour faire la miniature.
+    #[cfg(feature = "e2e")]
+    if let Ok(px) = crate::imaging::decode_file(&p.with_extension("jpg"), Some(max), true) {
+        return Ok(px);
+    }
     unsafe {
         let f: IShellItemImageFactory = SHCreateItemFromParsingName(&windows::core::HSTRING::from(p.as_os_str()), None)?;
         // Assez grand pour remplir la carte, quel que soit le format de l'écran filmé.
@@ -668,7 +673,7 @@ impl App {
             }
             if v.replay {
                 // Le chiffre utile avant de choisir : la RAM que ça peut prendre.
-                let d = format!("Jusqu'à {} Mo de RAM en plus du moteur.", v.replay_mb(scr.size));
+                let d = format!("RAM : jusqu'à {} Mo en plus.", v.replay_mb(scr.size));
                 row(p, g + RH, false, "Durée gardée", &d, 340.0, soft());
                 let names = SECS.map(span);
                 let cur = SECS.iter().position(|n| *n == v.secs).unwrap_or(1);

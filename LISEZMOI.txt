@@ -1,4 +1,4 @@
-ZONSHOT 1.8.2
+ZONSHOT 1.9.0
 Capture d'écran légère pour Windows 10 et 11 (64 bits), écrite en Rust.
 
 
@@ -32,6 +32,15 @@ Appuie encore sur Ctrl + F8, ou sur Terminer, pour finir. La croix de la petite 
 60 secondes au maximum. Le cadre et la barre n'apparaissent pas dans le GIF (Windows 10 version 2004 et plus).
 Le GIF est rangé dans la galerie et copié : colle-le dans Discord avec Ctrl + V.
 Paramètres, GIF : raccourci, images par seconde et taille maximale.
+
+
+VIDÉO ET REPLAY
+Page Vidéos, Installer le moteur : Zonshot télécharge 23 Mo sur la page officielle d'OBS Studio.
+Ctrl + F9 commence et termine un enregistrement. Ctrl + F10 garde les dernières secondes du replay.
+Paramètres, Vidéo : qualité, écran, son du PC, micro, durée du replay, raccourcis et dossier.
+Le moteur tourne à part et se ferme dès qu'il ne filme plus. Le replay garde ses images en RAM.
+Les vidéos vont dans Vidéos\Zonshot. Le moteur est dans %LOCALAPPDATA%\Zonshot.
+OBS Studio est un logiciel libre, licence GPL. Zonshot n'est pas lié au projet OBS.
 
 
 APPARENCE

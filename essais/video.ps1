@@ -127,6 +127,13 @@ if ((Get-ChildItem $videos -Filter 'Zonshot_clip_*').Count -lt 2) { throw 'pas d
 if (-not (Moteur)) { throw 'le replay devait continuer' }
 Start-Sleep 30; Mesure 'replay après 1 min'
 
+# Un réglage changé en cours de route relance le moteur tout seul.
+$avant = (Get-Process Zonshot-video).Id
+(Get-Content $ini) -replace 'video_secs=15', 'video_secs=30' -replace 'video_preset=2', 'video_preset=0' | Set-Content $ini
+[void][W.U]::PostMessageW([W.U]::FindWindowW('ZonshotMain', [NullString]::Value), 0x8000 + 22, [IntPtr]::Zero, [IntPtr]::Zero)
+Attendre 'nouveau départ' 25 { $p = Get-Process Zonshot-video -ErrorAction SilentlyContinue; $p -and $p.Id -ne $avant }
+'réglage changé, moteur relancé'; Start-Sleep 4
+
 '=== 4. Zonshot tué pendant un enregistrement : le fichier reste lisible'
 Touche 0x78; Start-Sleep 5
 Get-Process zonshot | Stop-Process -Force
@@ -143,5 +150,15 @@ Attendre 'replay en plein écran' 25 { Moteur }; 'plein écran vu, moteur lancé
 Stop-Process $w -Force
 Attendre 'arrêt après le plein écran' 75 { -not (Moteur) }; 'plein écran fermé, moteur fermé'
 Mesure 'repos, vidéo activée'
+Quitter
+
+'=== 6. Moteur coupé pour être supprimé'
+Regler "video_on=1`nvideo_replay=1`nvideo_games=0"
+Lancer '--autostart'; Attendre 'replay' 25 { Moteur }; Start-Sleep 3
+$h = [W.U]::FindWindowW('ZonshotMain', [NullString]::Value)
+Attendre 'moteur coupé' 12 { [W.U]::SendMessageW($h, 0x8000 + 41, [IntPtr]2, [IntPtr]::Zero) -eq [IntPtr]1 }
+Start-Sleep 5; if (Moteur) { throw 'le moteur est revenu' }
+Remove-Item $moteur -Recurse -Force; 'moteur supprimé'
+[void][W.U]::SendMessageW($h, 0x8000 + 41, [IntPtr]3, [IntPtr]::Zero)
 Quitter
 'Tout est bon.'
