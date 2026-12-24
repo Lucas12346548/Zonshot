@@ -1,5 +1,13 @@
 # Changements
 
+## Version 1.10.0
+1. Lien pour une vidéo ou un clip : un clic, et le lien est copié. Il ouvre directement le lecteur, sans page de téléchargement.
+2. Jusqu'à 200 Mo, la vidéo reste en ligne sans date de fin, chez Catbox. Le nombre de vidéos n'est pas limité.
+3. De 200 Mo à 1 Go, elle passe chez Litterbox et reste 3 jours.
+4. La lecture démarre sans attendre la fin du téléchargement.
+5. La page Liens accepte aussi les vidéos MP4.
+6. Corrigé : les boutons d'une vidéo clignotaient quand la souris passait dessus.
+
 ## Version 1.9.0
 1. Vidéo : enregistre ton écran avec le moteur d'OBS Studio. OBS n'est jamais ouvert, tout se règle dans Zonshot.
 2. Replay : Ctrl + F10 garde les dernières secondes, de 15 secondes à 5 minutes.

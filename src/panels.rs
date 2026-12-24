@@ -392,8 +392,8 @@ impl App {
                 Btn::Danger,
             ),
             _ => (
-                "Mettre cette image en ligne ?",
-                "Toute personne qui a le lien pourra voir l'image. Une fois en ligne, Zonshot ne peut plus la retirer. Évite les images avec des mots de passe ou des infos privées. Ce message ne s'affichera plus.".to_string(),
+                "Mettre ce fichier en ligne ?",
+                "Toute personne qui a le lien pourra voir l'image ou la vidéo. Une fois en ligne, Zonshot ne peut plus la retirer. Évite les mots de passe et les infos privées. Ce message ne s'affichera plus.".to_string(),
                 "Créer le lien",
                 Btn::Main,
             ),

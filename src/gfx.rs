@@ -1108,6 +1108,18 @@ pub fn refs<T: Interface>(t: &T) -> u32 {
     }
 }
 
+/// Mémoire privée du programme, en octets.
+#[cfg(feature = "e2e")]
+pub fn private_bytes() -> usize {
+    use windows::Win32::System::ProcessStatus::*;
+    let mut m = PROCESS_MEMORY_COUNTERS_EX::default();
+    let n = std::mem::size_of_val(&m) as u32;
+    unsafe {
+        let _ = GetProcessMemoryInfo(windows::Win32::System::Threading::GetCurrentProcess(), &mut m as *mut _ as *mut _, n);
+    }
+    m.PrivateUsage
+}
+
 #[cfg(test)]
 mod leak {
     use super::*;

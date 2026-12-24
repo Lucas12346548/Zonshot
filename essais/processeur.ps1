@@ -72,3 +72,11 @@ foreach ($chemin in $Versions) {
     [System.Windows.Forms.SendKeys]::SendWait('{ESC}'); Start-Sleep 9; $p.Refresh(); $c0 = $p.TotalProcessorTime; Start-Sleep 2; Bilan 'repos après' 2 $c0 4
     Get-Process $v -ErrorAction SilentlyContinue | Stop-Process -Force; Start-Sleep 2
 }
+# 90 notifications de suite : la mémoire ne doit pas monter de l'une à l'autre.
+if (Test-Path 'essai/Zonshot-essai.exe') {
+    $o = Join-Path $PWD 'notif.txt'
+    Start-Process (Resolve-Path 'essai/Zonshot-essai.exe') -ArgumentList '--notif-essai', "`"$o`"" -Wait
+    $n = Get-Content $o | ForEach-Object { [int]$_ }
+    "RES notifications, mémoire réservée en Ko après 1, 31, 61 et 91 : $($n -join ', ')"
+    if ($n[3] - $n[1] -gt 6000) { throw 'la mémoire monte à chaque notification' }
+}

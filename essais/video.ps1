@@ -84,6 +84,19 @@ function Mesure($quoi) {
         "MES $quoi, $($p.Name) : $([math]::Round($prive / 1MB, 1)) Mo, $([math]::Round(($p.TotalProcessorTime - $c0).TotalMilliseconds / 40, 1)) % d'un coeur"
     }
 }
+# La vidéo envoyée en ligne : sommaire au début, mêmes images et même son que l'original.
+function Web($f) {
+    $e = Join-Path $PWD 'essai/Zonshot-essai.exe'
+    if (-not (Test-Path $e)) { return 'pas de programme d''essai' }
+    $o = Join-Path $PWD 'web.mp4'; Remove-Item $o -ErrorAction SilentlyContinue
+    $p = Start-Process $e -ArgumentList '--web-essai', "`"$($f.FullName)`"", "`"$o`"" -PassThru -Wait
+    if ($p.ExitCode -ne 0) { throw "$($f.Name) : pas préparée pour le web (code $($p.ExitCode))" }
+    $t = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($o))
+    if ($t.IndexOf('moov') -gt 4096) { throw 'le sommaire n''est pas au début' }
+    $md5 = $f.FullName, $o | ForEach-Object { (& $ff -v error -i $_ -map 0 -f md5 - 2>&1 | Out-String).Trim() }
+    if ($md5[0] -ne $md5[1] -or $md5[0] -notmatch '^MD5=') { throw "contenu différent : $md5" }
+    "prête pour le web : $($f.Name)"
+}
 # Un son continu, pour vérifier que le son du PC est enregistré.
 $hz = 44100; $n = $hz * 2; $ms = New-Object IO.MemoryStream; $bw = New-Object IO.BinaryWriter $ms
 $bw.Write([Text.Encoding]::ASCII.GetBytes('RIFF')); $bw.Write([int](36 + $n * 2)); $bw.Write([Text.Encoding]::ASCII.GetBytes('WAVEfmt ')); $bw.Write([int]16); $bw.Write([int16]1); $bw.Write([int16]1); $bw.Write([int]$hz); $bw.Write([int]($hz * 2)); $bw.Write([int16]2); $bw.Write([int16]16); $bw.Write([Text.Encoding]::ASCII.GetBytes('data')); $bw.Write([int]($n * 2))
@@ -106,7 +119,7 @@ Start-Sleep 7; Photo '3-film'; Mesure 'enregistrement Léger'
 Touche 0x78; Attendre 'fermeture du moteur' 15 { -not (Moteur) }
 Start-Sleep 2; Photo '4-fini'
 $f = Dernier 'Zonshot_2*.mp4'; if (-not $f) { Journal; throw 'aucune vidéo' }
-Lire $f | Format-List | Out-String; Image $f '5-image-video' 3
+Lire $f | Format-List | Out-String; Image $f '5-image-video' 3; Web $f
 Journal
 Quitter
 
@@ -120,6 +133,7 @@ Start-Sleep 5; Photo '6-clip'
 $c = Dernier 'Zonshot_clip_*.mp4'; $l = Lire $c; $l | Format-List | Out-String; Image $c '7-image-clip' 5
 if ($l.Secs -lt 13 -or $l.Secs -gt 21) { throw "clip de $($l.Secs) s au lieu de 15" }
 if ($l.Pistes -ne 3) { throw "$($l.Pistes) pistes au lieu de 3" }
+Web $c
 # Enregistrement pendant le replay : les deux partagent le même encodeur.
 Touche 0x78; Start-Sleep 6; Mesure 'replay et enregistrement'; Touche 0x79; Start-Sleep 3; Touche 0x78; Start-Sleep 4
 $f = Dernier 'Zonshot_2*.mp4'; Lire $f | Format-List | Out-String

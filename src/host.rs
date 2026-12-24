@@ -17,7 +17,7 @@ pub struct Host {
     extra: &'static [(&'static str, &'static str)],
     link_prefix: &'static str,
     json: bool,
-    max: usize,
+    pub max: usize,
     /// Durée du lien en heures, 0 = permanent.
     pub hours: i64,
 }
@@ -85,6 +85,12 @@ pub enum NetError {
     TooBig,
 }
 
+impl Host {
+    pub fn takes(&self, size: u64) -> bool {
+        size <= self.max as u64
+    }
+}
+
 impl NetError {
     pub fn text(&self) -> String {
         match self {
@@ -94,7 +100,7 @@ impl NetError {
             NetError::Status(c) => format!("L'hébergeur a refusé l'envoi (code {c})."),
             NetError::BadReply => "L'hébergeur a envoyé une réponse inattendue.".into(),
             NetError::File => "Le fichier a changé ou disparu pendant l'envoi.".into(),
-            NetError::TooBig => "Image trop lourde pour l'hébergeur.".into(),
+            NetError::TooBig => "Fichier trop lourd. Active le relais dans Paramètres, Liens, ou fais une vidéo plus courte.".into(),
         }
     }
 }
@@ -172,7 +178,9 @@ fn request_via(
     unsafe {
         let (host, port, tls, prefix) = route(server);
         let s = check(WinHttpOpen(w!("Zonshot/1.0"), access, None, None, 0))?;
-        err(WinHttpSetTimeouts(s.0, 8_000, 8_000, 30_000, 45_000))?;
+        // Après un gros fichier, l'hébergeur met du temps à le ranger avant de répondre.
+        let total: u64 = body.iter().map(|b| b.len()).sum();
+        err(WinHttpSetTimeouts(s.0, 8_000, 8_000, 60_000, if total > 20 << 20 { 240_000 } else { 45_000 }))?;
         let c = check(WinHttpConnect(s.0, &HSTRING::from(host), port, 0))?;
         let flags = if tls { WINHTTP_FLAG_SECURE } else { WINHTTP_OPEN_REQUEST_FLAGS(0) };
         let r = check(WinHttpOpenRequest(
@@ -184,7 +192,6 @@ fn request_via(
             std::ptr::null(),
             flags,
         ))?;
-        let total: u64 = body.iter().map(|b| b.len()).sum();
         let total = u32::try_from(total).map_err(|_| NetError::TooBig)?;
         let head: Option<Vec<u16>> =
             content_type.map(|t| format!("Content-Type: {t}").encode_utf16().collect());
@@ -265,7 +272,7 @@ fn parse_link(h: &Host, reply: &str) -> Option<String> {
 
 fn send(h: &Host, name: &str, data: &[Part], progress: &mut dyn FnMut(f32)) -> Result<String, NetError> {
     let size: u64 = data.iter().map(|d| d.len()).sum();
-    if size > h.max as u64 {
+    if !h.takes(size) {
         return Err(NetError::TooBig);
     }
     let mut seed = crate::sys::now_unix() as u64 ^ size << 32 ^ 0x9E37_79B9_7F4A_7C15;
@@ -285,7 +292,7 @@ fn send(h: &Host, name: &str, data: &[Part], progress: &mut dyn FnMut(f32)) -> R
     head += &format!(
         "--{boundary}\r\nContent-Disposition: form-data; name=\"{}\"; filename=\"{safe}\"\r\nContent-Type: {}\r\n\r\n",
         h.field,
-        crate::format::Format::of(std::path::Path::new(name)).map_or("image/png", |f| f.mime())
+        if name.ends_with(".mp4") { "video/mp4" } else { crate::format::Format::of(std::path::Path::new(name)).map_or("image/png", |f| f.mime()) }
     );
     let tail = format!("\r\n--{boundary}--\r\n");
     let total = (head.len() as u64 + size + tail.len() as u64) as f32;
@@ -340,7 +347,10 @@ pub fn upload(name: &str, data: &[Part], first: usize, fallback: bool, mut progr
                 Ok(url) => return Ok(Uploaded { url, host: h.name, hours: h.hours }),
                 Err(e) => {
                     let again = matches!(e, NetError::Offline | NetError::Status(500..=599));
-                    why.get_or_insert(e);
+                    // Une vraie panne explique mieux l'échec qu'une limite de taille.
+                    if why.as_ref().is_none_or(|w| *w == NetError::TooBig) {
+                        why = Some(e);
+                    }
                     if !again {
                         break;
                     }
@@ -386,6 +396,8 @@ mod tests {
         assert!(parse_link(c, "<html>erreur</html>").is_none());
         assert!(parse_link(c, "https://autre.site/a.png").is_none());
         assert!(parse_link(c, "").is_none());
+        assert!(parse_link(c, "https://files.catbox.moe/ab12cd.mp4").is_some());
+        assert!(c.takes(200 << 20) && !c.takes((200 << 20) + 1) && l.takes(900 << 20));
         assert!(parse_link(l, "https://litter.catbox.moe/zz99.png").is_some());
         let j = r#"{"success":true,"files":[{"hash":"x","filename":"a.png","url":"https:\/\/d.uguu.se\/abc.png","size":3}]}"#;
         assert_eq!(parse_link(u, j).as_deref(), Some("https://d.uguu.se/abc.png"));

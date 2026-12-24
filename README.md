@@ -36,7 +36,7 @@ Windows 10 ou 11, 64 bits. La version est écrite dans le nom du fichier. Prends
 3. Vidéo de l'écran avec le son, et replay des dernières secondes, avec le moteur d'OBS Studio. OBS n'est jamais ouvert.
 4. Éditeur avec flèche, texte, dessin, flou, numéros, surligneur et recadrage.
 5. Galerie avec recherche, favoris, épingles, collections et corbeille.
-6. Lien pour partager une image, sans créer de compte.
+6. Lien pour partager une image ou une vidéo, sans créer de compte.
 7. Six formats : PNG, WebP, JPG, TIFF, BMP et GIF, avec un guide pour choisir.
 8. Démarrage avec Windows et icône près de l'horloge.
 9. Douze thèmes, une page Statistiques et un menu rapide près de l'horloge.
@@ -99,6 +99,8 @@ La première fois, clique sur "Installer le moteur" dans la page Vidéos. Zonsho
 5. Choix de l'écran, son du PC, micro, volumes, réduction de bruit et pistes séparées.
 6. Fichiers MP4 dans `Vidéos\Zonshot`, ou dans le dossier de ton choix. Un enregistrement coupé net reste lisible.
 
+**Partager une vidéo** : passe la souris dessus et clique sur la chaîne. Le lien copié ouvre directement le lecteur, sans page de téléchargement. Jusqu'à 200 Mo, il n'a pas de date de fin et le nombre de vidéos n'est pas limité. De 200 Mo à 1 Go, il dure 3 jours.
+
 ![Les réglages de la vidéo](images/video-reglages.png)
 
 La carte graphique encode la vidéo quand elle le peut (NVIDIA, AMD ou Intel), sinon le processeur s'en charge. Sur un PC sans carte graphique, prends Léger.
@@ -147,7 +149,7 @@ Ctrl + Z annule, Ctrl + Y rétablit. À l'enregistrement, tu choisis entre une n
 
 ## Liens
 
-Glisse une ou plusieurs images dans la fenêtre. Chacune part en ligne et son lien est copié. Tu peux aussi coller une image avec Ctrl + V.
+Glisse une ou plusieurs images dans la fenêtre, ou une vidéo MP4. Chacune part en ligne et son lien est copié. Tu peux aussi coller une image avec Ctrl + V.
 
 ![La page Liens](images/liens.png)
 
@@ -165,7 +167,9 @@ Tu choisis l'hébergeur dans Paramètres. Aucun ne demande de compte.
 
 Si l'hébergeur choisi ne répond pas, les deux autres prennent le relais. Ce relais se coupe dans Paramètres.
 
-**Attention** : toute personne qui a le lien voit l'image. Zonshot ne peut pas la retirer du site. Ces sites sont indépendants de Zonshot et ont leurs propres conditions.
+Une vidéo de plus de 200 Mo passe toute seule chez Litterbox.
+
+**Attention** : toute personne qui a le lien voit l'image ou la vidéo. Zonshot ne peut pas la retirer du site. Ces sites sont indépendants de Zonshot et ont leurs propres conditions.
 
 ## Formats d'image
 
@@ -218,7 +222,7 @@ La page À propos montre la RAM utilisée sur ton PC, en veille et fenêtre ouve
 ## Vie privée
 
 1. Tes captures restent sur ton PC.
-2. Une image part sur Internet seulement si tu crées un lien ou si tu la déposes dans la page Liens.
+2. Une image ou une vidéo part sur Internet seulement si tu crées un lien ou si tu la déposes dans la page Liens.
 3. Zonshot n'envoie aucune statistique.
 4. Pour les mises à jour, Zonshot contacte GitHub. Il télécharge la fiche de la dernière version et vérifie sa signature. Le moteur vidéo vient aussi de GitHub, quand tu cliques sur "Installer le moteur".
 5. Les JPG mis en ligne partent sans le lieu ni le modèle de l'appareil photo.

@@ -35,6 +35,7 @@ pub struct Clip {
     pub secs: u32,
     /// Vient du replay.
     pub replay: bool,
+    pub mtime: i64,
 }
 
 /// Ce que le PC sait faire, lu en arrière-plan.
@@ -141,6 +142,94 @@ fn duration(p: &Path) -> Option<u32> {
     None
 }
 
+/// Une vidéo que Zonshot sait lire et mettre en ligne.
+pub fn is_video(p: &Path) -> bool {
+    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4"))
+}
+
+/// Prépare une vidéo pour le web : son sommaire (`moov`) passe devant les images.
+/// Le lecteur du navigateur ou de Discord démarre alors tout de suite, sans tout télécharger.
+/// Renvoie le début du fichier refait en mémoire, puis les deux morceaux à envoyer tels quels. `None` : rien à changer.
+pub fn web_ready(p: &Path) -> Option<(Vec<u8>, [(u64, u64); 2])> {
+    const MOOV_MAX: u64 = 64 << 20;
+    let mut f = std::fs::File::open(p).ok()?;
+    let len = f.metadata().ok()?.len();
+    let mut at = 0u64;
+    let (mut ftyp, mut moov, mut data) = (0u64, None, None);
+    while at + 8 <= len {
+        let mut h = [0u8; 16];
+        f.seek(SeekFrom::Start(at)).ok()?;
+        f.read_exact(&mut h[..8]).ok()?;
+        let mut size = u32::from_be_bytes(h[..4].try_into().ok()?) as u64;
+        if size == 1 {
+            f.read_exact(&mut h[8..]).ok()?;
+            size = u64::from_be_bytes(h[8..].try_into().ok()?);
+        } else if size == 0 {
+            size = len - at;
+        }
+        if size < 8 || at + size > len {
+            return None;
+        }
+        match &h[4..8] {
+            b"ftyp" if at == 0 => ftyp = size,
+            b"moov" => moov = Some((at, size)),
+            b"mdat" if data.is_none() => data = Some(at),
+            // Fichier en fragments : le sommaire est déjà réparti dans la vidéo.
+            b"moof" => return None,
+            _ => {}
+        }
+        at += size;
+    }
+    let ((start, size), first) = (moov?, data?);
+    if start < first || ftyp == 0 || ftyp > 4096 || size > MOOV_MAX {
+        return None;
+    }
+    let mut head = vec![0u8; (ftyp + size) as usize];
+    f.seek(SeekFrom::Start(0)).ok()?;
+    f.read_exact(&mut head[..ftyp as usize]).ok()?;
+    f.seek(SeekFrom::Start(start)).ok()?;
+    f.read_exact(&mut head[ftyp as usize..]).ok()?;
+    // Les images reculent toutes de la taille du sommaire : leurs adresses aussi.
+    shift(&mut head[ftyp as usize + 8..], size, start, 0)?;
+    Some((head, [(ftyp, start - ftyp), (start + size, len - start - size)]))
+}
+
+/// Décale les adresses des images dans un sommaire. `None` : sommaire inattendu, on n'y touche pas.
+fn shift(b: &mut [u8], by: u64, limit: u64, depth: u32) -> Option<()> {
+    let mut at = 0;
+    while at + 8 <= b.len() {
+        let size = u32::from_be_bytes(b[at..at + 4].try_into().ok()?) as usize;
+        let kind: [u8; 4] = b[at + 4..at + 8].try_into().ok()?;
+        if size < 8 || at + size > b.len() {
+            return None;
+        }
+        let body = &mut b[at + 8..at + size];
+        let wide = &kind == b"co64";
+        match &kind {
+            b"trak" | b"mdia" | b"minf" | b"stbl" if depth < 6 => shift(body, by, limit, depth + 1)?,
+            b"stco" | b"co64" => {
+                let step = if wide { 8 } else { 4 };
+                let n = u32::from_be_bytes(body.get(4..8)?.try_into().ok()?) as usize;
+                for c in body.get_mut(8..8 + n.checked_mul(step)?)?.chunks_exact_mut(step) {
+                    let old = c.iter().fold(0u64, |v, x| v << 8 | *x as u64);
+                    // Des images après le sommaire ne bougeraient pas de la même façon.
+                    if old >= limit {
+                        return None;
+                    }
+                    let new = old + by;
+                    if !wide && new > u32::MAX as u64 {
+                        return None;
+                    }
+                    c.copy_from_slice(&new.to_be_bytes()[8 - step..]);
+                }
+            }
+            _ => {}
+        }
+        at += size;
+    }
+    Some(())
+}
+
 /// Les vidéos du dossier, les plus récentes d'abord.
 pub fn scan(dir: &Path) -> Vec<Clip> {
     let mut v: Vec<Clip> = std::fs::read_dir(dir)
@@ -149,12 +238,15 @@ pub fn scan(dir: &Path) -> Vec<Clip> {
         .flatten()
         .filter_map(|e| {
             let path = e.path();
-            path.extension().filter(|x| x.eq_ignore_ascii_case("mp4"))?;
+            if !is_video(&path) {
+                return None;
+            }
             let m = e.metadata().ok().filter(|m| m.is_file() && m.len() > 0)?;
             let d = m.created().or_else(|_| m.modified()).ok()?.duration_since(std::time::UNIX_EPOCH).ok()?;
             let name = path.file_name()?.to_string_lossy().into_owned();
             Some(Clip {
                 secs: 0,
+                mtime: crate::store::mtime(&m),
                 replay: name.starts_with("Zonshot_clip_"),
                 // Dimensions fictives : la miniature de Windows remplit toujours la carte.
                 shot: Shot { name, path, created: d.as_secs() as i64, order: d.as_nanos(), mtime: 0, size: m.len(), w: 9600, h: 5400 },
@@ -369,10 +461,13 @@ impl App {
 
     fn clip_card(&mut self, ui: &mut Ui, p: &mut P, c: &Clip, b: R, i: usize) {
         let me = sub(id("clip"), id(&c.shot.path.to_string_lossy()));
+        let online = self.links.live_at(&c.shot.path, c.shot.size, c.mtime).is_some();
         let e = ui.since(self.page_t0, 40.0 + (i.min(9)) as f32 * 35.0, 320.0);
         let b = b.dy((1.0 - e) * 14.0);
         let q = ui.zone(b, me, true);
-        let hv = ui.anim(sub(me, 1), (q.hover || ui.focused(me)) as u8 as f32, 150.0);
+        // Sur un de ses boutons, la souris reste sur la carte : sinon ils clignotent.
+        let over = b.has(ui.mouse) && ui.hot != 0 && !self.overlay_open() && self.page_area().has(ui.mouse);
+        let hv = ui.anim(sub(me, 1), (over || ui.focused(me)) as u8 as f32, 150.0);
         let b = b.dy(-2.0 * hv);
         p.with(e, |p| {
             p.fill(b, 14.0, blend(card(), card_hi(), hv));
@@ -397,21 +492,30 @@ impl App {
             p.text(if c.replay { "Clip" } else { "Vidéo" }, tag, 11.5, 600, Al::M, white());
             let name = c.shot.name.rsplit_once('.').map_or(c.shot.name.as_str(), |n| n.0);
             p.text(name, r(b.x + 14.0, b.bottom() - 51.0, b.w - 28.0, 22.0), 13.5, 600, Al::L, fg());
-            p.text(&format!("{}, {}", sys::pretty_date(c.shot.created), sys::pretty_size(c.shot.size)), r(b.x + 14.0, b.bottom() - 30.0, b.w - 28.0, 18.0), 12.0, 400, Al::L, soft());
+            p.text(&format!("{}, {}", sys::pretty_date(c.shot.created), sys::pretty_size(c.shot.size)), r(b.x + 14.0, b.bottom() - 30.0, b.w - 50.0, 18.0), 12.0, 400, Al::L, soft());
+            if online {
+                p.icon(Ic::Link, (b.right() - 22.0, b.bottom() - 21.0), 15.0, accent());
+            }
+            self.progress(ui, p, &c.shot.path, t, 9.0);
         });
         if hv > 0.05 {
-            let k = r(b.right() - 14.0 - 3.0 * 32.0, b.y + 14.0, 3.0 * 32.0, 32.0);
+            let k = r(b.right() - 14.0 - 4.0 * 32.0, b.y + 14.0, 4.0 * 32.0, 32.0);
             let mut run = None;
             p.with(hv, |p| {
                 p.fill(k, 8.0, pop());
-                for (j, (ic, act)) in [(Ic::Copy, Do::CopyFile(c.shot.path.clone())), (Ic::Folder, Do::Refresh), (Ic::Trash, Do::Trash(c.shot.path.clone()))].into_iter().enumerate() {
-                    if ui.icon_button(p, sub(me, 10 + j as u64), r(k.x + j as f32 * 32.0, k.y, 32.0, 32.0), ic, if j == 2 { danger() } else { soft() }, false) {
+                for (j, (ic, act)) in [(Ic::Link, Do::Refresh), (Ic::Copy, Do::CopyFile(c.shot.path.clone())), (Ic::Folder, Do::Refresh), (Ic::Trash, Do::Trash(c.shot.path.clone()))].into_iter().enumerate() {
+                    if ui.icon_button(p, sub(me, 10 + j as u64), r(k.x + j as f32 * 32.0, k.y, 32.0, 32.0), ic, match j {
+                        0 if online => accent(),
+                        3 => danger(),
+                        _ => soft(),
+                    }, false) {
                         run = Some((j, act));
                     }
                 }
             });
             match run {
-                Some((1, _)) => self.cmds.push(Cmd::Reveal(c.shot.path.clone())),
+                Some((0, _)) => self.link_action(c.shot.path.clone()),
+                Some((2, _)) => self.cmds.push(Cmd::Reveal(c.shot.path.clone())),
                 Some((_, act)) => self.video_do(act),
                 None => {}
             }
@@ -782,6 +886,41 @@ mod tests {
         assert_eq!(duration(&p), None);
         std::fs::write(&p, [0u8; 64]).unwrap();
         assert_eq!(duration(&p), None);
+        std::fs::remove_file(&p).unwrap();
+    }
+    #[test]
+    fn summary_goes_first() {
+        let bx = |t: &[u8; 4], d: &[u8]| [&(d.len() as u32 + 8).to_be_bytes()[..], t, d].concat();
+        let be = |v: &[u32]| v.iter().flat_map(|x| x.to_be_bytes()).collect::<Vec<u8>>();
+        let ftyp = bx(b"ftyp", b"isom0000mp42");
+        let data: Vec<u8> = (0..4000u32).map(|i| (i * 7) as u8).collect();
+        let first = ftyp.len() as u32 + 8;
+        // Deux pistes : adresses courtes, puis longues.
+        let short = bx(b"stco", &be(&[0, 2, first, first + 1500]));
+        let long = bx(b"co64", &[be(&[0, 1]), ((first + 3000) as u64).to_be_bytes().to_vec()].concat());
+        let track = |t: &[u8]| bx(b"trak", &bx(b"mdia", &bx(b"minf", &bx(b"stbl", t))));
+        let moov = bx(b"moov", &[bx(b"mvhd", &[0; 100]), track(&short), track(&long)].concat());
+        let file = [ftyp.clone(), bx(b"mdat", &data), moov.clone(), bx(b"free", &[0; 5])].concat();
+        let p = std::env::temp_dir().join(format!("zweb{}.mp4", std::process::id()));
+        std::fs::write(&p, &file).unwrap();
+        let (mut out, rest) = web_ready(&p).unwrap();
+        rest.iter().for_each(|(a, n)| out.extend(&file[*a as usize..(*a + *n) as usize]));
+        assert_eq!(out.len(), file.len());
+        assert_eq!(&out[ftyp.len() + 4..ftyp.len() + 8], b"moov");
+        // Chaque adresse désigne les mêmes octets qu'avant.
+        let find = |t: &[u8]| out.windows(4).position(|w| w == t).unwrap();
+        let (s, l) = (find(b"stco") + 12, find(b"co64") + 12);
+        let n = |i: usize| u32::from_be_bytes(out[i..i + 4].try_into().unwrap()) as usize;
+        for (now, was) in [(n(s), 0), (n(s + 4), 1500), (n(l + 4), 3000)] {
+            assert_eq!(out[now..now + 50], data[was..was + 50]);
+        }
+        // Déjà prêt, coupé ou inconnu : envoyé tel quel.
+        std::fs::write(&p, &out).unwrap();
+        assert!(web_ready(&p).is_none());
+        for n in [0, 3, 30, 2000, file.len() - 60] {
+            std::fs::write(&p, &file[..n]).unwrap();
+            assert!(web_ready(&p).is_none(), "{n}");
+        }
         std::fs::remove_file(&p).unwrap();
     }
     #[test]

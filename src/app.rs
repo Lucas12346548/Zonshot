@@ -914,9 +914,17 @@ impl App {
     }
 
     /// Copie le lien existant, ou en crée un.
+    /// Lien encore bon pour cette capture ou cette vidéo.
+    pub fn live_link(&self, p: &PathBuf) -> Option<&Link> {
+        if let Some(s) = self.shot(p) {
+            return self.links.live(s);
+        }
+        let c = self.video.info.as_ref()?.list.iter().find(|c| c.shot.path == *p)?;
+        self.links.live_at(p, c.shot.size, c.mtime)
+    }
+
     pub(crate) fn link_action(&mut self, p: PathBuf) {
-        let live = self.shot(&p).is_some_and(|s| self.links.live(s).is_some());
-        if live {
+        if self.live_link(&p).is_some() {
             self.cmds.push(Cmd::CopyLink(p));
         } else {
             self.ask_link(p);
@@ -1388,7 +1396,7 @@ impl App {
         }
     }
 
-    fn progress(&self, ui: &mut Ui, p: &mut P, path: &PathBuf, b: R, rad: f32) {
+    pub(crate) fn progress(&self, ui: &mut Ui, p: &mut P, path: &PathBuf, b: R, rad: f32) {
         let Some(&v) = self.uploads.get(path) else { return };
         let me = sub(id("up"), id(&path.to_string_lossy()));
         let f = ui.anim_from(me, 0.0, v, 220.0);
@@ -2062,13 +2070,13 @@ impl App {
         let m = b.mid();
         p.fill_brand(r(m.0 - 30.0, b.y + 34.0 - 4.0 * hv, 60.0, 60.0), 18.0);
         p.icon(Ic::Up, (m.0, b.y + 64.0 - 4.0 * hv), 30.0, on_brand());
-        p.text("Glisse ton image ici", r(b.x, b.y + 108.0, b.w, 30.0), 20.0, 600, Al::M, fg());
+        p.text("Glisse ton image ou ta vidéo ici", r(b.x, b.y + 108.0, b.w, 30.0), 20.0, 600, Al::M, fg());
         p.text("Ou clique pour choisir, ou Ctrl + V pour coller une image copiée", r(b.x, b.y + 140.0, b.w, 24.0), 14.0, 400, Al::M, soft());
-        p.text("PNG, JPG, WebP, GIF, BMP et TIFF, 200 Mo au maximum", r(b.x, b.y + 180.0, b.w, 22.0), 12.5, 400, Al::M, soft());
+        p.text("PNG, JPG, WebP, GIF, BMP, TIFF et MP4. Au-dessus de 200 Mo, une vidéo reste 3 jours en ligne.", r(b.x, b.y + 180.0, b.w, 22.0), 12.5, 400, Al::M, soft());
         if q.clicked {
             self.cmds.push(Cmd::PickImages);
         }
-        p.text("Toute personne qui a le lien voit l'image. Zonshot ne peut pas la retirer du site.", r(x, b.bottom() + 8.0, w, 22.0), 12.5, 400, Al::L, soft());
+        p.text("Toute personne qui a le lien voit le fichier. Zonshot ne peut pas le retirer du site.", r(x, b.bottom() + 8.0, w, 22.0), 12.5, 400, Al::L, soft());
 
         let mut ry = b.bottom() + 46.0;
         let seen = |ry: f32| ry + ROW > view.y && ry < view.bottom();
@@ -2239,9 +2247,9 @@ impl App {
         let b = r(28.0, 28.0, w - 56.0, h - 56.0);
         let m = b.mid();
         let (ic, t, d, c) = if ok {
-            (Ic::Up, "Lâche pour créer le lien", "L'image sera visible par toute personne qui a le lien.", accent())
+            (Ic::Up, "Lâche pour créer le lien", "Le fichier sera visible par toute personne qui a le lien.", accent())
         } else {
-            (Ic::Warn, "Ce n'est pas une image", "Zonshot accepte PNG, JPG, WebP, GIF, BMP et TIFF.", warn())
+            (Ic::Warn, "Ce n'est ni une image ni une vidéo", "Zonshot accepte PNG, JPG, WebP, GIF, BMP, TIFF et MP4.", warn())
         };
         p.dashes(b, 22.0, 2.0, c);
         p.icon(ic, (m.0, m.1 - 48.0), 56.0, c);
@@ -2462,7 +2470,7 @@ impl App {
     }
 
     /// Partie défilante de la page, sous la barre d'outils de la galerie.
-    fn page_area(&self) -> R {
+    pub(crate) fn page_area(&self) -> R {
         let (w, h) = self.dips();
         let top = if self.page == Page::Gallery { 156.0 } else { 0.0 };
         r(SIDE_W, top, w - SIDE_W, h - top)

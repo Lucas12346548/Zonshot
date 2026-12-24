@@ -11,6 +11,8 @@ use windows::Win32::System::SystemServices::MODIFIERKEYS_FLAGS;
 use windows::Win32::UI::Shell::*;
 
 pub const MAX_BYTES: u64 = 200 << 20;
+/// Une vidéo plus lourde que ça n'a pas d'hébergeur sans compte.
+pub const MAX_VIDEO: u64 = 1000 << 20;
 /// Assez pour un dossier entier, sans noyer l'hébergeur.
 pub const MAX_FILES: usize = 100;
 const TEMP: &str = "zonshot-lien-";
@@ -243,8 +245,8 @@ pub fn pick(h: HWND) -> Vec<PathBuf> {
         unsafe {
             let dlg: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
             dlg.SetOptions(dlg.GetOptions()? | FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM)?;
-            dlg.SetTitle(&HSTRING::from("Images à mettre en ligne"))?;
-            dlg.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Images"), pszSpec: w!("*.png;*.webp;*.jpg;*.jpeg;*.jfif;*.gif;*.bmp;*.tif;*.tiff") }])?;
+            dlg.SetTitle(&HSTRING::from("Fichiers à mettre en ligne"))?;
+            dlg.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Images et vidéos"), pszSpec: w!("*.mp4;*.png;*.webp;*.jpg;*.jpeg;*.jfif;*.gif;*.bmp;*.tif;*.tiff") }])?;
             dlg.Show(Some(h))?;
             let all = dlg.GetResults()?;
             (0..all.GetCount()?)

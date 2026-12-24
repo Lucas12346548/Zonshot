@@ -203,6 +203,33 @@ fn main() {
         if has("--moteur-installer") {
             std::process::exit(moteur::run_install());
         }
+        // Essais : écrit la vidéo telle qu'elle part chez l'hébergeur.
+        #[cfg(feature = "e2e")]
+        if has("--web-essai") {
+            let v: Vec<PathBuf> = std::env::args().skip(2).map(PathBuf::from).collect();
+            let old = std::fs::read(&v[0]).unwrap();
+            let Some((mut out, rest)) = clips::web_ready(&v[0]) else { std::process::exit(2) };
+            rest.iter().for_each(|(a, n)| out.extend(&old[*a as usize..(*a + *n) as usize]));
+            std::fs::write(&v[1], out).unwrap();
+            return;
+        }
+        // Essais : 90 notifications de suite, et la mémoire du programme toutes les 30.
+        #[cfg(feature = "e2e")]
+        if has("--notif-essai") {
+            let mut out = String::new();
+            let mut t = toast::Toasts::new(HWND::default());
+            t.still = true;
+            for i in 0..=90 {
+                t.push(toast::Toast::new("essai", toast::Kind::Link, "Lien copié !", "Colle-le avec Ctrl + V."));
+                t.clear();
+                t.tick();
+                if i % 30 == 0 {
+                    out += &format!("{}\n", gfx::private_bytes() / 1024);
+                }
+            }
+            std::fs::write(std::env::args().nth(2).unwrap(), out).unwrap();
+            return;
+        }
         if has("--video-essai") {
             std::process::exit(video::run_test());
         }
@@ -699,7 +726,7 @@ fn exec(c: Cmd) {
             });
         }
         Cmd::CopyLink(p) => {
-            let Some(l) = with(|a| a.shot(&p).and_then(|s| a.links.live(s)).cloned()).flatten() else { return };
+            let Some(l) = with(|a| a.live_link(&p).cloned()).flatten() else { return };
             copy_link(p, l);
         }
         Cmd::Trash(p) => trash(p),
@@ -1164,6 +1191,7 @@ fn video(d: clips::Do) {
         Do::Trash(p) => {
             if sys::recycle(h, &p) {
                 with(|a| {
+                    a.links.detach(&p, false);
                     if let Some(i) = &mut a.video.info {
                         i.list.retain(|c| c.shot.path != p);
                     }
@@ -1211,7 +1239,7 @@ fn act(a: Act) {
         Act::Link(p) => {
             let ok = with(|a| a.cfg.link_ok);
             if ok == Some(false) {
-                show(Some(Page::Gallery));
+                show(Some(if clips::is_video(&p) { Page::Videos } else { Page::Gallery }));
             }
             with(|a| a.ask_link(p));
             repaint(false);
@@ -1387,7 +1415,7 @@ fn make_link(p: PathBuf) {
     if with(|a| !a.uploads.contains_key(&p)) != Some(true) {
         return;
     }
-    let mut t = Toast::new(&format!("up:{}", p.display()), Kind::Busy, "Envoi de l'image", "");
+    let mut t = Toast::new(&format!("up:{}", p.display()), Kind::Busy, if clips::is_video(&p) { "Envoi de la vidéo" } else { "Envoi de l'image" }, "");
     t.progress = Some(0.0);
     toast(t);
     with(|a| {
@@ -1427,6 +1455,14 @@ fn upload(p: &std::path::Path, first: usize, fallback: bool) -> (worker::Sent, R
     // Les navigateurs n'affichent pas BMP ni TIFF : ces images partent en PNG.
     let mut made = Vec::new();
     let mut from = 0;
+    let mut ready = None;
+    if clips::is_video(p) {
+        if sent.size > drop::MAX_VIDEO {
+            return (sent, Err("Vidéo trop lourde : 1 Go au maximum.".into()));
+        }
+        ready = clips::web_ready(p);
+        title = format!("{}.mp4", p.file_stem().unwrap_or_default().to_string_lossy());
+    }
     match kind {
         Some(f) if !f.on_web() => {
             let _g = worker::one();
@@ -1446,13 +1482,18 @@ fn upload(p: &std::path::Path, first: usize, fallback: bool) -> (worker::Sent, R
         _ => {}
     }
     let mut last = -1.0f32;
-    let r = host::upload(&title, &[Part::Mem(&made), Part::File(p, from, sent.size - from)], first, fallback, |v| {
+    let parts: Vec<Part> = match &ready {
+        Some((head, [a, b])) => vec![Part::Mem(head), Part::File(p, a.0, a.1), Part::File(p, b.0, b.1)],
+        None => vec![Part::Mem(&made), Part::File(p, from, sent.size - from)],
+    };
+    let r = host::upload(&title, &parts, first, fallback, |v| {
         if (v - last).abs() >= 0.01 {
             last = v;
             worker::post(Msg::Progress(p.to_path_buf(), v));
         }
     });
-    std::mem::drop(made);
+    std::mem::drop(parts);
+    std::mem::drop((made, ready));
     if r.is_ok() {
         let _g = worker::one();
         sent.thumb = format::make_thumb(p, &store::thumbs_dir()).unwrap_or_default();
@@ -1466,11 +1507,12 @@ fn check_image(p: &std::path::Path) -> Result<(u64, i64), String> {
     if md.is_dir() {
         return Err("C'est un dossier. Dépose les images qu'il contient.".into());
     }
-    if format::head(p).is_none() {
-        return Err("Ce fichier n'est pas une image que Zonshot connaît.".into());
+    let film = clips::is_video(p);
+    if !film && format::head(p).is_none() {
+        return Err("Zonshot met en ligne les images et les vidéos MP4.".into());
     }
-    if md.len() > drop::MAX_BYTES {
-        return Err("Image trop lourde : 200 Mo au maximum.".into());
+    if md.len() > if film { drop::MAX_VIDEO } else { drop::MAX_BYTES } {
+        return Err(if film { "Vidéo trop lourde : 1 Go au maximum." } else { "Image trop lourde : 200 Mo au maximum." }.into());
     }
     Ok((md.len(), store::mtime(&md)))
 }
@@ -1527,8 +1569,14 @@ fn send_images(mut v: Vec<PathBuf>) {
 }
 
 /// Prévient quand l'image n'est pas chez l'hébergeur choisi, avec la durée réelle du lien.
-fn relay_text(own: &str, used: &str) -> String {
-    match host::HOSTS.iter().find(|h| h.name == used).map_or(0, |h| h.hours) {
+fn relay_text(own: &host::Host, used: &str, size: u64) -> String {
+    let hours = host::HOSTS.iter().find(|h| h.name == used).map_or(0, |h| h.hours);
+    if !own.takes(size) {
+        let mo = own.max >> 20;
+        return format!("Plus de {mo} Mo : lien de {hours} h, sur {used}.");
+    }
+    let own = own.name;
+    match hours {
         0 => format!("{own} est en panne. Sur {used}, sans date de fin."),
         n => format!("{own} est en panne. Sur {used}, lien de {n} h."),
     }
@@ -1544,16 +1592,16 @@ fn batch_done(batch: u32, fresh: bool) {
         let urls: Vec<String> = mine.iter().filter_map(|s| s.done.clone()?.ok()).collect();
         let bad: Vec<String> = mine.iter().filter_map(|s| s.done.clone()?.err()).collect();
         // Un relais a servi à la place de l'hébergeur choisi.
-        let own = host::HOSTS[a.cfg.host].name;
-        let other = a.links.recent().into_iter().find(|(_, l)| urls.contains(&l.url) && l.host != own && fresh);
-        let short = other.map(|(_, l)| relay_text(own, &l.host));
+        let own = &host::HOSTS[a.cfg.host];
+        let other = a.links.recent().into_iter().find(|(_, l)| urls.contains(&l.url) && l.host != own.name && fresh);
+        let short = other.map(|(_, l)| relay_text(own, &l.host, l.size));
         a.sends.retain(|s| s.batch != batch || matches!(s.done, Some(Err(_))));
         Some((urls, bad, short))
     }) else {
         return;
     };
     if !bad.is_empty() {
-        let t = if bad.len() == 1 { "1 image non envoyée".to_string() } else { format!("{} images non envoyées", bad.len()) };
+        let t = if bad.len() == 1 { "1 fichier non envoyé".to_string() } else { format!("{} fichiers non envoyés", bad.len()) };
         toast(Toast::new("send-bad", Kind::Error, &t, &bad[0]));
     }
     if urls.is_empty() {
@@ -1743,11 +1791,12 @@ fn work(m: Msg) {
                     let ok = clipboard::set_text(h, &u.url);
                     let mut t = Toast::new(&key, Kind::Link, "Lien copié !", "Colle-le avec Ctrl + V.");
                     let own = with(|a| a.cfg.host).map_or(&host::HOSTS[0], |i| &host::HOSTS[i]);
+                    let sent_size = std::fs::metadata(&p).map_or(0, |m| m.len());
                     if u.hours > 0 && u.host == own.name {
                         t.body = format!("Il marche pendant {} h.", u.hours);
                     } else if u.host != own.name {
                         t.kind = Kind::Warn;
-                        t.body = relay_text(own.name, u.host);
+                        t.body = relay_text(own, u.host, sent_size);
                         t.secs = 7.0;
                     }
                     if !ok {
@@ -1768,7 +1817,7 @@ fn work(m: Msg) {
         Msg::LinkState(p, url, ok) => {
             if !ok {
                 with(|a| a.links.mark_dead(&url));
-                let mut t = Toast::new("copy", Kind::Warn, "Ce lien ne marche plus", "L'image a été retirée du site.");
+                let mut t = Toast::new("copy", Kind::Warn, "Ce lien ne marche plus", "Le fichier a été retiré du site.");
                 if p.is_file() {
                     t.buttons = vec![("Recréer", Act::Retry(p))];
                 }
@@ -1819,8 +1868,8 @@ fn work(m: Msg) {
             let mut t = Toast::new("film", Kind::Ok, if replay { "Clip enregistré" } else { "Vidéo enregistrée" }, &body);
             t.thumb = thumb;
             t.open = Some(Act::Play(path.clone()));
-            t.buttons = vec![("Dossier", Act::Reveal(path))];
-            t.secs = 6.0;
+            t.buttons = vec![("Créer un lien", Act::Link(path.clone())), ("Dossier", Act::Reveal(path))];
+            t.secs = 8.0;
             toast(t);
         }
         Msg::Ping(v) => {

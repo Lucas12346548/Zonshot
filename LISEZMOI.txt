@@ -1,4 +1,4 @@
-ZONSHOT 1.9.0
+ZONSHOT 1.10.0
 Capture d'écran légère pour Windows 10 et 11 (64 bits), écrite en Rust.
 
 
@@ -39,6 +39,8 @@ Page Vidéos, Installer le moteur : Zonshot télécharge 23 Mo sur la page offic
 Ctrl + F9 commence et termine un enregistrement. Ctrl + F10 garde les dernières secondes du replay.
 Paramètres, Vidéo : qualité, écran, son du PC, micro, durée du replay, raccourcis et dossier.
 Le moteur tourne à part et se ferme dès qu'il ne filme plus. Le replay garde ses images en RAM.
+Lien : passe la souris sur une vidéo et clique sur la chaîne. Le lien copié ouvre directement le lecteur.
+Jusqu'à 200 Mo, il n'a pas de date de fin. De 200 Mo à 1 Go, il dure 3 jours.
 Les vidéos vont dans Vidéos\Zonshot. Le moteur est dans %LOCALAPPDATA%\Zonshot.
 OBS Studio est un logiciel libre, licence GPL. Zonshot n'est pas lié au projet OBS.
 
