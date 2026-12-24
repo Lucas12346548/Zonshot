@@ -1,0 +1,115 @@
+# Fait analyser chaque nouvelle version par VirusTotal AVANT de la publier.
+# Une seule détection, ou une analyse impossible, bloque la publication.
+# Le résultat va dans "Deployments" à droite du dépôt, dans la carte du README et dans les notes de la version.
+# Secret VT_API_KEY : la clé d'un compte VirusTotal gratuit.
+name: VirusTotal
+
+on:
+  # Appelé par le flux de publication : analyse les fichiers compilés, avant qu'ils sortent.
+  workflow_call:
+    inputs:
+      version:
+        type: string
+        required: true
+      fichiers:
+        description: Une ligne "Nom=artefact/fichier" par fichier à analyser
+        type: string
+        required: true
+    secrets:
+      VT_API_KEY:
+        required: false
+  # À la main, ou quand l'analyse change : analyse la dernière version déjà publiée.
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/virustotal.yml', '.github/virustotal.py']
+
+permissions:
+  contents: read
+
+env:
+  NOM: Zonshot
+  FOND1: '#2a1f63'
+  FOND2: '#0F172A'
+  # Fichiers d'une version déjà publiée ({v} : son numéro)
+  PUBLIES: |
+    Installateur=Zonshot-{v}-Installateur.exe
+    Sans installation=Zonshot-{v}-sans-installation.exe
+
+jobs:
+  cle:
+    runs-on: ubuntu-latest
+    outputs:
+      presente: ${{ steps.cle.outputs.presente }}
+    steps:
+      - id: cle
+        env:
+          CLE: ${{ secrets.VT_API_KEY }}
+          AVANT: ${{ inputs.version }}
+        run: |
+          if [ -n "$CLE" ]; then echo "presente=oui" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if [ -n "$AVANT" ]; then echo "::error::Secret VT_API_KEY absent : la version $AVANT n'est pas publiée."; exit 1; fi
+          echo "::warning::Secret VT_API_KEY absent : pas d'analyse."
+
+  analyser:
+    needs: cle
+    if: needs.cle.outputs.presente == 'oui'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: write
+    environment:
+      name: VirusTotal
+      url: ${{ steps.scan.outputs.url }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prendre les fichiers compilés
+        if: inputs.version != ''
+        uses: actions/download-artifact@v4
+        with:
+          path: programmes
+      - name: Liste des fichiers
+        id: liste
+        env:
+          GH_TOKEN: ${{ github.token }}
+          AVANT: ${{ inputs.version }}
+          FICHIERS: ${{ inputs.fichiers }}
+        run: |
+          if [ -n "$AVANT" ]; then
+            tag="v$AVANT"
+            printf '%s\n' "$FICHIERS" > liste.txt
+          else
+            tag=$(gh release view --json tagName --jq .tagName)
+            gh release download "$tag" --pattern '*.exe' --dir programmes
+            printf '%s\n' "$PUBLIES" | sed "s/{v}/${tag#v}/g" > liste.txt
+          fi
+          sed -i '/^$/d; s#=#=programmes/#' liste.txt
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+      - name: Analyser
+        id: scan
+        env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+          AVANT: ${{ inputs.version }}
+          TAG: ${{ steps.liste.outputs.tag }}
+        run: |
+          mapfile -t liste < liste.txt
+          python3 .github/virustotal.py ${AVANT:+--bloquer} "${TAG#v}" resultat "${liste[@]}"
+      # Avant une publication : le flux appelant ajoute le résultat à la version qu'il crée.
+      - uses: actions/upload-artifact@v4
+        if: inputs.version != ''
+        with:
+          name: virustotal
+          path: resultat
+          if-no-files-found: error
+      # Version déjà publiée : on met ses notes et la carte à jour ici.
+      - name: Ajouter le résultat à la version
+        if: inputs.version == ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.liste.outputs.tag }}
+        run: |
+          gh release view "$TAG" --json body --jq .body | tr -d '\r' | sed '/^<!-- virustotal -->$/,$d' > notes.md
+          printf '\n' >> notes.md
+          cat resultat/notes.md >> notes.md
+          gh release edit "$TAG" --notes-file notes.md
+          sh .github/carte.sh resultat "$TAG"
