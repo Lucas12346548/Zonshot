@@ -1,5 +1,8 @@
 # Changements
 
+## Version 1.12.2
+1. Miniatures des vidéos réparées. Elles s'affichent maintenant pour tous les formats (MKV, AVI, MOV et les autres), comme dans l'explorateur Windows, et pas seulement pour les MP4.
+
 ## Version 1.12.1
 1. Pistes séparées corrigées. Avec le son du PC et le micro sur leurs propres pistes, l'enregistrement écrit bien les trois pistes (mixage, PC, micro). Les logiciels de montage les voient séparées.
 
