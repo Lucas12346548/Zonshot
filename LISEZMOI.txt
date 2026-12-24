@@ -1,4 +1,4 @@
-ZONSHOT 1.8.0
+ZONSHOT 1.8.1
 Capture d'écran légère pour Windows 10 et 11 (64 bits), écrite en Rust.
 
 

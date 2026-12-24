@@ -3,7 +3,7 @@ members = ["installateur"]
 
 [package]
 name = "zonshot"
-version = "1.8.0"
+version = "1.8.1"
 edition = "2021"
 description = "Capture d'écran légère pour Windows 10 et 11"
 

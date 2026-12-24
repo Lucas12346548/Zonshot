@@ -355,7 +355,7 @@ fn order(s: &str) {
         }
         "settings" => show(Some(Page::Settings)),
         "stats" => show(Some(Page::Stats)),
-        "view" => act(Act::Open(PathBuf::from(arg(1)))),
+        "view" => view(PathBuf::from(arg(1))),
         "copy" => exec(Cmd::CopyImage(PathBuf::from(arg(1)))),
         "link" => act(Act::Link(PathBuf::from(arg(1)))),
         "quit" => quit(),
@@ -406,6 +406,31 @@ fn order(s: &str) {
             });
         }
         _ => {}
+    }
+}
+
+/// Affiche une capture en grand, sans passer par la galerie.
+fn view(p: PathBuf) {
+    // L'interface vient peut-être de démarrer : le dossier n'est pas encore lu.
+    let shot = store::read_shot(&p);
+    let ok = with(|a| {
+        // Une image en cours de modification garde sa place.
+        let s = shot.filter(|_| a.editor.is_none())?;
+        a.search = Default::default();
+        a.set_view(app::View::All);
+        a.when = app::When::Any;
+        if a.shot(&p).is_none() {
+            a.shots.insert(0, s);
+        }
+        a.dialog = None;
+        a.touch();
+        a.view_now(p.clone());
+        Some(())
+    })
+    .flatten();
+    match ok {
+        Some(()) => show(Some(Page::Gallery)),
+        None => act(Act::Open(p)),
     }
 }
 

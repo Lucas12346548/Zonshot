@@ -660,6 +660,14 @@ impl App {
         }
     }
 
+    /// Image en grand tout de suite, sans l'animation qui part de la galerie.
+    pub fn view_now(&mut self, path: PathBuf) {
+        self.open_viewer(path, r(0.0, 0.0, 0.0, 0.0));
+        if let Some(v) = &mut self.viewer {
+            v.t0 = Instant::now().checked_sub(std::time::Duration::from_secs(1)).unwrap_or(v.t0);
+        }
+    }
+
     pub fn open_viewer(&mut self, path: PathBuf, from: R) {
         let gif = Format::of(&path) == Some(Format::Gif);
         let small = self.shot(&path).filter(|_| !gif).and_then(|s| {

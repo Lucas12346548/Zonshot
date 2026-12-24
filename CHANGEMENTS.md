@@ -1,5 +1,8 @@
 # Changements
 
+## Version 1.8.1
+1. Dans le menu près de l'horloge, un clic sur la dernière capture ouvre directement la photo en grand.
+
 ## Version 1.8.0
 1. Nouvelle interface : menu flottant, coins plus ronds, lueurs de couleur et animations.
 2. Apparence : 12 thèmes sombres et clairs, 8 couleurs, ta propre couleur et 3 arrondis. Le cadre de capture et les notifications suivent.
