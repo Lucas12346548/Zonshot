@@ -2,7 +2,18 @@
 
 # Zonshot
 
-Un logiciel Windows libre et léger pour capturer une zone de l'écran, en image ou en GIF, la retoucher et la partager avec un lien.
+<p align="center"><b>Un logiciel Windows libre et léger pour capturer une zone de l'écran, en image ou en GIF, la retoucher et la partager avec un lien.</b></p>
+
+<p align="center">
+<a href="https://github.com/Lucas12346548/Zonshot/releases/latest"><img src="https://img.shields.io/github/v/release/Lucas12346548/Zonshot?label=version&color=0a84ff" alt="Dernière version"></a>
+<a href="https://github.com/Lucas12346548/Zonshot/releases"><img src="https://img.shields.io/github/downloads/Lucas12346548/Zonshot/total?label=t%C3%A9l%C3%A9chargements&color=0a84ff" alt="Nombre de téléchargements"></a>
+<img src="https://img.shields.io/badge/Windows-10%20et%2011%2C%2064%20bits-0a84ff" alt="Windows 10 et 11, 64 bits">
+<a href="LICENSE"><img src="https://img.shields.io/badge/licence-MIT-0a84ff" alt="Licence MIT"></a>
+</p>
+
+<p align="center"><a href="https://github.com/Lucas12346548/Zonshot/releases/latest/download/Zonshot-Installateur.exe"><img src="https://img.shields.io/badge/T%C3%A9l%C3%A9charger%20pour%20Windows-0a84ff?style=for-the-badge" height="46" alt="Télécharger pour Windows"></a></p>
+
+<p align="center"><a href="#installer">Installer</a> · <a href="#capturer-une-image">Capturer</a> · <a href="#filmer-un-gif">GIF</a> · <a href="#éditeur">Éditeur</a> · <a href="#questions">Questions</a></p>
 
 Appuie sur F8, dessine la zone, relâche. L'image est enregistrée et copiée, prête à coller. Aucun compte, aucune publicité, aucune télémétrie.
 
