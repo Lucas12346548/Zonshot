@@ -219,6 +219,14 @@ pub struct App {
     pub(crate) name_err: &'static str,
     last_size: (u32, u32),
     pub viewer: Option<Viewer>,
+    /// Lecteur vidéo intégré, ouvert sur une vidéo.
+    pub player: Option<crate::player::Player>,
+    /// Barre de lecture visible jusqu'à ce moment (elle se cache quand la souris ne bouge plus).
+    pub player_ui: Instant,
+    /// L'utilisateur fait glisser la barre d'avancement.
+    pub player_seek: Option<f64>,
+    /// Volume du lecteur, de 0 à 100.
+    pub player_vol: u32,
     pub uploads: HashMap<PathBuf, f32>,
     /// Envois qui attendent leur tour, et envois en cours.
     pub queue: std::collections::VecDeque<PathBuf>,
@@ -328,6 +336,10 @@ impl App {
             name_err: "",
             last_size: (0, 0),
             viewer: None,
+            player: None,
+            player_ui: Instant::now(),
+            player_seek: None,
+            player_vol: 100,
             uploads: HashMap::new(),
             queue: Default::default(),
             sending: 0,
@@ -823,7 +835,10 @@ impl App {
         self.refresh_vis();
         self.shortcuts(ui);
         // L'éditeur occupe toute la fenêtre : inutile de dessiner ce qu'il cache.
-        if self.welcome.is_some() {
+        if self.player.is_some() {
+            // Le lecteur couvre tout : la page derrière n'est pas dessinée pour rien.
+            self.player_view(ui, p, w, h);
+        } else if self.welcome.is_some() {
             self.halo(ui, p, w, h);
         } else if self.viewer.as_ref().is_some_and(|v| v.closing.is_none() && v.t0.elapsed().as_millis() > 260) {
             // Une image ouverte en grand cache tout : la page derrière n'est pas dessinée pour rien.
@@ -2475,8 +2490,104 @@ impl App {
     // ---------------------------------------------------------------- clavier
 
     /// Échap ferme ce qui est ouvert, sinon retire la sélection.
+    /// Le lecteur vidéo : la vidéo est dessinée par la carte graphique dans sa fenêtre fille, on ajoute la barre de contrôle.
+    fn player_view(&mut self, ui: &mut Ui, p: &mut P, w: f32, h: f32) {
+        let Some(pl) = &self.player else { return };
+        let st = pl.state();
+        let k = self.dpi / 96.0;
+        let barh = 66.0;
+        let va_h = (h - barh).max(0.0);
+        // Place la fenêtre fille de la vidéo, en pixels écran.
+        pl.place(windows::Win32::Foundation::RECT { left: 0, top: 0, right: self.size.0 as i32, bottom: (va_h * k).round() as i32 });
+
+        let _ = ui.block(r(0.0, 0.0, w, h), id("player"));
+        p.fill(r(0.0, 0.0, w, h), 0.0, rgb(0x05070d));
+        if st.failed {
+            p.text("Lecture impossible. Ce format n'est peut-être pas reconnu par Windows.", r(0.0, 0.0, w, va_h), 16.0, 600, Al::M, warn());
+        }
+
+        let bar = r(0.0, h - barh, w, barh);
+        p.fill(bar, 0.0, rgba(0x0b1020, 0.97));
+        let pad = 20.0;
+        let mut toggle = false;
+        let mut seek = None;
+        let mut close = false;
+        let mut full = false;
+
+        let pb = r(pad, bar.y + 13.0, 40.0, 40.0);
+        if ui.icon_button(p, id("pl-play"), pb, if st.playing { Ic::Pause } else { Ic::Play }, fg(), false) {
+            toggle = true;
+        }
+        let cur = self.player_seek.unwrap_or(st.pos).max(0.0);
+        let dur = st.dur.max(cur);
+        let tw = 54.0;
+        p.text(&crate::clips::clock(cur.round() as u64), r(pb.right() + 10.0, bar.y, tw, barh), 13.0, 600, Al::M, soft());
+        let right = bar.right() - pad;
+        let cb = r(right - 40.0, bar.y + 13.0, 40.0, 40.0);
+        if ui.icon_button(p, id("pl-close"), cb, Ic::Close, fg(), false) {
+            close = true;
+        }
+        let fb = r(cb.x - 44.0, bar.y + 13.0, 40.0, 40.0);
+        if ui.icon_button(p, id("pl-full"), fb, if self.maximized { Ic::Restore } else { Ic::Max }, fg(), false) {
+            full = true;
+        }
+        // Volume
+        let vol = r(fb.x - 120.0, bar.y + barh / 2.0 - 4.0, 108.0, 8.0);
+        if let Some(n) = ui.slider(p, id("pl-vol"), vol, self.player_vol, 0, 100) {
+            self.player_vol = n;
+            if let Some(pl) = &self.player {
+                pl.volume(n as f32 / 100.0);
+            }
+        }
+        // Total à gauche du volume
+        p.text(&crate::clips::clock(dur.round() as u64), r(vol.x - tw - 14.0, bar.y, tw, barh), 13.0, 600, Al::M, soft());
+        // Barre d'avancement, entre le temps et le total
+        let tx = pb.right() + 10.0 + tw + 8.0;
+        let track = r(tx, bar.y + barh / 2.0 - 3.0, (vol.x - tw - 22.0) - tx, 6.0);
+        if track.w > 20.0 {
+            let q = ui.zone(track.grow(8.0), id("pl-seek"), true);
+            let frac = if dur > 0.0 { (cur / dur).clamp(0.0, 1.0) as f32 } else { 0.0 };
+            p.fill(track, 3.0, veil(0.18));
+            p.fill(r(track.x, track.y, track.w * frac, track.h), 3.0, accent());
+            p.circle((track.x + track.w * frac, track.y + 3.0), 7.0, None, fg());
+            if q.down {
+                self.player_seek = Some(((ui.mouse.0 - track.x) / track.w).clamp(0.0, 1.0) as f64 * dur);
+                ui.moving = true;
+            } else if let Some(s) = self.player_seek.take() {
+                seek = Some(s);
+            }
+        }
+        if ui.key(0x1B, 0) {
+            close = true;
+        }
+        if ui.key(0x20, 0) {
+            toggle = true;
+        }
+
+        if toggle {
+            if let Some(pl) = &self.player {
+                pl.toggle();
+            }
+        }
+        if let Some(s) = seek {
+            if let Some(pl) = &self.player {
+                pl.seek(s);
+            }
+        }
+        if full {
+            self.cmds.push(Cmd::Maximize);
+        }
+        if close {
+            self.player = None;
+        }
+        // La vidéo tourne toute seule ; on rafraîchit juste la barre de temps, doucement.
+        if self.player.is_some() && st.playing && self.player_seek.is_none() {
+            self.play_wait = Some(200);
+        }
+    }
+
     pub fn overlay_open(&self) -> bool {
-        self.menu.is_some() || self.dialog.is_some() || self.viewer.is_some() || self.editor.is_some() || self.welcome.is_some()
+        self.menu.is_some() || self.dialog.is_some() || self.viewer.is_some() || self.editor.is_some() || self.welcome.is_some() || self.player.is_some()
     }
 
     /// Un texte est en cours de saisie, dans un champ ou dans l'éditeur.

@@ -67,6 +67,8 @@ pub struct Video {
     /// Le replay ne tourne que devant un programme en plein écran.
     pub games: bool,
     pub dir: PathBuf,
+    /// Dossier montré par l'onglet Vidéos, choisi par l'utilisateur.
+    pub gallery: PathBuf,
     pub rec_key: Hotkey,
     pub clip_key: Hotkey,
 }
@@ -99,6 +101,7 @@ impl Default for Video {
             secs: 30,
             games: true,
             dir: sys::default_clips_dir(),
+            gallery: sys::default_videos_dir(),
             rec_key: Hotkey { mods: 2, vk: 0x78 },
             clip_key: Hotkey { mods: 2, vk: 0x79 },
         }
@@ -175,6 +178,7 @@ impl Video {
             "secs" => self.secs = v.parse().ok().filter(|n| SECS.contains(n)).unwrap_or(self.secs),
             "games" => self.games = b,
             "dir" if !v.is_empty() => self.dir = PathBuf::from(v),
+            "gallery" if !v.is_empty() => self.gallery = PathBuf::from(v),
             "rec_key" => self.rec_key = key(self.rec_key),
             "clip_key" => self.clip_key = key(self.clip_key),
             _ => {}
@@ -183,7 +187,7 @@ impl Video {
 
     fn write(&self) -> String {
         let b = |x: bool| x as u8;
-        let list: [(&str, String); 20] = [
+        let list: [(&str, String); 21] = [
             ("on", b(self.on).to_string()),
             ("preset", self.preset.to_string()),
             ("height", self.height.to_string()),
@@ -202,6 +206,7 @@ impl Video {
             ("secs", self.secs.to_string()),
             ("games", b(self.games).to_string()),
             ("dir", self.dir.display().to_string()),
+            ("gallery", self.gallery.display().to_string()),
             ("rec_key", format!("{},{}", self.rec_key.mods, self.rec_key.vk)),
             ("clip_key", format!("{},{}", self.clip_key.mods, self.clip_key.vk)),
         ];
@@ -434,6 +439,7 @@ mod tests {
         c.video = Video {
             on: true, preset: CUSTOM_PRESET, height: 1440, fps: 120, quality: 2, screen: "\\\\?\\DISPLAY#A=B".into(), cursor: false, desk: false, desk_vol: 40, mic: true,
             mic_id: "{0.0.1}.{x}".into(), mic_vol: 180, denoise: false, tracks: true, replay: true, secs: 300, games: false, dir: PathBuf::from("E:\\Clips = jeux"),
+            gallery: PathBuf::from("D:\\Mes vidéos = top"),
             rec_key: Hotkey { mods: 6, vk: 0x52 }, clip_key: Hotkey { mods: 1, vk: 0x79 },
         };
         assert_eq!(Config::parse(&c.serialize()).video, c.video);

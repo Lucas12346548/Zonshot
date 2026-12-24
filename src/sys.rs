@@ -40,6 +40,11 @@ pub fn default_clips_dir() -> PathBuf {
     known_folder(&FOLDERID_Videos).unwrap_or_else(data_dir).join("Zonshot")
 }
 
+/// Dossier des vidéos de l'utilisateur, montré par l'onglet Vidéos.
+pub fn default_videos_dir() -> PathBuf {
+    known_folder(&FOLDERID_Videos).unwrap_or_else(data_dir)
+}
+
 pub fn default_shots_dir() -> PathBuf {
     known_folder(&FOLDERID_Pictures)
         .unwrap_or_else(data_dir)

@@ -1,5 +1,10 @@
 # Changements
 
+## Version 1.10.3
+1. Page Vidéos à deux onglets. Clips : tes captures et tes replays. Vidéos : un dossier que tu choisis, gardé en mémoire.
+2. Lecteur vidéo intégré. Un clic sur une vidéo l'ouvre dans Zonshot avec lecture, pause, barre d'avancement, son et plein écran.
+3. La vidéo est décodée par la carte graphique, donc fluide et presque rien en processeur.
+
 ## Version 1.10.2
 1. Compilé avec les outils de Microsoft et non plus mingw. Moins d'antivirus se trompent sur un programme neuf.
 2. Le programme est rangé dans les ressources de l'installateur, comme le font les installateurs habituels.

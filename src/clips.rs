@@ -24,6 +24,8 @@ pub enum Do {
     Test,
     Runtime,
     Browse,
+    /// Choisir le dossier montré par l'onglet Vidéos.
+    PickGallery,
     Play(PathBuf),
     CopyFile(PathBuf),
     Trash(PathBuf),
@@ -46,12 +48,17 @@ pub struct Info {
     pub disk: u64,
     pub screens: Vec<Screen>,
     pub mics: Vec<(String, String)>,
+    /// Les captures de Zonshot (onglet Clips).
     pub list: Vec<Clip>,
+    /// Les vidéos du dossier choisi (onglet Vidéos).
+    pub gallery: Vec<Clip>,
 }
 
 pub struct Video {
     /// L'onglet Vidéo des paramètres est ouvert.
     pub tab: bool,
+    /// Sur la page Vidéos : vrai pour l'onglet Clips, faux pour l'onglet Vidéos (dossier choisi).
+    pub clips_tab: bool,
     pub info: Option<Info>,
     /// Téléchargement du moteur : fait, total.
     pub load: Option<(u64, u64)>,
@@ -65,7 +72,7 @@ pub struct Video {
 
 impl Default for Video {
     fn default() -> Self {
-        Video { tab: false, info: None, load: None, fail: String::new(), testing: false, test: None, state: 0, at: Instant::now() }
+        Video { tab: false, clips_tab: true, info: None, load: None, fail: String::new(), testing: false, test: None, state: 0, at: Instant::now() }
     }
 }
 
@@ -261,9 +268,9 @@ pub fn scan(dir: &Path) -> Vec<Clip> {
 }
 
 /// À appeler dans un fil où COM est démarré.
-pub fn look(dir: &Path) -> Info {
+pub fn look(dir: &Path, gallery: &Path) -> Info {
     let engine = moteur::ready();
-    Info { engine, runtime: moteur::runtime_ok(), disk: if engine { moteur::disk() } else { 0 }, screens: screens::screens(), mics: screens::mics(), list: scan(dir) }
+    Info { engine, runtime: moteur::runtime_ok(), disk: if engine { moteur::disk() } else { 0 }, screens: screens::screens(), mics: screens::mics(), list: scan(dir), gallery: scan(gallery) }
 }
 
 /// Miniature d'une vidéo, faite par Windows.
@@ -350,34 +357,50 @@ impl App {
             self.video_setup(ui, p, c);
             return;
         }
-        let list: Vec<Clip> = self.video.info.as_ref().map(|i| i.list.clone()).unwrap_or_default();
+        // Onglets : Clips (captures de Zonshot) ou Vidéos (dossier choisi).
+        let cur = if self.video.clips_tab { 0 } else { 1 };
+        if let Some(k) = ui.segment(p, id("v-tab"), r(x, 52.0, 220.0, 38.0), &["Clips", "Vidéos"], cur) {
+            self.video.clips_tab = k == 0;
+            self.scroll[11] = Default::default();
+        }
+        let clips = self.video.clips_tab;
+        let list: Vec<Clip> = self.video.info.as_ref().map(|i| if clips { i.list.clone() } else { i.gallery.clone() }).unwrap_or_default();
         let cols = ((w + 16.0) / 300.0).floor().max(2.0);
         let cw = (w - (cols - 1.0) * 16.0) / cols;
         let ch = (cw - 14.0) * 9.0 / 16.0 + 7.0 + 58.0;
         let rows = (list.len() as f32 / cols).ceil();
-        let content = 168.0 + if list.is_empty() { 220.0 } else { 40.0 + rows * (ch + 16.0) } + 10.0;
+        // Le bandeau d'enregistrement n'apparaît que sur l'onglet Clips ; l'onglet Vidéos garde une ligne pour les boutons.
+        let top = if clips { 168.0 } else { 46.0 };
+        let content = top + if list.is_empty() { 220.0 } else { 40.0 + rows * (ch + 16.0) } + 10.0;
         let free = self.dialog.is_none() && self.menu.is_none();
         ui.set_clip(Some(view));
         p.clip(view, |p| {
             let s = self.scroller(ui, p, 11, view, content, free);
-            let y = view.y - s + oy;
-            self.deck(ui, p, r(x, y + 4.0, w, 140.0));
-            let y = y + 168.0;
+            let y0 = view.y - s + oy;
+            if clips {
+                self.deck(ui, p, r(x, y0 + 4.0, w, 140.0));
+            }
+            let y = y0 + top;
             if list.is_empty() {
                 let b = r(x, y, w, 190.0);
                 p.fill(b, 16.0, card());
                 p.stroke(b, 16.0, 1.0, hair());
                 p.icon(Ic::Film, (b.mid().0, b.y + 58.0), 34.0, soft());
-                p.text("Aucune vidéo pour l'instant", r(b.x, b.y + 84.0, b.w, 28.0), 17.0, 600, Al::M, fg());
-                let t = format!("Appuie sur {} pour filmer ton écran.", self.cfg.video.rec_key.label());
-                p.text(&t, r(b.x, b.y + 113.0, b.w, 24.0), 13.5, 400, Al::M, soft());
+                if clips {
+                    p.text("Aucune vidéo pour l'instant", r(b.x, b.y + 84.0, b.w, 28.0), 17.0, 600, Al::M, fg());
+                    let t = format!("Appuie sur {} pour filmer ton écran.", self.cfg.video.rec_key.label());
+                    p.text(&t, r(b.x, b.y + 113.0, b.w, 24.0), 13.5, 400, Al::M, soft());
+                } else {
+                    p.text("Aucune vidéo dans ce dossier", r(b.x, b.y + 84.0, b.w, 28.0), 17.0, 600, Al::M, fg());
+                    p.text("Choisis le dossier de tes vidéos avec le bouton à droite.", r(b.x, b.y + 113.0, b.w, 24.0), 13.5, 400, Al::M, soft());
+                }
+                // Le bouton de dossier reste visible même sans vidéo.
+                self.videos_folder_button(ui, p, r(x, y - 42.0, w, 34.0), clips);
                 return;
             }
             let n = list.len();
             p.text(&if n == 1 { "1 vidéo".to_string() } else { format!("{n} vidéos") }, r(x, y - 4.0, 300.0, 30.0), 15.0, 600, Al::L, soft());
-            if ui.button(p, id("v-dir"), r(x + w - 118.0, y - 8.0, 118.0, 34.0), Some(Ic::Folder), "Dossier", Btn::Plain) {
-                self.cmds.push(Cmd::Reveal(self.cfg.video.dir.clone()));
-            }
+            self.videos_folder_button(ui, p, r(x, y - 8.0, w, 34.0), clips);
             for (i, c) in list.iter().enumerate() {
                 let b = r(x + (i as f32 % cols).floor() * (cw + 16.0), y + 36.0 + (i as f32 / cols).floor() * (ch + 16.0), cw, ch);
                 if b.bottom() > view.y && b.y < view.bottom() {
@@ -386,6 +409,22 @@ impl App {
             }
         });
         ui.set_clip(None);
+    }
+
+    /// Bouton de dossier, à droite de la liste. Sur l'onglet Vidéos, on peut changer de dossier.
+    fn videos_folder_button(&mut self, ui: &mut Ui, p: &mut P, band: R, clips: bool) {
+        if clips {
+            if ui.button(p, id("v-dir"), r(band.right() - 118.0, band.y, 118.0, 34.0), Some(Ic::Folder), "Dossier", Btn::Plain) {
+                self.cmds.push(Cmd::Reveal(self.cfg.video.dir.clone()));
+            }
+            return;
+        }
+        if ui.button(p, id("v-open"), r(band.right() - 108.0, band.y, 108.0, 34.0), Some(Ic::Open), "Ouvrir", Btn::Plain) {
+            self.cmds.push(Cmd::Reveal(self.cfg.video.gallery.clone()));
+        }
+        if ui.button(p, id("v-pick"), r(band.right() - 108.0 - 194.0, band.y, 186.0, 34.0), Some(Ic::Folder), "Choisir le dossier", Btn::Plain) {
+            self.video_do(Do::PickGallery);
+        }
     }
 
     /// Commandes : filmer, garder un clip, état du replay.

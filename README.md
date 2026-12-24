@@ -103,6 +103,8 @@ La première fois, clique sur "Installer le moteur" dans la page Vidéos. Zonsho
 
 ![Les réglages de la vidéo](images/video-reglages.png)
 
+La page Vidéos a deux onglets. **Clips** montre tes captures et tes replays. **Vidéos** montre un dossier que tu choisis, gardé en mémoire. Un clic sur une vidéo l'ouvre dans un lecteur intégré : lecture, pause, barre d'avancement, son et plein écran. La carte graphique décode l'image, donc c'est fluide et ça ne charge presque pas le processeur.
+
 La carte graphique encode la vidéo quand elle le peut (NVIDIA, AMD ou Intel), sinon le processeur s'en charge. Sur un PC sans carte graphique, prends Léger.
 
 Le moteur tourne dans son propre programme, `Zonshot-video.exe`, et se ferme dès qu'il ne filme plus. Le replay garde ses images en RAM : Zonshot affiche le maximum en Mo avant que tu l'actives. Rien n'est injecté dans les jeux.

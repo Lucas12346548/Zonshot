@@ -22,6 +22,7 @@ mod obs;
 mod pages;
 mod link;
 mod panels;
+mod player;
 mod reel;
 mod resident;
 mod store;
@@ -1150,8 +1151,8 @@ fn video(d: clips::Do) {
             unsafe {
                 SetTimer(Some(h), TIMER_VIDEO, 1000, None);
             }
-            let Some(dir) = with(|a| a.cfg.video.dir.clone()) else { return };
-            worker::spawn(move || worker::post(Msg::Video(Box::new(clips::look(&dir)))));
+            let Some((dir, gallery)) = with(|a| (a.cfg.video.dir.clone(), a.cfg.video.gallery.clone())) else { return };
+            worker::spawn(move || worker::post(Msg::Video(Box::new(clips::look(&dir, &gallery)))));
         }
         Do::Install => {
             std::thread::spawn(install_engine);
@@ -1183,7 +1184,37 @@ fn video(d: clips::Do) {
                 toast(Toast::new("dir", Kind::Error, "Dossier refusé", "Zonshot ne peut pas écrire à cet endroit."));
             }
         }
-        Do::Play(p) => exec(Cmd::OpenWith(p)),
+        Do::PickGallery => {
+            let Some(d) = with(|a| a.cfg.video.gallery.clone()) else { return };
+            let start = if d.is_dir() { d } else { sys::default_videos_dir() };
+            if let Some(n) = sys::pick_folder(h, "Dossier des vidéos à montrer", &start) {
+                with(|a| {
+                    a.cfg.video.gallery = n;
+                    a.video.clips_tab = false;
+                    a.cmds.push(Cmd::Save);
+                    a.cmds.push(Cmd::Video(Do::Refresh));
+                });
+            }
+        }
+        Do::Play(p) => {
+            if !p.exists() {
+                toast(Toast::new("play", Kind::Error, "Vidéo introuvable", "Elle a été déplacée ou supprimée."));
+                return;
+            }
+            let area = windows::Win32::Foundation::RECT { left: 0, top: 0, right: 320, bottom: 180 };
+            let made = player::Player::open(h, &p, area);
+            if made.is_none() {
+                // Media Foundation n'a pas pu lire ce fichier : on garde le lecteur de Windows.
+                exec(Cmd::OpenWith(p));
+                return;
+            }
+            with(|a| {
+                a.player = made;
+                a.player_ui = std::time::Instant::now();
+                a.player_seek = None;
+            });
+            repaint(false);
+        }
         Do::CopyFile(p) => {
             if clipboard::set_file(h, &p) {
                 toast(Toast::new("copy", Kind::Ok, "Vidéo copiée", "Colle-la avec Ctrl + V."));
