@@ -84,7 +84,6 @@ jobs:
           mention = env["MENTION"].strip()
           message = {
               "username": nom,
-              "avatar_url": f"{images}/logo.png",
               "content": (f"<@{mention}> " if mention else "") + f"🚀 **{titre}** est disponible !",
               "allowed_mentions": {"parse": [], "users": [mention] if mention else []},
               "embeds": [{
