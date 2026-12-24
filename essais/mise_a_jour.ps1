@@ -25,8 +25,11 @@ if ($p.ExitCode -ne 0) { throw "installation de départ : code $($p.ExitCode)" }
 $exe = Join-Path $dossier 'Zonshot.exe'
 Copy-Item $essai $exe -Force
 
+# Start-Process -Wait attendrait aussi le Zonshot relancé : on n'attend que le processus demandé.
 function Lancer($quoi, $argument, $code) {
-    $p = Start-Process $exe -ArgumentList $argument -PassThru -Wait
+    $p = Start-Process $exe -ArgumentList $argument -PassThru
+    $null = $p.Handle
+    if (-not $p.WaitForExit(60000)) { throw "$quoi : pas de réponse" }
     if ($p.ExitCode -ne $code) { throw "$quoi : code $($p.ExitCode) au lieu de $code" }
 }
 try {
