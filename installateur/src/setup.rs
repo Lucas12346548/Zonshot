@@ -15,7 +15,17 @@ use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-static PAYLOAD: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/payload.exe"));
+/// Zonshot.exe, rangé dans les ressources de l'installateur.
+fn payload() -> &'static [u8] {
+    use windows::Win32::System::LibraryLoader::*;
+    unsafe {
+        // 10 : données brutes (RT_RCDATA).
+        let r = FindResourceW(None, PCWSTR(100 as _), PCWSTR(10 as _));
+        let Ok(d) = LoadResource(None, r) else { return &[] };
+        let (p, n) = (LockResource(d) as *const u8, SizeofResource(None, r) as usize);
+        if p.is_null() { &[] } else { std::slice::from_raw_parts(p, n) }
+    }
+}
 const EXE: &str = "Zonshot.exe";
 const REMOVER: &str = "Desinstaller.exe";
 const KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\Zonshot");
@@ -109,7 +119,7 @@ fn register(dir: &Path) -> bool {
             && set_str(k, w!("UninstallString"), &format!("\"{d}\\{REMOVER}\" --uninstall"));
         set_num(k, w!("NoModify"), 1);
         set_num(k, w!("NoRepair"), 1);
-        set_num(k, w!("EstimatedSize"), (PAYLOAD.len() * 3 / 1024) as u32);
+        set_num(k, w!("EstimatedSize"), (payload().len() * 3 / 1024) as u32);
         unsafe {
             let _ = RegCloseKey(k);
         }
@@ -266,7 +276,7 @@ pub fn put_files(dir: &Path) -> std::io::Result<()> {
     let old = dir.join(EXE).is_file();
     let go = || {
         std::fs::create_dir_all(dir)?;
-        put(&dir.join(EXE), PAYLOAD)?;
+        put(&dir.join(EXE), payload())?;
         let me = std::env::current_exe()?;
         if me != dir.join(REMOVER) {
             put(&dir.join(REMOVER), &std::fs::read(me)?)?;
@@ -509,8 +519,8 @@ mod tests {
     fn copy_is_checked_and_leaves_no_trace() {
         let d = std::env::temp_dir().join(format!("zput{}", std::process::id()));
         std::fs::create_dir_all(&d).unwrap();
-        put(&d.join("a.exe"), PAYLOAD).unwrap();
-        assert_eq!(std::fs::read(d.join("a.exe")).unwrap(), PAYLOAD);
+        put(&d.join("a.exe"), payload()).unwrap();
+        assert_eq!(std::fs::read(d.join("a.exe")).unwrap(), payload());
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 1);
         assert!(put(&d.join("absent\\a.exe"), b"x").is_err());
         std::fs::remove_dir_all(d).unwrap();

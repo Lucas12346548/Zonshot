@@ -1,0 +1,36 @@
+name: Atelier compilation
+on:
+  push:
+    branches: [atelier-cpu]
+permissions:
+  contents: read
+jobs:
+  compiler:
+    runs-on: windows-latest
+    env:
+      CIBLE: x86_64-pc-windows-msvc
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 2 }
+      - shell: bash
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal --no-self-update; rustup default 1.97.0
+          cargo build --release --locked --target "$CIBLE"
+          cargo build --release --locked --target "$CIBLE" -p zonshot-installateur
+          mkdir s; cp target/$CIBLE/release/zonshot.exe s/Zonshot-programme.exe; cp target/$CIBLE/release/zonshot-installateur.exe s/Zonshot-Installateur-B.exe
+          git checkout -q HEAD~1 -- installateur
+          cargo build --release --locked --target "$CIBLE" -p zonshot-installateur
+          cp target/$CIBLE/release/zonshot-installateur.exe s/Zonshot-Installateur-A.exe
+          ls -la s; sha256sum s/*
+      - uses: actions/upload-artifact@v4
+        with: { name: msvc, path: s }
+  analyser:
+    needs: compiler
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: msvc, path: s }
+      - env:
+          VT_API_KEY: ${{ secrets.VT_API_KEY }}
+        run: python3 .github/virustotal.py essai r s/*.exe || true
