@@ -103,7 +103,7 @@ La première fois, clique sur "Installer le moteur" dans la page Vidéos. Zonsho
 
 ![Les réglages de la vidéo](images/video-reglages.png)
 
-La page Vidéos a deux onglets. **Clips** montre tes captures et tes replays. **Vidéos** montre un dossier que tu choisis, gardé en mémoire. Un clic sur une vidéo l'ouvre dans un lecteur intégré : lecture, pause, barre d'avancement, son et plein écran. La carte graphique décode l'image, donc c'est fluide et ça ne charge presque pas le processeur.
+La page Vidéos a deux onglets. **Clips** montre tes captures et tes replays. **Vidéos** montre un dossier que tu choisis, gardé en mémoire. Un clic sur une vidéo l'ouvre dans un lecteur intégré : lecture, pause, barre d'avancement, son et plein écran. Le lecteur lit tous les formats courants (MP4, MKV, WebM, MOV, AVI, WMV, FLV, TS, GIF et d'autres) sans rien installer sur Windows. Son moteur est téléchargé une seule fois au premier lancement. La carte graphique décode l'image quand c'est possible, donc c'est fluide et ça ne charge presque pas le processeur.
 
 La carte graphique encode la vidéo quand elle le peut (NVIDIA, AMD ou Intel), sinon le processeur s'en charge. Sur un PC sans carte graphique, prends Léger.
 

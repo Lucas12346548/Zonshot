@@ -43,6 +43,8 @@ pub enum Msg {
     Tested(Result<String, String>),
     /// Vidéo terminée : clip du replay ou non, durée en millisecondes, miniature.
     Filmed { path: PathBuf, replay: bool, ms: u64, thumb: Option<Pixels> },
+    /// Téléchargement de libmpv : octets faits, total, et le résultat une fois fini.
+    MpvGet(u64, u64, Option<Result<(), String>>),
 }
 
 /// Ce qu'il faut retenir d'un fichier mis en ligne.

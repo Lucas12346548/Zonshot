@@ -1,5 +1,11 @@
 # Changements
 
+## Version 1.11.0
+1. Nouveau moteur pour le lecteur vidéo. Il lit tous les formats courants (MP4, MKV, WebM, MOV, AVI, WMV, FLV, TS, GIF et d'autres) sans rien installer sur Windows.
+2. Fini l'écran noir sur les vidéos que Windows ne savait pas lire. En cas de fichier illisible, un message clair s'affiche au lieu du noir.
+3. Le moteur est téléchargé une seule fois au premier lancement du lecteur, puis gardé. Le reste de Zonshot n'alourdit pas.
+4. Décodage par la carte graphique quand c'est possible, avec repli sur le processeur sinon.
+
 ## Version 1.10.4
 1. Clic droit sur une image, puis Définir en fond d'écran.
 2. Avec plusieurs écrans, tu choisis l'écran, ou tous les écrans d'un coup.

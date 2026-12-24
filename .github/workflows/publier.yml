@@ -48,6 +48,36 @@ jobs:
           path: essai/*.exe
           if-no-files-found: error
 
+  libmpv:
+    # Récupère libmpv-2.dll (le moteur du lecteur vidéo) et le joint à la release.
+    # Zonshot le télécharge au premier lancement du lecteur. Si cette étape rate, la
+    # release sort sans, et Zonshot se replie sur le lecteur de Windows : aucune régression.
+    runs-on: ubuntu-24.04
+    continue-on-error: true
+    permissions:
+      contents: read
+    steps:
+      - name: Récupérer libmpv
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sudo apt-get update && sudo apt-get install -y p7zip-full
+          # Dernière build de développement de mpv pour Windows 64 bits (elle contient libmpv-2.dll).
+          url=$(gh api repos/zhongfly/mpv-winbuild/releases/latest --jq '.assets[].browser_download_url' \
+            | grep -E 'mpv-dev-x86_64-[0-9].*\.7z$' | head -1)
+          echo "Source libmpv : $url"
+          curl -fL "$url" -o mpv-dev.7z
+          7z x mpv-dev.7z -ompv >/dev/null
+          f=$(find mpv -name 'libmpv-2.dll' | head -1)
+          test -n "$f"
+          mkdir moteur && cp "$f" moteur/libmpv-2.dll
+          ls -la moteur
+      - uses: actions/upload-artifact@v4
+        with:
+          name: libmpv
+          path: moteur/libmpv-2.dll
+          if-no-files-found: error
+
   essai:
     needs: compiler
     permissions:
@@ -75,7 +105,7 @@ jobs:
         run: ./essais/video.ps1
 
   publier:
-    needs: [compiler, essai]
+    needs: [compiler, essai, libmpv]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
@@ -83,6 +113,11 @@ jobs:
         with:
           name: zonshot
           path: sortie
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: libmpv
+          path: moteur
       - name: Publier si la version est nouvelle
         env:
           GH_TOKEN: ${{ github.token }}
@@ -105,8 +140,14 @@ jobs:
           cp sortie/Zonshot.exe "sortie/Zonshot-$version-sans-installation.exe"
           # Les notes sont la partie "## Version X" de CHANGEMENTS.md
           awk -v titre="## Version $version" '{ sub(/\r$/, "") } $0 == titre { dedans = 1; next } /^## / { dedans = 0 } dedans' CHANGEMENTS.md > notes.md
+          # libmpv rejoint la release s'il a été récupéré ; sinon la release sort sans.
+          extra=()
+          if [ -f moteur/libmpv-2.dll ]; then
+            extra+=("moteur/libmpv-2.dll#Moteur du lecteur video (telecharge au premier lancement)")
+          fi
           gh release create "v$version" --target "$GITHUB_SHA" --title "Zonshot $version" --notes-file notes.md \
             "sortie/Zonshot-$version-Installateur.exe" \
             "sortie/Zonshot-$version-sans-installation.exe" \
             "sortie/Zonshot-Installateur.exe#Fichier pour la mise à jour automatique" \
-            "sortie/zonshot-update.txt#Signature de la mise à jour automatique"
+            "sortie/zonshot-update.txt#Signature de la mise à jour automatique" \
+            "${extra[@]}"

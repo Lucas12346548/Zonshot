@@ -22,6 +22,7 @@ mod obs;
 mod pages;
 mod link;
 mod panels;
+mod mpv;
 mod player;
 mod wallpaper;
 mod reel;
@@ -1145,6 +1146,22 @@ fn test_engine() {
 
 const NO_WINDOW: u32 = 0x0800_0000;
 
+/// Ouvre le lecteur intégré sur une vidéo. Si libmpv refuse quand même, on passe au lecteur de Windows.
+fn open_player(h: HWND, p: std::path::PathBuf) {
+    let area = windows::Win32::Foundation::RECT { left: 0, top: 0, right: 320, bottom: 180 };
+    match player::Player::open(h, &p, area) {
+        Some(pl) => {
+            with(|a| {
+                a.player = Some(pl);
+                a.player_ui = std::time::Instant::now();
+                a.player_seek = None;
+            });
+        }
+        None => exec(Cmd::OpenWith(p)),
+    }
+    repaint(false);
+}
+
 fn video(d: clips::Do) {
     use clips::Do;
     let h = main_hwnd();
@@ -1210,19 +1227,27 @@ fn video(d: clips::Do) {
                 toast(Toast::new("play", Kind::Error, "Vidéo introuvable", "Elle a été déplacée ou supprimée."));
                 return;
             }
-            let area = windows::Win32::Foundation::RECT { left: 0, top: 0, right: 320, bottom: 180 };
-            let made = player::Player::open(h, &p, area);
-            if made.is_none() {
-                // Media Foundation n'a pas pu lire ce fichier : on garde le lecteur de Windows.
-                exec(Cmd::OpenWith(p));
-                return;
+            if mpv::on_disk() {
+                open_player(h, p);
+            } else if with(|a| a.mpv_get.is_none()) == Some(true) {
+                // Premier lancement : Zonshot télécharge le lecteur une seule fois, puis ouvre la vidéo.
+                with(|a| {
+                    a.mpv_get = Some((0, 0));
+                    a.mpv_pending = Some(p);
+                });
+                worker::spawn(|| {
+                    let mut last = std::time::Instant::now();
+                    let r = mpv::fetch(&mut |done, total| {
+                        // On n'envoie pas toutes les 256 Ko : une fois par 150 ms suffit pour la barre.
+                        if last.elapsed().as_millis() >= 150 || done == total {
+                            last = std::time::Instant::now();
+                            worker::post(Msg::MpvGet(done, total, None));
+                        }
+                    });
+                    worker::post(Msg::MpvGet(0, 0, Some(r)));
+                });
+                repaint(false);
             }
-            with(|a| {
-                a.player = made;
-                a.player_ui = std::time::Instant::now();
-                a.player_seek = None;
-            });
-            repaint(false);
         }
         Do::CopyFile(p) => {
             if clipboard::set_file(h, &p) {
@@ -1921,6 +1946,34 @@ fn work(m: Msg) {
                 a.pinging = false;
             });
         }
+        Msg::MpvGet(done, total, res) => match res {
+            None => {
+                with(|a| a.mpv_get = Some((done, total)));
+                repaint(false);
+            }
+            Some(Ok(())) => {
+                let p = with(|a| {
+                    a.mpv_get = None;
+                    a.mpv_pending.take()
+                })
+                .flatten();
+                if let Some(p) = p {
+                    open_player(main_hwnd(), p);
+                }
+            }
+            Some(Err(e)) => {
+                let p = with(|a| {
+                    a.mpv_get = None;
+                    a.mpv_pending.take()
+                })
+                .flatten();
+                toast(Toast::new("mpv", Kind::Error, "Lecteur indisponible", &e));
+                // Pas de moteur : on ouvre quand même avec le lecteur de Windows.
+                if let Some(p) = p {
+                    exec(Cmd::OpenWith(p));
+                }
+            }
+        },
     }
 }
 

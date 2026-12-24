@@ -231,6 +231,10 @@ pub struct App {
     pub player_vol: u32,
     /// Écrans trouvés quand on choisit un fond d'écran : étiquette et identifiant.
     pub wall_screens: Vec<(String, String)>,
+    /// Téléchargement de libmpv au premier lancement du lecteur : octets faits et total.
+    pub mpv_get: Option<(u64, u64)>,
+    /// Vidéo à ouvrir une fois libmpv téléchargé.
+    pub mpv_pending: Option<PathBuf>,
     pub uploads: HashMap<PathBuf, f32>,
     /// Envois qui attendent leur tour, et envois en cours.
     pub queue: std::collections::VecDeque<PathBuf>,
@@ -345,6 +349,8 @@ impl App {
             player_seek: None,
             player_vol: 100,
             wall_screens: Vec::new(),
+            mpv_get: None,
+            mpv_pending: None,
             uploads: HashMap::new(),
             queue: Default::default(),
             sending: 0,
@@ -843,6 +849,9 @@ impl App {
         if self.player.is_some() {
             // Le lecteur couvre tout : la page derrière n'est pas dessinée pour rien.
             self.player_view(ui, p, w, h);
+        } else if self.mpv_get.is_some() {
+            self.halo(ui, p, w, h);
+            self.mpv_loading(ui, p, w, h);
         } else if self.welcome.is_some() {
             self.halo(ui, p, w, h);
         } else if self.viewer.as_ref().is_some_and(|v| v.closing.is_none() && v.t0.elapsed().as_millis() > 260) {
@@ -2508,7 +2517,7 @@ impl App {
         let _ = ui.block(r(0.0, 0.0, w, h), id("player"));
         p.fill(r(0.0, 0.0, w, h), 0.0, rgb(0x05070d));
         if st.failed {
-            p.text("Lecture impossible. Ce format n'est peut-être pas reconnu par Windows.", r(0.0, 0.0, w, va_h), 16.0, 600, Al::M, warn());
+            p.text("Lecture impossible. Le fichier est peut-être abîmé, protégé ou illisible.", r(0.0, 0.0, w, va_h), 16.0, 600, Al::M, warn());
         }
 
         let bar = r(0.0, h - barh, w, barh);
@@ -2591,8 +2600,31 @@ impl App {
         }
     }
 
+    /// Écran de téléchargement du lecteur, affiché une seule fois au premier lancement.
+    fn mpv_loading(&mut self, ui: &mut Ui, p: &mut P, w: f32, h: f32) {
+        let _ = ui.block(r(0.0, 0.0, w, h), id("mpv-load"));
+        let (done, total) = self.mpv_get.unwrap_or((0, 0));
+        let cw = 360.0;
+        let card = r((w - cw) / 2.0, h / 2.0 - 70.0, cw, 140.0);
+        p.fill(card, 16.0, rgba(0x0b1020, 0.98));
+        p.text("Préparation du lecteur vidéo", r(card.x, card.y + 24.0, card.w, 24.0), 16.0, 700, Al::M, fg());
+        p.text("Un petit composant est téléchargé une seule fois.", r(card.x, card.y + 50.0, card.w, 20.0), 12.5, 500, Al::M, soft());
+        let track = r(card.x + 28.0, card.y + 92.0, card.w - 56.0, 7.0);
+        p.fill(track, 3.5, veil(0.18));
+        let frac = if total > 0 { (done as f32 / total as f32).clamp(0.0, 1.0) } else { 0.12 };
+        p.fill(r(track.x, track.y, track.w * frac, track.h), 3.5, accent());
+        let txt = if total > 0 {
+            format!("{} / {}", crate::sys::pretty_size(done), crate::sys::pretty_size(total))
+        } else {
+            crate::sys::pretty_size(done)
+        };
+        p.text(&txt, r(card.x, card.y + 104.0, card.w, 20.0), 11.5, 500, Al::M, soft());
+        // Le téléchargement avance en tâche de fond : on garde l'écran vivant.
+        self.play_wait = Some(200);
+    }
+
     pub fn overlay_open(&self) -> bool {
-        self.menu.is_some() || self.dialog.is_some() || self.viewer.is_some() || self.editor.is_some() || self.welcome.is_some() || self.player.is_some()
+        self.menu.is_some() || self.dialog.is_some() || self.viewer.is_some() || self.editor.is_some() || self.welcome.is_some() || self.player.is_some() || self.mpv_get.is_some()
     }
 
     /// Un texte est en cours de saisie, dans un champ ou dans l'éditeur.
