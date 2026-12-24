@@ -1,5 +1,10 @@
 # Changements
 
+## Version 1.12.0
+1. Huit nouveaux thèmes : Océan, Minuit, Néon, Rubis, Or, Menthe, Ciel, Sable.
+2. Le lecteur accepte beaucoup plus de formats dans l'onglet Vidéos : MKV, AVI, MOV, WMV, FLV, TS, 3GP, OGV, MXF, DivX et d'autres.
+3. Un deuxième appui sur Liens referme la page et revient à la galerie.
+
 ## Version 1.11.1
 1. Nouvelle barre du lecteur vidéo, flottante et translucide, posée sur la vidéo.
 2. Icônes nettes pour le son (avec sourdine d'un clic), le plein écran et fermer.

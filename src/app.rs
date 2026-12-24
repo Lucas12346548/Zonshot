@@ -1077,7 +1077,14 @@ impl App {
                     1 => self.set_view(View::All),
                     2 => self.set_view(View::Fav),
                     3 => self.set_view(View::Pin),
-                    4 => self.set_page(Page::Links),
+                    4 => {
+                        // Un deuxième appui sur Liens referme la page et revient à la galerie.
+                        if self.page == Page::Links {
+                            self.set_view(View::All);
+                        } else {
+                            self.set_page(Page::Links);
+                        }
+                    }
                     5 => self.set_page(Page::Videos),
                     6 => self.set_page(Page::Stats),
                     7 => self.set_view(View::Bin),

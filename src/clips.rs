@@ -149,9 +149,14 @@ fn duration(p: &Path) -> Option<u32> {
     None
 }
 
+/// Les extensions vidéo que le lecteur sait lire (libmpv les décode toutes).
+pub const VIDEO_EXT: &[&str] = &[
+    "mp4", "m4v", "mkv", "webm", "mov", "qt", "avi", "wmv", "asf", "flv", "mpg", "mpeg", "ts", "m2ts", "mts", "m2t", "vob", "3gp", "3g2", "ogv", "ogm", "mxf", "nut", "dv", "divx", "nsv", "nsc", "rm", "rmvb", "f4v", "mpv", "m2v",
+];
+
 /// Une vidéo que Zonshot sait lire et mettre en ligne.
 pub fn is_video(p: &Path) -> bool {
-    p.extension().is_some_and(|e| e.eq_ignore_ascii_case("mp4"))
+    p.extension().and_then(|e| e.to_str()).is_some_and(|e| VIDEO_EXT.iter().any(|x| e.eq_ignore_ascii_case(x)))
 }
 
 /// Prépare une vidéo pour le web : son sommaire (`moov`) passe devant les images.
