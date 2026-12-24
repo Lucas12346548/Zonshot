@@ -4,7 +4,7 @@ name: Publier
 on:
   push:
     branches: [main]
-    paths: ['src/**', 'installateur/**', 'assets/**', 'essais/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/publier.yml']
+    paths: ['src/**', 'installateur/**', 'assets/**', 'essais/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/publier.yml', '.github/workflows/virustotal.yml', '.github/virustotal.py']
   workflow_dispatch:
 
 permissions:
