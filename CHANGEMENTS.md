@@ -1,5 +1,8 @@
 # Changements
 
+## Version 1.13.1
+1. Google Drive est maintenant actif : la connexion fonctionne.
+
 ## Version 1.13.0
 1. Google Drive. Dans Paramètres, section Stockage Cloud, tu connectes ton compte Google en un clic (OAuth sécurisé avec PKCE). Zonshot crée un dossier Zonshot sur ton Drive.
 2. Envoi automatique : chaque nouvelle capture peut partir toute seule vers Google Drive.
