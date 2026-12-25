@@ -1,5 +1,8 @@
 # Changements
 
+## Version 1.12.4
+1. Moins de processeur avec beaucoup de vidéos. Une miniature qui échoue n'est plus redemandée en boucle, et le cache est assez grand pour garder une page entière.
+
 ## Version 1.12.3
 1. Animations repensées. Un mouvement de ressort qui accélère puis freine en douceur, fluide et sans à-coups, pour une impression plus moderne partout dans l'appli.
 

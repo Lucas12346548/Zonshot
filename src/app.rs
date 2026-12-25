@@ -12,7 +12,7 @@ use crate::sys;
 use crate::toast::{Kind, Toasts};
 use crate::ui::*;
 use crate::worker::Decoder;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::time::Instant;
 use windows::Win32::Foundation::HWND;
@@ -251,6 +251,8 @@ pub struct App {
     pub scanning: bool,
     pub fresh: Option<(PathBuf, Instant)>,
     thumbs: HashMap<PathBuf, Thumb>,
+    /// Fichiers dont la miniature a échoué : on n'essaie plus de les décoder, pour ne pas tourner en boucle.
+    thumb_bad: HashSet<PathBuf>,
     decoder: Option<Decoder>,
     need: Vec<PathBuf>,
     pub recording: bool,
@@ -365,6 +367,7 @@ impl App {
             scanning: false,
             fresh: None,
             thumbs: HashMap::new(),
+            thumb_bad: HashSet::new(),
             decoder: None,
             need: Vec::new(),
             recording: false,
@@ -575,6 +578,7 @@ impl App {
         let now: HashMap<&PathBuf, u128> =
             v.iter().chain(bin.iter().map(|b| &b.shot)).map(|s| (&s.path, s.mtime)).collect();
         self.thumbs.retain(|p, _| now.contains_key(p) && now.get(p) == old.get(p));
+        self.thumb_bad.retain(|p| now.contains_key(p) && now.get(p) == old.get(p));
         if self.selected.as_ref().is_some_and(|p| !now.contains_key(p)) {
             self.selected = None;
         }
@@ -589,6 +593,8 @@ impl App {
 
     pub fn forget_thumb(&mut self, p: &PathBuf) {
         self.thumbs.remove(p);
+        // On réessaiera sa miniature : le fichier a peut-être fini d'être écrit.
+        self.thumb_bad.remove(p);
     }
 
     /// Repart en arrière de la liste, sans attendre la prochaine lecture du dossier.
@@ -664,6 +670,7 @@ impl App {
 
     pub fn drop_target(&mut self) {
         self.thumbs.clear();
+        self.thumb_bad.clear();
         if let Some(v) = &mut self.viewer {
             v.bmp = None;
             v.play = None;
@@ -681,6 +688,11 @@ impl App {
         }
         let Some(g) = &self.gfx else { return };
         let bmp = px.and_then(|px| P::new(&g.kit, &g.fonts).bitmap(&px).ok());
+        if bmp.is_none() {
+            // Miniature impossible : on le retient pour ne jamais relancer un décodage qui rate.
+            self.thumb_bad.insert(path);
+            return;
+        }
         self.thumbs.insert(path, Thumb { bmp, used: self.ui.frame, t0: Instant::now() });
     }
 
@@ -831,10 +843,11 @@ impl App {
                 .want(need, ((340.0 * k) as u32, (210.0 * k) as u32));
         }
         // On ne garde que les miniatures récemment visibles.
-        if self.thumbs.len() > 24 {
+        // Assez grand pour garder une page entière de vignettes, pour ne pas les redécoder sans cesse.
+        if self.thumbs.len() > 240 {
             let mut v: Vec<u64> = self.thumbs.values().map(|t| t.used).collect();
             v.sort_unstable();
-            let cut = v[v.len() - 24];
+            let cut = v[v.len() - 240];
             let now = self.ui.frame;
             self.thumbs.retain(|_, t| t.used >= cut || t.used == now);
         }
@@ -1431,6 +1444,10 @@ impl App {
     pub(crate) fn thumb(&mut self, ui: &mut Ui, p: &mut P, s: &Shot, b: R, rad: f32) {
         p.fill(b, rad, well());
         let k = 96.0 / self.dpi;
+        if self.thumb_bad.contains(&s.path) {
+            p.icon(Ic::Warn, b.mid(), 22.0, warn());
+            return;
+        }
         let Some(t) = self.thumbs.get_mut(&s.path) else {
             self.need.push(s.path.clone());
             return;
@@ -2235,6 +2252,10 @@ impl App {
             p.icon(Ic::Gallery, b.mid(), 22.0, soft());
             return;
         };
+        if self.thumb_bad.contains(&path) {
+            p.icon(Ic::Gallery, b.mid(), 22.0, soft());
+            return;
+        }
         let Some(t) = self.thumbs.get_mut(&path) else {
             self.need.push(path);
             return;
