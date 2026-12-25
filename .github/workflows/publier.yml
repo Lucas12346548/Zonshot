@@ -18,6 +18,8 @@ jobs:
       CIBLE: x86_64-pc-windows-msvc
       # Version de Rust avec laquelle Zonshot est testé.
       RUST: 1.97.0
+      # Secret du client Google, injecté dans l'exe à la compilation. Vide si non défini.
+      ZONSHOT_GCS: ${{ secrets.GOOGLE_CLIENT_SECRET }}
     steps:
       - uses: actions/checkout@v4
       - name: Outils de compilation

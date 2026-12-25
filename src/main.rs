@@ -12,6 +12,7 @@ mod film;
 mod editor;
 mod format;
 mod gfx;
+mod drive;
 mod host;
 mod imaging;
 mod library;
@@ -345,6 +346,12 @@ unsafe fn run() -> windows::core::Result<()> {
 
     drop::attach(hwnd, dragged);
     worker::spawn(drop::clean_temp);
+    // Recharge la connexion Google Drive gardée, sans bloquer le démarrage.
+    if drive::is_connected() {
+        worker::spawn(|| {
+            let _ = drive::resume_saved();
+        });
+    }
     after();
     // Essais : ouvre tout de suite le lecteur sur une vidéo, pour la capture d'écran.
     #[cfg(feature = "e2e")]
@@ -740,6 +747,26 @@ fn exec(c: Cmd) {
         Cmd::CopyLink(p) => {
             let Some(l) = with(|a| a.live_link(&p).cloned()).flatten() else { return };
             copy_link(p, l);
+        }
+        Cmd::DriveConnect => {
+            with(|a| a.drive_busy = true);
+            repaint(false);
+            worker::spawn(|| worker::post(Msg::DriveAuth(drive::connect())));
+        }
+        Cmd::DriveDisconnect => {
+            drive::disconnect();
+            toast(Toast::new("gdrive", Kind::Ok, "Google Drive déconnecté", "Tes captures ne partent plus sur Drive."));
+            repaint(false);
+        }
+        Cmd::DriveSend(p) => {
+            if !p.exists() {
+                return;
+            }
+            toast(Toast::new("gdrive", Kind::Busy, "Envoi vers Google Drive", "En cours..."));
+            worker::spawn(move || {
+                let r = drive::send(&p);
+                worker::post(Msg::DriveSent(p, r));
+            });
         }
         Cmd::Wallpaper(p, mon) => {
             if wallpaper::set(&p, mon.as_deref()) {
@@ -1442,6 +1469,10 @@ fn shot_done(p: PathBuf, thumb: Option<imaging::Pixels>, state: &str) {
     t.secs = 5.0;
     toast(t);
     add_shot(&p);
+    // Envoi automatique vers Google Drive, si activé et connecté.
+    if with(|a| a.cfg.cloud_auto) == Some(true) && drive::is_connected() {
+        exec(Cmd::DriveSend(p));
+    }
 }
 
 fn shot_waiting(shot: Option<Pending>, extra: String, fail: bool) {
@@ -1983,6 +2014,21 @@ fn work(m: Msg) {
                     exec(Cmd::OpenWith(p));
                 }
             }
+        },
+        Msg::DriveAuth(res) => {
+            with(|a| a.drive_busy = false);
+            match res {
+                Ok(()) => toast(Toast::new("gdrive", Kind::Ok, "Google Drive connecté", "Un dossier Zonshot est prêt sur ton Drive.")),
+                Err(e) => toast(Toast::new("gdrive", Kind::Error, "Connexion impossible", &e)),
+            }
+            repaint(false);
+        }
+        Msg::DriveSent(_p, res) => match res {
+            Ok(link) => {
+                clipboard::set_text(main_hwnd(), &link);
+                toast(Toast::new("gdrive", Kind::Link, "Envoyé sur Google Drive", "Le lien est copié, colle-le avec Ctrl + V."));
+            }
+            Err(e) => toast(Toast::new("gdrive", Kind::Error, "Envoi échoué", &e)),
         },
     }
 }

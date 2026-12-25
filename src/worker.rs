@@ -45,6 +45,10 @@ pub enum Msg {
     Filmed { path: PathBuf, replay: bool, ms: u64, thumb: Option<Pixels> },
     /// Téléchargement de libmpv : octets faits, total, et le résultat une fois fini.
     MpvGet(u64, u64, Option<Result<(), String>>),
+    /// Connexion à Google Drive terminée (ok ou message d'erreur).
+    DriveAuth(Result<(), String>),
+    /// Envoi d'un fichier vers Google Drive : le lien, ou un message d'erreur.
+    DriveSent(PathBuf, Result<String, String>),
 }
 
 /// Ce qu'il faut retenir d'un fichier mis en ligne.

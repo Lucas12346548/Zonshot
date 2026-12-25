@@ -48,6 +48,11 @@ pub enum Cmd {
     /// Taille de cette image dans chaque format.
     Measure(PathBuf),
     CopyLink(PathBuf),
+    /// Connexion / déconnexion de Google Drive.
+    DriveConnect,
+    DriveDisconnect,
+    /// Envoie une capture vers Google Drive.
+    DriveSend(PathBuf),
     /// Pose l'image en fond d'écran. None : tous les écrans ; Some(id) : un écran précis.
     Wallpaper(PathBuf, Option<String>),
     Trash(PathBuf),
@@ -231,6 +236,8 @@ pub struct App {
     pub player_vol: u32,
     /// Son coupé dans le lecteur.
     pub player_mute: bool,
+    /// Connexion à Google Drive en cours.
+    pub drive_busy: bool,
     /// Écrans trouvés quand on choisit un fond d'écran : étiquette et identifiant.
     pub wall_screens: Vec<(String, String)>,
     /// Téléchargement de libmpv au premier lancement du lecteur : octets faits et total.
@@ -353,6 +360,7 @@ impl App {
             player_seek: None,
             player_vol: 100,
             player_mute: false,
+            drive_busy: false,
             wall_screens: Vec::new(),
             mpv_get: None,
             mpv_pending: None,
@@ -1867,7 +1875,7 @@ impl App {
         }
         const RH: f32 = 66.0;
         let jpg = self.cfg.format == Format::Jpg;
-        let groups: [(&str, usize); 7] = [
+        let groups: [(&str, usize); 8] = [
             ("Capture", 4),
             ("GIF", 3),
             ("Enregistrement", 3 + jpg as usize),
@@ -1875,6 +1883,7 @@ impl App {
             ("Presse-papiers", 1),
             ("Liens", 3),
             ("Démarrage", 3),
+            ("Stockage Cloud", 2),
         ];
         let content: f32 = groups.iter().map(|g| 40.0 + g.1 as f32 * RH + 26.0).sum::<f32>() + 10.0;
         ui.set_clip(Some(view));
@@ -2096,6 +2105,29 @@ impl App {
                     }
                     self.cmds.push(Cmd::Save);
                 }
+            }
+
+            // Stockage Cloud
+            let g = open(p, 7);
+            let on = crate::drive::is_connected();
+            let d = if self.drive_busy {
+                "Connexion en cours. Accepte dans ton navigateur."
+            } else if on {
+                "Ton compte Google est connecté. Les captures peuvent partir dans un dossier Zonshot sur ton Drive."
+            } else {
+                "Connecte ton compte Google pour envoyer tes captures sur Google Drive."
+            };
+            row(p, g, "Google Drive", d, 150.0, soft());
+            let label = if self.drive_busy { "..." } else if on { "Déconnecter" } else { "Connecter" };
+            let bw = (p.width(label, 14.0, 600) + 40.0).max(120.0);
+            if ui.button(p, id("gdrive"), r(rx - bw, g + 14.0, bw, 38.0), None, label, if on { Btn::Plain } else { Btn::Main }) && !self.drive_busy {
+                self.cmds.push(if on { Cmd::DriveDisconnect } else { Cmd::DriveConnect });
+            }
+            let y = g + RH;
+            row(p, y, "Envoi automatique", "Chaque nouvelle capture part toute seule vers Google Drive.", 44.0, soft());
+            if ui.toggle(p, id("t-cloud"), rx - 44.0, y + 21.0, self.cfg.cloud_auto) {
+                self.cfg.cloud_auto ^= true;
+                self.cmds.push(Cmd::Save);
             }
         });
         ui.set_clip(None);

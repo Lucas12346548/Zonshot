@@ -37,6 +37,8 @@ pub struct Config {
     pub anims: bool,
     /// La page de bienvenue a été vue.
     pub welcomed: bool,
+    /// Envoyer chaque nouvelle capture vers Google Drive.
+    pub cloud_auto: bool,
     pub video: Video,
 }
 
@@ -281,6 +283,7 @@ impl Default for Config {
             corners: 1,
             anims: true,
             welcomed: false,
+            cloud_auto: false,
             video: Video::default(),
         }
     }
@@ -335,6 +338,7 @@ impl Config {
                 "corners" => c.corners = v.parse().ok().filter(|i| *i < look::ROUND.len()).unwrap_or(1),
                 "anims" => c.anims = b,
                 "welcomed" => c.welcomed = b,
+                "cloud_auto" => c.cloud_auto = b,
                 "dim" => c.dim = v.parse().unwrap_or(c.dim).clamp(10, 80),
                 "loupe" => c.loupe = b,
                 "guides" => c.guides = b,
@@ -361,13 +365,13 @@ impl Config {
     pub fn serialize(&self) -> String {
         let b = |x: bool| x as u8;
         format!(
-            "hotkey={},{}\ndim={}\nloupe={}\nguides={}\ndir={}\nautosave={}\nautocopy={}\nautostart={}\nstart_min={}\nclose_tray={}\nfallback={}\nlink_ok={}\nlist_view={}\nsort={}\nformat={}\nquality={}\nnotify={}\nhost={}\ngif_key={},{}\ngif_fps={}\ngif_max={}\ntheme={}\naccent={}\ncustom={:06X}\ncorners={}\nanims={}\nwelcomed={}\n",
+            "hotkey={},{}\ndim={}\nloupe={}\nguides={}\ndir={}\nautosave={}\nautocopy={}\nautostart={}\nstart_min={}\nclose_tray={}\nfallback={}\nlink_ok={}\nlist_view={}\nsort={}\nformat={}\nquality={}\nnotify={}\nhost={}\ngif_key={},{}\ngif_fps={}\ngif_max={}\ntheme={}\naccent={}\ncustom={:06X}\ncorners={}\nanims={}\nwelcomed={}\ncloud_auto={}\n",
             self.hotkey.mods, self.hotkey.vk, self.dim, b(self.loupe), b(self.guides), self.dir.display(),
             b(self.autosave), b(self.autocopy), b(self.autostart), b(self.start_min), b(self.close_tray),
             b(self.fallback), b(self.link_ok), b(self.list_view), self.sort as u8,
             self.format.ext(), self.quality, self.notify as u8, self.host,
             self.gif_key.mods, self.gif_key.vk, self.gif_fps, self.gif_max,
-            self.theme, self.accent, self.custom, self.corners, b(self.anims), b(self.welcomed)
+            self.theme, self.accent, self.custom, self.corners, b(self.anims), b(self.welcomed), b(self.cloud_auto)
         ) + &self.video.write()
     }
 

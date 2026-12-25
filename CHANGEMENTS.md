@@ -1,5 +1,11 @@
 # Changements
 
+## Version 1.13.0
+1. Google Drive. Dans Paramètres, section Stockage Cloud, tu connectes ton compte Google en un clic (OAuth sécurisé avec PKCE). Zonshot crée un dossier Zonshot sur ton Drive.
+2. Envoi automatique : chaque nouvelle capture peut partir toute seule vers Google Drive.
+3. Envoi manuel : clic droit sur une capture, Transférer vers Google Drive. Le lien est copié.
+4. Les jetons de connexion sont chiffrés sur ta machine (DPAPI) et renouvelés tout seuls. Déconnexion possible à tout moment.
+
 ## Version 1.12.5
 1. Vidéos bien plus légères. Le débit baisse d'environ un tiers (un 1080p 60 ips passe d'environ 150 Mo à 100 Mo) et les encodeurs de la carte graphique utilisent un préréglage plus efficace, pour garder une image proche à ce poids réduit.
 

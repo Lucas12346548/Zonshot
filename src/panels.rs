@@ -179,6 +179,9 @@ impl App {
                     it(Ic::Screen, "Définir en fond d'écran", Do::Wall(p.clone())),
                     None,
                 ];
+                if crate::drive::is_connected() {
+                    v.push(it(Ic::Link, "Transférer vers Google Drive", c(Cmd::DriveSend(p.clone()))));
+                }
                 if self.uploads.contains_key(p) {
                     v.push(it(Ic::Link, "Envoi en cours", Do::Nothing));
                 } else if self.shot(p).is_some_and(|s| self.links.live(s).is_some()) {
