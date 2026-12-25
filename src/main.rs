@@ -916,6 +916,25 @@ fn exec(c: Cmd) {
         Cmd::Maximize => unsafe {
             let _ = ShowWindow(h, if IsZoomed(h).as_bool() { SW_RESTORE } else { SW_MAXIMIZE });
         },
+        Cmd::PlayerFull(on) => unsafe {
+            if on {
+                // Vrai plein écran : on retire la bordure et on couvre tout l'écran.
+                let style = GetWindowLongW(h, GWL_STYLE);
+                let mut rc = RECT::default();
+                let _ = GetWindowRect(h, &mut rc);
+                with(|a| a.full_restore = Some((style, rc)));
+                let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+                if GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() {
+                    let m = mi.rcMonitor;
+                    SetWindowLongW(h, GWL_STYLE, (style as u32 & !WS_OVERLAPPEDWINDOW.0) as i32);
+                    let _ = SetWindowPos(h, Some(HWND_TOP), m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_FRAMECHANGED | SWP_NOOWNERZORDER);
+                }
+            } else if let Some((style, rc)) = with(|a| a.full_restore.take()).flatten() {
+                // Retour : on remet le style et la position d'avant, à l'identique.
+                SetWindowLongW(h, GWL_STYLE, style);
+                let _ = SetWindowPos(h, None, rc.left, rc.top, rc.right - rc.left, rc.bottom - rc.top, SWP_FRAMECHANGED | SWP_NOZORDER);
+            }
+        },
         Cmd::Close => unsafe {
             let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
         },

@@ -1,5 +1,10 @@
 # Changements
 
+## Version 1.14.2
+1. Image du lecteur plus nette. Mise à l'échelle haute qualité (spline36) au lieu du filtrage basique, pour une image proche de VLC. Le calcul reste sur la carte graphique, donc processeur et mémoire restent bas, et le cache a été réduit pour moins de RAM.
+2. Vrai plein écran. Le bouton plein écran du lecteur enlève la bordure et couvre tout l'écran, au lieu de juste agrandir la fenêtre. Échap revient à la fenêtre.
+3. Barre de progression sans saut. Quand tu déplaces la lecture, la barre reste à l'endroit choisi au lieu de revenir une fraction de seconde en arrière.
+
 ## Version 1.14.1
 1. Les vidéos partent aussi sur le cloud. Avec l'envoi automatique activé, chaque enregistrement et chaque clip part tout seul vers Google Drive et OneDrive, comme les captures. Le clic droit Transférer marche déjà pour les vidéos.
 

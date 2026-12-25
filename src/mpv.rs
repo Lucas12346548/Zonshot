@@ -101,7 +101,15 @@ impl Mpv {
                 ("vo", "gpu-next"),
                 ("gpu-context", "d3d11"),
                 ("hwdec", "auto-safe"),
-                ("profile", "fast"),
+                // Image nette, proche de VLC, sans trop charger : spline36 (comme le profil haute qualité
+                // de mpv) au lieu du filtrage basique du profil « fast ». Le calcul se fait sur la carte
+                // graphique, donc le processeur et la mémoire restent bas.
+                ("scale", "spline36"),
+                ("cscale", "spline36"),
+                ("dscale", "mitchell"),
+                ("dither-depth", "auto"),
+                ("correct-downscaling", "yes"),
+                ("scaler-resizes-only", "yes"),
                 // On dessine notre propre barre, pas celle de mpv, et mpv ne capte pas le clavier.
                 ("osc", "no"),
                 ("osd-level", "0"),
@@ -111,10 +119,10 @@ impl Mpv {
                 ("keep-open", "yes"),
                 ("terminal", "no"),
                 ("ytdl", "no"),
-                // Cache limité, pour les PC peu puissants.
+                // Cache réduit : lecture de fichiers locaux, la mémoire reste basse.
                 ("cache", "yes"),
-                ("demuxer-max-bytes", "64MiB"),
-                ("demuxer-max-back-bytes", "32MiB"),
+                ("demuxer-max-bytes", "32MiB"),
+                ("demuxer-max-back-bytes", "16MiB"),
             ] {
                 m.set_opt(k, v);
             }

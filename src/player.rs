@@ -162,13 +162,23 @@ fn run(child: isize, path: PathBuf, shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd
     }
     let start = Instant::now();
     let mut seen = false;
+    // Cible d'un déplacement en cours : tant que mpv n'a pas rejoint ce temps,
+    // on affiche la cible, pour que la barre ne saute pas à l'ancienne position.
+    let mut seek_to: Option<f64> = None;
     loop {
         let mut quit = false;
         while let Ok(cmd) = rx.try_recv() {
             match cmd {
                 Cmd::Quit => quit = true,
                 Cmd::Toggle => mpv.pause(!mpv.paused()),
-                Cmd::Seek(s) => mpv.seek(s),
+                Cmd::Seek(s) => {
+                    mpv.seek(s);
+                    seek_to = Some(s);
+                    // On montre tout de suite la position voulue.
+                    if let Ok(mut sh) = shared.lock() {
+                        sh.pos = s;
+                    }
+                }
                 Cmd::Volume(v) => mpv.volume(v as f64 * 100.0),
                 Cmd::Mute(m) => mpv.mute(m),
                 Cmd::Speed(x) => mpv.speed(x),
@@ -182,9 +192,19 @@ fn run(child: isize, path: PathBuf, shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd
         if dur > 0.0 {
             seen = true;
         }
+        // Position réelle de mpv ; pendant un déplacement, on garde la cible jusqu'à ce qu'il la rejoigne.
+        let raw = mpv.pos();
+        let shown = match seek_to {
+            Some(t) if (raw - t).abs() < 0.4 => {
+                seek_to = None;
+                raw
+            }
+            Some(t) => t,
+            None => raw,
+        };
         {
             let mut s = shared.lock().unwrap();
-            s.pos = mpv.pos();
+            s.pos = shown;
             s.dur = dur;
             s.playing = !mpv.paused();
             s.ended = mpv.ended();

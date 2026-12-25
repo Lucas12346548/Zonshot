@@ -81,6 +81,8 @@ pub enum Cmd {
     Update(bool),
     Minimize,
     Maximize,
+    /// Vrai plein écran du lecteur vidéo (fenêtre sans bordure couvrant l'écran), ou retour.
+    PlayerFull(bool),
     Close,
 }
 
@@ -237,6 +239,13 @@ pub struct App {
     pub player_ui: Instant,
     /// L'utilisateur fait glisser la barre d'avancement.
     pub player_seek: Option<f64>,
+    /// Position gardée juste après un déplacement, le temps que la vidéo rejoigne (barre sans saut).
+    pub player_seek_hold: Option<f64>,
+    pub player_seek_age: u8,
+    /// Lecteur en vrai plein écran.
+    pub player_full: bool,
+    /// Style et position de la fenêtre avant le plein écran, pour revenir à l'identique.
+    pub full_restore: Option<(i32, windows::Win32::Foundation::RECT)>,
     /// Volume du lecteur, de 0 à 100.
     pub player_vol: u32,
     /// Son coupé dans le lecteur.
@@ -365,6 +374,10 @@ impl App {
             player: None,
             player_ui: Instant::now(),
             player_seek: None,
+            player_seek_hold: None,
+            player_seek_age: 0,
+            player_full: false,
+            full_restore: None,
             player_vol: 100,
             player_mute: false,
             drive_busy: false,
@@ -2630,7 +2643,17 @@ impl App {
             p.text("Lecture impossible. Le fichier est peut-être abîmé, protégé ou illisible.", r(0.0, 0.0, w, va_h), 16.0, 600, Al::M, warn());
         }
 
-        let cur = self.player_seek.unwrap_or(st.pos).max(0.0);
+        // Après un déplacement, on garde la position voulue jusqu'à ce que la vidéo la rejoigne,
+        // pour que la barre ne saute pas à l'ancien endroit.
+        if self.player_seek.is_none() {
+            if let Some(hld) = self.player_seek_hold {
+                self.player_seek_age = self.player_seek_age.saturating_add(1);
+                if (st.pos - hld).abs() < 0.6 || self.player_seek_age > 12 {
+                    self.player_seek_hold = None;
+                }
+            }
+        }
+        let cur = self.player_seek.or(self.player_seek_hold).unwrap_or(st.pos).max(0.0);
         let dur = st.dur.max(cur);
         let mut toggle = false;
         let mut seek = None;
@@ -2663,6 +2686,8 @@ impl App {
                 ui.moving = true;
             } else if let Some(s) = self.player_seek.take() {
                 seek = Some(s);
+                self.player_seek_hold = Some(s);
+                self.player_seek_age = 0;
             }
         }
 
@@ -2688,7 +2713,7 @@ impl App {
         }
         rx -= bs + 4.0;
         let fb = r(rx, row, bs, bs);
-        if ui.icon_button(p, id("pl-full"), fb, if self.maximized { Ic::Collapse } else { Ic::Expand }, fg(), false) {
+        if ui.icon_button(p, id("pl-full"), fb, if self.player_full { Ic::Collapse } else { Ic::Expand }, fg(), false) {
             full = true;
         }
         rx -= 16.0;
@@ -2714,7 +2739,13 @@ impl App {
         }
 
         if ui.key(0x1B, 0) {
-            close = true;
+            // En plein écran, Échap revient à la fenêtre ; sinon ferme le lecteur.
+            if self.player_full {
+                self.player_full = false;
+                self.cmds.push(Cmd::PlayerFull(false));
+            } else {
+                close = true;
+            }
         }
         if ui.key(0x20, 0) {
             toggle = true;
@@ -2730,14 +2761,19 @@ impl App {
             }
         }
         if full {
-            self.cmds.push(Cmd::Maximize);
+            self.player_full = !self.player_full;
+            self.cmds.push(Cmd::PlayerFull(self.player_full));
         }
         if close {
+            if self.player_full {
+                self.player_full = false;
+                self.cmds.push(Cmd::PlayerFull(false));
+            }
             self.player = None;
         }
-        // La vidéo tourne toute seule ; on rafraîchit juste la barre de temps, doucement.
-        if self.player.is_some() && st.playing && self.player_seek.is_none() {
-            self.play_wait = Some(200);
+        // La vidéo tourne toute seule ; on rafraîchit la barre de temps (plus vite pendant un déplacement).
+        if self.player.is_some() && (st.playing || self.player_seek_hold.is_some()) && self.player_seek.is_none() {
+            self.play_wait = Some(if self.player_seek_hold.is_some() { 120 } else { 200 });
         }
     }
 
