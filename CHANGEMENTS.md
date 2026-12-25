@@ -1,5 +1,8 @@
 # Changements
 
+## Version 1.12.5
+1. Vidéos bien plus légères. Le débit baisse d'environ un tiers (un 1080p 60 ips passe d'environ 150 Mo à 100 Mo) et les encodeurs de la carte graphique utilisent un préréglage plus efficace, pour garder une image proche à ce poids réduit.
+
 ## Version 1.12.4
 1. Moins de processeur avec beaucoup de vidéos. Une miniature qui échoue n'est plus redemandée en boucle, et le cache est assez grand pour garder une page entière.
 

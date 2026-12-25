@@ -130,8 +130,9 @@ impl Video {
         let ((w, h), (_, fps, q)) = (self.size(screen), self.plan());
         // Une image de plus par seconde coûte moins cher que la précédente.
         let speed = 30.0 + (fps as f32 - 30.0).max(0.0) * 0.6;
-        let bits = w as f32 * h as f32 * speed * [0.085, 0.105, 0.17][q.min(2)];
-        ((bits / 1000.0) as u32).clamp(800, 60_000)
+        // Débit allégé d'environ un tiers : des fichiers bien plus légers, à qualité proche.
+        let bits = w as f32 * h as f32 * speed * [0.057, 0.070, 0.113][q.min(2)];
+        ((bits / 1000.0) as u32).clamp(600, 60_000)
     }
 
     /// Ce qui demande un nouveau départ du moteur. Le reste change sans le couper.
@@ -452,7 +453,7 @@ mod tests {
         assert_eq!(of(1).size((3440, 1440)), (1720, 720));
         let rate = |p| of(p).kbps((1920, 1080));
         assert!(rate(0) < rate(1) && rate(1) < rate(2), "{} {} {}", rate(0), rate(1), rate(2));
-        assert!((2000..2800).contains(&rate(0)) && (9000..11500).contains(&rate(2)), "{} {}", rate(0), rate(2));
+        assert!((1300..2000).contains(&rate(0)) && (6000..8000).contains(&rate(2)), "{} {}", rate(0), rate(2));
         assert!(of(0).replay_mb((1920, 1080)) < 12);
     }
     #[test]

@@ -265,18 +265,19 @@ impl Engine {
                 ("rate_control", V::S("VBR")),
                 ("bitrate", V::I(rate * 4 / 5)),
                 ("max_bitrate", V::I(rate)),
-                ("preset", V::S(if light { "p2" } else { "p4" })),
-                ("multipass", V::S("disabled")),
+                // Préréglage plus efficace : même débit, meilleure image. Le GPU encaisse sans effort.
+                ("preset", V::S(if light { "p4" } else { "p6" })),
+                ("multipass", V::S(if light { "disabled" } else { "qres" })),
                 ("lookahead", V::B(false)),
             ],
             "h264_texture_amf" => {
-                vec![("rate_control", V::S("VBR_LAT")), ("bitrate", V::I(rate)), ("preset", V::S(if light { "speed" } else { "balanced" })), ("bf", V::I(0))]
+                vec![("rate_control", V::S("VBR_LAT")), ("bitrate", V::I(rate)), ("preset", V::S(if light { "balanced" } else { "quality" })), ("bf", V::I(0))]
             }
             "obs_qsv11_v2" => vec![
                 ("rate_control", V::S("VBR")),
                 ("bitrate", V::I(rate * 4 / 5)),
                 ("max_bitrate", V::I(rate)),
-                ("target_usage", V::S(if light { "TU7" } else { "TU5" })),
+                ("target_usage", V::S(if light { "TU6" } else { "TU4" })),
             ],
             // Qualité constante, avec le débit pour plafond : une image fixe ne pèse presque rien.
             _ => vec![
