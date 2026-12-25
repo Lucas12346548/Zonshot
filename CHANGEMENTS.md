@@ -1,5 +1,8 @@
 # Changements
 
+## Version 1.13.2
+1. Animations plus légères. Retour à une animation simple et nette qui se pose vite, pour moins charger le processeur.
+
 ## Version 1.13.1
 1. Google Drive est maintenant actif : la connexion fonctionne.
 

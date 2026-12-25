@@ -41,7 +41,7 @@ pub struct Ui {
     pub chars: String,
     zones: Vec<(R, Id, bool)>,
     next: Vec<(R, Id, bool)>,
-    anims: HashMap<Id, (f32, f32, f32, u64)>, // valeur, vitesse, cible, dernière image
+    anims: HashMap<Id, (f32, f32, u64)>, // valeur, cible, dernière image
     pub dt: f32,
     pub frame: u64,
     pub moving: bool,
@@ -80,7 +80,7 @@ impl Ui {
         std::mem::swap(&mut self.fields, &mut self.fields_next);
         self.trail.clear();
         let f = self.frame;
-        self.anims.retain(|_, a| a.3 + 2 > f);
+        self.anims.retain(|_, a| a.2 + 2 > f);
         // Une action a pu changer la page après son dessin : on redessine une fois, même souris immobile.
         if self.clicked | self.right | self.double != 0 || !self.keys.is_empty() || !self.chars.is_empty() {
             self.moving = true;
@@ -166,25 +166,18 @@ impl Ui {
 
     pub fn anim_from(&mut self, i: Id, start: f32, target: f32, ms: f32) -> f32 {
         let (still, f, dt) = (self.still, self.frame, self.dt);
-        let a = self.anims.entry(i).or_insert((start, 0.0, target, f));
-        a.2 = target;
-        a.3 = f;
+        let a = self.anims.entry(i).or_insert((start, target, f));
+        a.1 = target;
+        a.2 = f;
         if still {
             a.0 = target;
-            a.1 = 0.0;
-        } else if a.0 != target || a.1 != 0.0 {
-            // Ressort à amortissement critique : accélère puis freine en douceur, sans rebond.
-            // Plus fluide que l'ancien lissage, et toujours un seul exp par image.
-            let w = 6000.0 / ms.max(1.0);
-            let e = (-w * dt).exp();
-            let (d, v) = (a.0 - target, a.1);
-            a.0 = target + e * ((1.0 + w * dt) * d + dt * v);
-            a.1 = e * (-(w * w) * dt * d + (1.0 - w * dt) * v);
-            // On s'arrête quand la position et la vitesse sont assez proches de zéro.
-            let thr = if target.abs() > 8.0 || d.abs() > 8.0 { 0.25 } else { 0.004 };
-            if (a.0 - target).abs() < thr && a.1.abs() < thr * w.max(1.0) {
+        } else if a.0 != target {
+            // Lissage exponentiel : simple, se pose vite, une seule condition d'arrêt. Léger pour le CPU.
+            let k = 1.0 - (-dt * 1000.0 * 4.0 / ms).exp();
+            a.0 += (target - a.0) * k;
+            // Un quart de pixel ne se voit pas : inutile de dessiner encore vingt images pour lui.
+            if (a.0 - target).abs() < if target.abs() > 8.0 { 0.25 } else { 0.004 } {
                 a.0 = target;
-                a.1 = 0.0;
             } else {
                 self.moving = true;
             }
@@ -194,7 +187,7 @@ impl Ui {
 
     /// Place une valeur animée sans passer par les étapes.
     pub fn jump(&mut self, i: Id, v: f32) {
-        self.anims.insert(i, (v, 0.0, v, self.frame));
+        self.anims.insert(i, (v, v, self.frame));
     }
 
     pub fn value(&self, i: Id) -> Option<f32> {
