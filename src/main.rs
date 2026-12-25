@@ -2008,9 +2008,16 @@ fn work(m: Msg) {
             let mut t = Toast::new("film", Kind::Ok, if replay { "Clip enregistré" } else { "Vidéo enregistrée" }, &body);
             t.thumb = thumb;
             t.open = Some(Act::Play(path.clone()));
-            t.buttons = vec![("Créer un lien", Act::Link(path.clone())), ("Dossier", Act::Reveal(path))];
+            t.buttons = vec![("Créer un lien", Act::Link(path.clone())), ("Dossier", Act::Reveal(path.clone()))];
             t.secs = 8.0;
             toast(t);
+            // Envoi automatique de la vidéo vers les clouds, comme pour les captures.
+            if with(|a| a.cfg.cloud_auto) == Some(true) && drive::is_connected() {
+                exec(Cmd::DriveSend(path.clone(), true));
+            }
+            if with(|a| a.cfg.cloud_auto_od) == Some(true) && onedrive::is_connected() {
+                exec(Cmd::OneDriveSend(path, true));
+            }
         }
         Msg::Ping(v) => {
             with(|a| {

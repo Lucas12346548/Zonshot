@@ -1,5 +1,8 @@
 # Changements
 
+## Version 1.14.1
+1. Les vidéos partent aussi sur le cloud. Avec l'envoi automatique activé, chaque enregistrement et chaque clip part tout seul vers Google Drive et OneDrive, comme les captures. Le clic droit Transférer marche déjà pour les vidéos.
+
 ## Version 1.14.0
 1. OneDrive. Dans Paramètres, section Stockage Cloud, tu connectes ton compte Microsoft en un clic (OAuth sécurisé avec PKCE, sans client secret). Zonshot envoie dans un dossier Zonshot sur ton OneDrive.
 2. Envoi automatique vers OneDrive : chaque nouvelle capture peut partir toute seule, comme pour Google Drive.
