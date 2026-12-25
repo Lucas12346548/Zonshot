@@ -180,7 +180,10 @@ impl App {
                     None,
                 ];
                 if crate::drive::is_connected() {
-                    v.push(it(Ic::Link, "Transférer vers Google Drive", c(Cmd::DriveSend(p.clone()))));
+                    v.push(it(Ic::Link, "Transférer vers Google Drive", c(Cmd::DriveSend(p.clone(), false))));
+                }
+                if crate::onedrive::is_connected() {
+                    v.push(it(Ic::Link, "Transférer vers OneDrive", c(Cmd::OneDriveSend(p.clone(), false))));
                 }
                 if self.uploads.contains_key(p) {
                     v.push(it(Ic::Link, "Envoi en cours", Do::Nothing));

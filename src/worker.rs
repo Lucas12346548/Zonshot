@@ -47,8 +47,12 @@ pub enum Msg {
     MpvGet(u64, u64, Option<Result<(), String>>),
     /// Connexion à Google Drive terminée (ok ou message d'erreur).
     DriveAuth(Result<(), String>),
-    /// Envoi d'un fichier vers Google Drive : le lien, ou un message d'erreur.
-    DriveSent(PathBuf, Result<String, String>),
+    /// Envoi d'un fichier vers Google Drive : auto ?, le lien ou un message d'erreur.
+    DriveSent(PathBuf, bool, Result<String, String>),
+    /// Connexion à OneDrive terminée (ok ou message d'erreur).
+    OneDriveAuth(Result<(), String>),
+    /// Envoi d'un fichier vers OneDrive : auto ?, le lien ou un message d'erreur.
+    OneDriveSent(PathBuf, bool, Result<String, String>),
 }
 
 /// Ce qu'il faut retenir d'un fichier mis en ligne.

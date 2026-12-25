@@ -1,5 +1,12 @@
 # Changements
 
+## Version 1.14.0
+1. OneDrive. Dans Paramètres, section Stockage Cloud, tu connectes ton compte Microsoft en un clic (OAuth sécurisé avec PKCE, sans client secret). Zonshot envoie dans un dossier Zonshot sur ton OneDrive.
+2. Envoi automatique vers OneDrive : chaque nouvelle capture peut partir toute seule, comme pour Google Drive.
+3. Envoi manuel : clic droit sur une capture, Transférer vers OneDrive. Le lien est copié.
+4. Choix du presse-papiers après un envoi auto : nouvelle option Copier le lien plutôt que l'image. Activée, le lien cloud est copié ; désactivée, l'image reste dans le presse-papiers. Vaut pour Google Drive et OneDrive.
+5. Les jetons OneDrive sont chiffrés sur ta machine (DPAPI) et renouvelés tout seuls. Déconnexion possible à tout moment.
+
 ## Version 1.13.2
 1. Animations plus légères. Retour à une animation simple et nette qui se pose vite, pour moins charger le processeur.
 

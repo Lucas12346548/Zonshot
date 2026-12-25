@@ -13,6 +13,7 @@ mod editor;
 mod format;
 mod gfx;
 mod drive;
+mod onedrive;
 mod host;
 mod imaging;
 mod library;
@@ -350,6 +351,12 @@ unsafe fn run() -> windows::core::Result<()> {
     if drive::is_connected() {
         worker::spawn(|| {
             let _ = drive::resume_saved();
+        });
+    }
+    // Pareil pour OneDrive.
+    if onedrive::is_connected() {
+        worker::spawn(|| {
+            let _ = onedrive::resume_saved();
         });
     }
     after();
@@ -758,14 +765,34 @@ fn exec(c: Cmd) {
             toast(Toast::new("gdrive", Kind::Ok, "Google Drive déconnecté", "Tes captures ne partent plus sur Drive."));
             repaint(false);
         }
-        Cmd::DriveSend(p) => {
+        Cmd::DriveSend(p, auto) => {
             if !p.exists() {
                 return;
             }
             toast(Toast::new("gdrive", Kind::Busy, "Envoi vers Google Drive", "En cours..."));
             worker::spawn(move || {
                 let r = drive::send(&p);
-                worker::post(Msg::DriveSent(p, r));
+                worker::post(Msg::DriveSent(p, auto, r));
+            });
+        }
+        Cmd::OneDriveConnect => {
+            with(|a| a.od_busy = true);
+            repaint(false);
+            worker::spawn(|| worker::post(Msg::OneDriveAuth(onedrive::connect())));
+        }
+        Cmd::OneDriveDisconnect => {
+            onedrive::disconnect();
+            toast(Toast::new("onedrive", Kind::Ok, "OneDrive déconnecté", "Tes captures ne partent plus sur OneDrive."));
+            repaint(false);
+        }
+        Cmd::OneDriveSend(p, auto) => {
+            if !p.exists() {
+                return;
+            }
+            toast(Toast::new("onedrive", Kind::Busy, "Envoi vers OneDrive", "En cours..."));
+            worker::spawn(move || {
+                let r = onedrive::send(&p);
+                worker::post(Msg::OneDriveSent(p, auto, r));
             });
         }
         Cmd::Wallpaper(p, mon) => {
@@ -1471,7 +1498,11 @@ fn shot_done(p: PathBuf, thumb: Option<imaging::Pixels>, state: &str) {
     add_shot(&p);
     // Envoi automatique vers Google Drive, si activé et connecté.
     if with(|a| a.cfg.cloud_auto) == Some(true) && drive::is_connected() {
-        exec(Cmd::DriveSend(p));
+        exec(Cmd::DriveSend(p.clone(), true));
+    }
+    // Envoi automatique vers OneDrive, si activé et connecté.
+    if with(|a| a.cfg.cloud_auto_od) == Some(true) && onedrive::is_connected() {
+        exec(Cmd::OneDriveSend(p, true));
     }
 }
 
@@ -2023,13 +2054,35 @@ fn work(m: Msg) {
             }
             repaint(false);
         }
-        Msg::DriveSent(_p, res) => match res {
-            Ok(link) => {
-                clipboard::set_text(main_hwnd(), &link);
-                toast(Toast::new("gdrive", Kind::Link, "Envoyé sur Google Drive", "Le lien est copié, colle-le avec Ctrl + V."));
-            }
+        Msg::DriveSent(_p, auto, res) => match res {
+            Ok(link) => cloud_sent("gdrive", "Google Drive", auto, &link),
             Err(e) => toast(Toast::new("gdrive", Kind::Error, "Envoi échoué", &e)),
         },
+        Msg::OneDriveAuth(res) => {
+            with(|a| a.od_busy = false);
+            match res {
+                Ok(()) => toast(Toast::new("onedrive", Kind::Ok, "OneDrive connecté", "Un dossier Zonshot est prêt sur ton OneDrive.")),
+                Err(e) => toast(Toast::new("onedrive", Kind::Error, "Connexion impossible", &e)),
+            }
+            repaint(false);
+        }
+        Msg::OneDriveSent(_p, auto, res) => match res {
+            Ok(link) => cloud_sent("onedrive", "OneDrive", auto, &link),
+            Err(e) => toast(Toast::new("onedrive", Kind::Error, "Envoi échoué", &e)),
+        },
+    }
+}
+
+/// Fin d'un envoi cloud réussi. Sur un envoi auto, on respecte le choix
+/// presse-papiers : lien copié, ou image gardée. Un transfert manuel copie
+/// toujours le lien (c'est son but).
+fn cloud_sent(id: &str, name: &str, auto: bool, link: &str) {
+    let keep_image = auto && with(|a| a.cfg.cloud_link_clip) == Some(false);
+    if keep_image {
+        toast(Toast::new(id, Kind::Ok, &format!("Envoyé sur {name}"), "L'image est restée dans le presse-papiers."));
+    } else {
+        clipboard::set_text(main_hwnd(), link);
+        toast(Toast::new(id, Kind::Link, &format!("Envoyé sur {name}"), "Le lien est copié, colle-le avec Ctrl + V."));
     }
 }
 

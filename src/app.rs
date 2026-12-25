@@ -51,8 +51,13 @@ pub enum Cmd {
     /// Connexion / déconnexion de Google Drive.
     DriveConnect,
     DriveDisconnect,
-    /// Envoie une capture vers Google Drive.
-    DriveSend(PathBuf),
+    /// Envoie une capture vers Google Drive. Le bool : envoi automatique.
+    DriveSend(PathBuf, bool),
+    /// Connexion / déconnexion de OneDrive.
+    OneDriveConnect,
+    OneDriveDisconnect,
+    /// Envoie une capture vers OneDrive. Le bool : envoi automatique.
+    OneDriveSend(PathBuf, bool),
     /// Pose l'image en fond d'écran. None : tous les écrans ; Some(id) : un écran précis.
     Wallpaper(PathBuf, Option<String>),
     Trash(PathBuf),
@@ -238,6 +243,8 @@ pub struct App {
     pub player_mute: bool,
     /// Connexion à Google Drive en cours.
     pub drive_busy: bool,
+    /// Connexion à OneDrive en cours.
+    pub od_busy: bool,
     /// Écrans trouvés quand on choisit un fond d'écran : étiquette et identifiant.
     pub wall_screens: Vec<(String, String)>,
     /// Téléchargement de libmpv au premier lancement du lecteur : octets faits et total.
@@ -361,6 +368,7 @@ impl App {
             player_vol: 100,
             player_mute: false,
             drive_busy: false,
+            od_busy: false,
             wall_screens: Vec::new(),
             mpv_get: None,
             mpv_pending: None,
@@ -1883,7 +1891,7 @@ impl App {
             ("Presse-papiers", 1),
             ("Liens", 3),
             ("Démarrage", 3),
-            ("Stockage Cloud", 2),
+            ("Stockage Cloud", 5),
         ];
         let content: f32 = groups.iter().map(|g| 40.0 + g.1 as f32 * RH + 26.0).sum::<f32>() + 10.0;
         ui.set_clip(Some(view));
@@ -2127,6 +2135,42 @@ impl App {
             row(p, y, "Envoi automatique", "Chaque nouvelle capture part toute seule vers Google Drive.", 44.0, soft());
             if ui.toggle(p, id("t-cloud"), rx - 44.0, y + 21.0, self.cfg.cloud_auto) {
                 self.cfg.cloud_auto ^= true;
+                self.cmds.push(Cmd::Save);
+            }
+
+            // OneDrive
+            let on_od = crate::onedrive::is_connected();
+            let d_od = if self.od_busy {
+                "Connexion en cours. Accepte dans ton navigateur."
+            } else if on_od {
+                "Ton compte Microsoft est connecté. Les captures peuvent partir dans un dossier Zonshot sur ton OneDrive."
+            } else {
+                "Connecte ton compte Microsoft pour envoyer tes captures sur OneDrive."
+            };
+            let y = g + 2.0 * RH;
+            row(p, y, "OneDrive", d_od, 150.0, soft());
+            let lbl_od = if self.od_busy { "..." } else if on_od { "Déconnecter" } else { "Connecter" };
+            let bwo = (p.width(lbl_od, 14.0, 600) + 40.0).max(120.0);
+            if ui.button(p, id("onedrive"), r(rx - bwo, y + 14.0, bwo, 38.0), None, lbl_od, if on_od { Btn::Plain } else { Btn::Main }) && !self.od_busy {
+                self.cmds.push(if on_od { Cmd::OneDriveDisconnect } else { Cmd::OneDriveConnect });
+            }
+            let y = g + 3.0 * RH;
+            row(p, y, "Envoi automatique", "Chaque nouvelle capture part toute seule vers OneDrive.", 44.0, soft());
+            if ui.toggle(p, id("t-cloud-od"), rx - 44.0, y + 21.0, self.cfg.cloud_auto_od) {
+                self.cfg.cloud_auto_od ^= true;
+                self.cmds.push(Cmd::Save);
+            }
+
+            // Presse-papiers après un envoi automatique
+            let y = g + 4.0 * RH;
+            let dc = if self.cfg.cloud_link_clip {
+                "Après un envoi auto, le lien cloud est copié, prêt à coller."
+            } else {
+                "Après un envoi auto, l'image reste dans le presse-papiers (le lien n'est pas copié)."
+            };
+            row(p, y, "Copier le lien plutôt que l'image", dc, 44.0, soft());
+            if ui.toggle(p, id("t-cloud-clip"), rx - 44.0, y + 21.0, self.cfg.cloud_link_clip) {
+                self.cfg.cloud_link_clip ^= true;
                 self.cmds.push(Cmd::Save);
             }
         });
