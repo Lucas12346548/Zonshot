@@ -44,6 +44,7 @@ pub enum Err_ {
     Auth(String),
     Cancel,
     Store,
+    TooBig,
 }
 
 impl Err_ {
@@ -53,6 +54,7 @@ impl Err_ {
             Err_::Auth(s) => format!("Connexion refusée par Google : {s}"),
             Err_::Cancel => "Connexion annulée.".into(),
             Err_::Store => "Impossible d'enregistrer la connexion.".into(),
+            Err_::TooBig => "Fichier trop lourd pour être transféré vers Google Drive (max 500 Mo).".into(),
         }
     }
 }
@@ -406,6 +408,10 @@ pub struct Sent {
 
 /// Envoie un fichier dans le dossier Zonshot. Le jeton est renouvelé si besoin.
 pub fn upload(live: &mut Live, path: &Path) -> R<Sent> {
+    // L'envoi lit le fichier en mémoire : au-delà de 500 Mo on refuse, pour ne pas saturer la RAM.
+    if std::fs::metadata(path).map(|m| m.len()).unwrap_or(0) > 500 * 1024 * 1024 {
+        return Err(Err_::TooBig);
+    }
     let token = access(live)?;
     let folder = if live.saved.folder.is_empty() {
         let f = folder_id(live)?;

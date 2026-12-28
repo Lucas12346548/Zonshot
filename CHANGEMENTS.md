@@ -1,5 +1,10 @@
 # Changements
 
+## Version 1.16.1
+1. Barre de lecture: corrigé un cas où elle pouvait rester figée quand tu déplaces tout à la fin d'une vidéo.
+2. Envoi d'un clip vers le cloud: le message ne dit plus "image gardée dans le presse-papiers" pour une vidéo. Le lien est copié à la place.
+3. Protection mémoire: un fichier trop lourd est refusé proprement avant l'envoi (OneDrive 250 Mo, Google Drive 500 Mo, Dropbox 150 Mo) au lieu de saturer la RAM.
+
 ## Version 1.16.0
 1. Version de stabilité. Le système multilingue est retiré pour l'instant, le temps de le fiabiliser. Rien ne change pour toi, toutes les fonctions de la 1.15.1 restent là (Dropbox, clips, lecteur vidéo).
 

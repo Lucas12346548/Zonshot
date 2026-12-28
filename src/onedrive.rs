@@ -40,6 +40,7 @@ pub enum Err_ {
     Auth(String),
     Cancel,
     Store,
+    TooBig,
 }
 
 impl Err_ {
@@ -49,6 +50,7 @@ impl Err_ {
             Err_::Auth(s) => format!("Connexion refusée par Microsoft : {s}"),
             Err_::Cancel => "Connexion annulée.".into(),
             Err_::Store => "Impossible d'enregistrer la connexion.".into(),
+            Err_::TooBig => "Fichier trop lourd pour être transféré vers OneDrive (max 250 Mo).".into(),
         }
     }
 }
@@ -382,6 +384,10 @@ pub struct Sent {
 /// Envoie un fichier dans le dossier Zonshot. Le jeton est renouvelé si besoin.
 /// L'adressage par chemin de Graph crée le dossier Zonshot au besoin.
 pub fn upload(live: &mut Live, path: &Path) -> R<Sent> {
+    // Envoi simple Graph : jusqu'à 250 Mo. Au-delà, on refuse proprement plutôt que de saturer la mémoire.
+    if std::fs::metadata(path).map(|m| m.len()).unwrap_or(0) > 250 * 1024 * 1024 {
+        return Err(Err_::TooBig);
+    }
     let token = access(live)?;
     let bytes = std::fs::read(path).map_err(|_| Err_::Net)?;
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "capture".into());

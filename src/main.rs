@@ -2114,8 +2114,8 @@ fn work(m: Msg) {
             }
             repaint(false);
         }
-        Msg::DriveSent(_p, auto, res) => match res {
-            Ok(link) => cloud_sent("gdrive", "Google Drive", auto, &link),
+        Msg::DriveSent(p, auto, res) => match res {
+            Ok(link) => cloud_sent("gdrive", "Google Drive", auto, &link, clips::is_video(&p)),
             Err(e) => toast(Toast::new("gdrive", Kind::Error, "Envoi échoué", &e)),
         },
         Msg::OneDriveAuth(res) => {
@@ -2126,8 +2126,8 @@ fn work(m: Msg) {
             }
             repaint(false);
         }
-        Msg::OneDriveSent(_p, auto, res) => match res {
-            Ok(link) => cloud_sent("onedrive", "OneDrive", auto, &link),
+        Msg::OneDriveSent(p, auto, res) => match res {
+            Ok(link) => cloud_sent("onedrive", "OneDrive", auto, &link, clips::is_video(&p)),
             Err(e) => toast(Toast::new("onedrive", Kind::Error, "Envoi échoué", &e)),
         },
         Msg::DropboxAuth(res) => {
@@ -2138,18 +2138,18 @@ fn work(m: Msg) {
             }
             repaint(false);
         }
-        Msg::DropboxSent(_p, auto, res) => match res {
-            Ok(link) => cloud_sent("dropbox", "Dropbox", auto, &link),
+        Msg::DropboxSent(p, auto, res) => match res {
+            Ok(link) => cloud_sent("dropbox", "Dropbox", auto, &link, clips::is_video(&p)),
             Err(e) => toast(Toast::new("dropbox", Kind::Error, "Envoi échoué", &e)),
         },
     }
 }
 
-/// Fin d'un envoi cloud réussi. Sur un envoi auto, on respecte le choix
-/// presse-papiers : lien copié, ou image gardée. Un transfert manuel copie
-/// toujours le lien (c'est son but).
-fn cloud_sent(id: &str, name: &str, auto: bool, link: &str) {
-    let keep_image = auto && with(|a| a.cfg.cloud_link_clip) == Some(false);
+/// Fin d'un envoi cloud réussi. Sur un envoi auto d'une image, on respecte le choix
+/// presse-papiers : lien copié, ou image gardée. Pour une vidéo (pas d'image dans le
+/// presse-papiers) et pour un transfert manuel, on copie toujours le lien.
+fn cloud_sent(id: &str, name: &str, auto: bool, link: &str, video: bool) {
+    let keep_image = auto && !video && with(|a| a.cfg.cloud_link_clip) == Some(false);
     if keep_image {
         toast(Toast::new(id, Kind::Ok, &format!("Envoyé sur {name}"), "L'image est restée dans le presse-papiers."));
     } else {

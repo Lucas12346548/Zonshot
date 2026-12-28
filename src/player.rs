@@ -165,6 +165,9 @@ fn run(child: isize, path: PathBuf, shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd
     // Cible d'un déplacement en cours : tant que mpv n'a pas rejoint ce temps,
     // on affiche la cible, pour que la barre ne saute pas à l'ancienne position.
     let mut seek_to: Option<f64> = None;
+    // Sécurité : au bout de ce nombre de tours sans rejoindre la cible (fin de vidéo, etc.),
+    // on rend la main à la position réelle pour ne jamais rester figé.
+    let mut seek_age: u16 = 0;
     loop {
         let mut quit = false;
         while let Ok(cmd) = rx.try_recv() {
@@ -174,6 +177,7 @@ fn run(child: isize, path: PathBuf, shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd
                 Cmd::Seek(s) => {
                     mpv.seek(s);
                     seek_to = Some(s);
+                    seek_age = 0;
                     // On montre tout de suite la position voulue.
                     if let Ok(mut sh) = shared.lock() {
                         sh.pos = s;
@@ -199,7 +203,15 @@ fn run(child: isize, path: PathBuf, shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd
                 seek_to = None;
                 raw
             }
-            Some(t) => t,
+            // Au bout d'environ 2 secondes sans rejoindre la cible, on abandonne et on suit mpv.
+            Some(_) if seek_age >= 33 => {
+                seek_to = None;
+                raw
+            }
+            Some(t) => {
+                seek_age = seek_age.saturating_add(1);
+                t
+            }
             None => raw,
         };
         {
