@@ -58,6 +58,11 @@ pub enum Cmd {
     OneDriveDisconnect,
     /// Envoie une capture vers OneDrive. Le bool : envoi automatique.
     OneDriveSend(PathBuf, bool),
+    /// Connexion / déconnexion de Dropbox.
+    DropboxConnect,
+    DropboxDisconnect,
+    /// Envoie une capture vers Dropbox. Le bool : envoi automatique.
+    DropboxSend(PathBuf, bool),
     /// Pose l'image en fond d'écran. None : tous les écrans ; Some(id) : un écran précis.
     Wallpaper(PathBuf, Option<String>),
     Trash(PathBuf),
@@ -254,6 +259,8 @@ pub struct App {
     pub drive_busy: bool,
     /// Connexion à OneDrive en cours.
     pub od_busy: bool,
+    /// Connexion à Dropbox en cours.
+    pub dbx_busy: bool,
     /// Écrans trouvés quand on choisit un fond d'écran : étiquette et identifiant.
     pub wall_screens: Vec<(String, String)>,
     /// Téléchargement de libmpv au premier lancement du lecteur : octets faits et total.
@@ -382,6 +389,7 @@ impl App {
             player_mute: false,
             drive_busy: false,
             od_busy: false,
+            dbx_busy: false,
             wall_screens: Vec::new(),
             mpv_get: None,
             mpv_pending: None,
@@ -1904,7 +1912,7 @@ impl App {
             ("Presse-papiers", 1),
             ("Liens", 3),
             ("Démarrage", 3),
-            ("Stockage Cloud", 5),
+            ("Stockage Cloud", 7),
         ];
         let content: f32 = groups.iter().map(|g| 40.0 + g.1 as f32 * RH + 26.0).sum::<f32>() + 10.0;
         ui.set_clip(Some(view));
@@ -2174,8 +2182,31 @@ impl App {
                 self.cmds.push(Cmd::Save);
             }
 
-            // Presse-papiers après un envoi automatique
+            // Dropbox
+            let on_db = crate::dropbox::is_connected();
+            let d_db = if self.dbx_busy {
+                "Connexion en cours. Accepte dans ton navigateur."
+            } else if on_db {
+                "Ton compte Dropbox est connecté. Les captures peuvent partir dans un dossier Zonshot sur ton Dropbox."
+            } else {
+                "Connecte ton compte Dropbox pour envoyer tes captures dessus."
+            };
             let y = g + 4.0 * RH;
+            row(p, y, "Dropbox", d_db, 150.0, soft());
+            let lbl_db = if self.dbx_busy { "..." } else if on_db { "Déconnecter" } else { "Connecter" };
+            let bwd = (p.width(lbl_db, 14.0, 600) + 40.0).max(120.0);
+            if ui.button(p, id("dropbox"), r(rx - bwd, y + 14.0, bwd, 38.0), None, lbl_db, if on_db { Btn::Plain } else { Btn::Main }) && !self.dbx_busy {
+                self.cmds.push(if on_db { Cmd::DropboxDisconnect } else { Cmd::DropboxConnect });
+            }
+            let y = g + 5.0 * RH;
+            row(p, y, "Envoi automatique", "Chaque nouvelle capture part toute seule vers Dropbox.", 44.0, soft());
+            if ui.toggle(p, id("t-cloud-db"), rx - 44.0, y + 21.0, self.cfg.cloud_auto_db) {
+                self.cfg.cloud_auto_db ^= true;
+                self.cmds.push(Cmd::Save);
+            }
+
+            // Presse-papiers après un envoi automatique
+            let y = g + 6.0 * RH;
             let dc = if self.cfg.cloud_link_clip {
                 "Après un envoi auto, le lien cloud est copié, prêt à coller."
             } else {

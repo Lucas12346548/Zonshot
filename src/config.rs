@@ -41,6 +41,8 @@ pub struct Config {
     pub cloud_auto: bool,
     /// Envoyer chaque nouvelle capture vers OneDrive.
     pub cloud_auto_od: bool,
+    /// Envoyer chaque nouvelle capture vers Dropbox.
+    pub cloud_auto_db: bool,
     /// Après un envoi auto : vrai = copier le lien cloud, faux = garder l'image dans le presse-papiers.
     pub cloud_link_clip: bool,
     pub video: Video,
@@ -105,7 +107,9 @@ impl Default for Video {
             tracks: false,
             replay: false,
             secs: 30,
-            games: true,
+            // Par défaut le replay tourne tout le temps (pas seulement en jeu plein écran),
+            // pour pouvoir garder un clip à tout moment, même sur le bureau.
+            games: false,
             dir: sys::default_clips_dir(),
             gallery: sys::default_videos_dir(),
             rec_key: Hotkey { mods: 2, vk: 0x78 },
@@ -289,6 +293,7 @@ impl Default for Config {
             welcomed: false,
             cloud_auto: false,
             cloud_auto_od: false,
+            cloud_auto_db: false,
             cloud_link_clip: true,
             video: Video::default(),
         }
@@ -346,6 +351,7 @@ impl Config {
                 "welcomed" => c.welcomed = b,
                 "cloud_auto" => c.cloud_auto = b,
                 "cloud_auto_od" => c.cloud_auto_od = b,
+                "cloud_auto_db" => c.cloud_auto_db = b,
                 "cloud_link_clip" => c.cloud_link_clip = b,
                 "dim" => c.dim = v.parse().unwrap_or(c.dim).clamp(10, 80),
                 "loupe" => c.loupe = b,
@@ -373,13 +379,13 @@ impl Config {
     pub fn serialize(&self) -> String {
         let b = |x: bool| x as u8;
         format!(
-            "hotkey={},{}\ndim={}\nloupe={}\nguides={}\ndir={}\nautosave={}\nautocopy={}\nautostart={}\nstart_min={}\nclose_tray={}\nfallback={}\nlink_ok={}\nlist_view={}\nsort={}\nformat={}\nquality={}\nnotify={}\nhost={}\ngif_key={},{}\ngif_fps={}\ngif_max={}\ntheme={}\naccent={}\ncustom={:06X}\ncorners={}\nanims={}\nwelcomed={}\ncloud_auto={}\ncloud_auto_od={}\ncloud_link_clip={}\n",
+            "hotkey={},{}\ndim={}\nloupe={}\nguides={}\ndir={}\nautosave={}\nautocopy={}\nautostart={}\nstart_min={}\nclose_tray={}\nfallback={}\nlink_ok={}\nlist_view={}\nsort={}\nformat={}\nquality={}\nnotify={}\nhost={}\ngif_key={},{}\ngif_fps={}\ngif_max={}\ntheme={}\naccent={}\ncustom={:06X}\ncorners={}\nanims={}\nwelcomed={}\ncloud_auto={}\ncloud_auto_od={}\ncloud_auto_db={}\ncloud_link_clip={}\n",
             self.hotkey.mods, self.hotkey.vk, self.dim, b(self.loupe), b(self.guides), self.dir.display(),
             b(self.autosave), b(self.autocopy), b(self.autostart), b(self.start_min), b(self.close_tray),
             b(self.fallback), b(self.link_ok), b(self.list_view), self.sort as u8,
             self.format.ext(), self.quality, self.notify as u8, self.host,
             self.gif_key.mods, self.gif_key.vk, self.gif_fps, self.gif_max,
-            self.theme, self.accent, self.custom, self.corners, b(self.anims), b(self.welcomed), b(self.cloud_auto), b(self.cloud_auto_od), b(self.cloud_link_clip)
+            self.theme, self.accent, self.custom, self.corners, b(self.anims), b(self.welcomed), b(self.cloud_auto), b(self.cloud_auto_od), b(self.cloud_auto_db), b(self.cloud_link_clip)
         ) + &self.video.write()
     }
 
@@ -434,9 +440,10 @@ mod tests {
         c.welcomed = true;
         c.cloud_auto = true;
         c.cloud_auto_od = true;
+        c.cloud_auto_db = true;
         c.cloud_link_clip = false;
         let d = Config::parse(&c.serialize());
-        assert_eq!((d.cloud_auto, d.cloud_auto_od, d.cloud_link_clip), (true, true, false));
+        assert_eq!((d.cloud_auto, d.cloud_auto_od, d.cloud_auto_db, d.cloud_link_clip), (true, true, true, false));
         assert_eq!(d.serialize(), c.serialize());
         assert_eq!((d.format, d.quality, d.notify, d.host), (Format::Webp, 70, Notify::Off, 2));
         assert_eq!(Config::parse("host=9\n").host, 0);

@@ -53,6 +53,10 @@ pub enum Msg {
     OneDriveAuth(Result<(), String>),
     /// Envoi d'un fichier vers OneDrive : auto ?, le lien ou un message d'erreur.
     OneDriveSent(PathBuf, bool, Result<String, String>),
+    /// Connexion à Dropbox terminée (ok ou message d'erreur).
+    DropboxAuth(Result<(), String>),
+    /// Envoi d'un fichier vers Dropbox : auto ?, le lien ou un message d'erreur.
+    DropboxSent(PathBuf, bool, Result<String, String>),
 }
 
 /// Ce qu'il faut retenir d'un fichier mis en ligne.

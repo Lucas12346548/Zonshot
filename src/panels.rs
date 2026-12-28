@@ -185,6 +185,9 @@ impl App {
                 if crate::onedrive::is_connected() {
                     v.push(it(Ic::Link, "Transférer vers OneDrive", c(Cmd::OneDriveSend(p.clone(), false))));
                 }
+                if crate::dropbox::is_connected() {
+                    v.push(it(Ic::Link, "Transférer vers Dropbox", c(Cmd::DropboxSend(p.clone(), false))));
+                }
                 if self.uploads.contains_key(p) {
                     v.push(it(Ic::Link, "Envoi en cours", Do::Nothing));
                 } else if self.shot(p).is_some_and(|s| self.links.live(s).is_some()) {

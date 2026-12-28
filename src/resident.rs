@@ -471,6 +471,11 @@ fn replay_wanted() -> bool {
         if !v.games {
             return true;
         }
+        // Pendant un enregistrement, le replay tourne aussi, pour pouvoir garder un clip
+        // sans couper l'enregistrement, même en mode « seulement en plein écran ».
+        if c.video.film.is_some() {
+            return true;
+        }
         if sys::full_screen() {
             c.video.seen = Some(Instant::now());
         }

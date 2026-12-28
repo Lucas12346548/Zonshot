@@ -1,5 +1,10 @@
 # Changements
 
+## Version 1.15.0
+1. Dropbox. Dans Paramètres, section Stockage Cloud, tu connectes ton compte Dropbox en un clic (OAuth sécurisé avec PKCE, sans aucun secret dans l'appli). Zonshot envoie dans un dossier Zonshot sur ton Dropbox, avec un lien de partage copié. Envoi automatique et clic droit Transférer vers Dropbox, comme Google Drive et OneDrive.
+2. Clips sans jeu en plein écran. Le replay peut tourner tout le temps, pas seulement pendant un jeu. Le réglage se trouve dans Vidéo, Replay, « Seulement en plein écran » (mets-le sur arrêt pour clipper à tout moment, même sur le bureau). Les nouvelles installations l'ont déjà sur arrêt.
+3. Clip pendant un enregistrement. Garder un clip pendant que tu enregistres ne coupe plus l'enregistrement : le replay tourne aussi durant l'enregistrement.
+
 ## Version 1.14.2
 1. Image du lecteur plus nette. Mise à l'échelle haute qualité (spline36) au lieu du filtrage basique, pour une image proche de VLC. Le calcul reste sur la carte graphique, donc processeur et mémoire restent bas, et le cache a été réduit pour moins de RAM.
 2. Vrai plein écran. Le bouton plein écran du lecteur enlève la bordure et couvre tout l'écran, au lieu de juste agrandir la fenêtre. Échap revient à la fenêtre.

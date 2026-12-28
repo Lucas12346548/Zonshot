@@ -14,6 +14,7 @@ mod format;
 mod gfx;
 mod drive;
 mod onedrive;
+mod dropbox;
 mod host;
 mod imaging;
 mod library;
@@ -357,6 +358,12 @@ unsafe fn run() -> windows::core::Result<()> {
     if onedrive::is_connected() {
         worker::spawn(|| {
             let _ = onedrive::resume_saved();
+        });
+    }
+    // Pareil pour Dropbox.
+    if dropbox::is_connected() {
+        worker::spawn(|| {
+            let _ = dropbox::resume_saved();
         });
     }
     after();
@@ -793,6 +800,26 @@ fn exec(c: Cmd) {
             worker::spawn(move || {
                 let r = onedrive::send(&p);
                 worker::post(Msg::OneDriveSent(p, auto, r));
+            });
+        }
+        Cmd::DropboxConnect => {
+            with(|a| a.dbx_busy = true);
+            repaint(false);
+            worker::spawn(|| worker::post(Msg::DropboxAuth(dropbox::connect())));
+        }
+        Cmd::DropboxDisconnect => {
+            dropbox::disconnect();
+            toast(Toast::new("dropbox", Kind::Ok, "Dropbox déconnecté", "Tes captures ne partent plus sur Dropbox."));
+            repaint(false);
+        }
+        Cmd::DropboxSend(p, auto) => {
+            if !p.exists() {
+                return;
+            }
+            toast(Toast::new("dropbox", Kind::Busy, "Envoi vers Dropbox", "En cours..."));
+            worker::spawn(move || {
+                let r = dropbox::send(&p);
+                worker::post(Msg::DropboxSent(p, auto, r));
             });
         }
         Cmd::Wallpaper(p, mon) => {
@@ -1521,7 +1548,11 @@ fn shot_done(p: PathBuf, thumb: Option<imaging::Pixels>, state: &str) {
     }
     // Envoi automatique vers OneDrive, si activé et connecté.
     if with(|a| a.cfg.cloud_auto_od) == Some(true) && onedrive::is_connected() {
-        exec(Cmd::OneDriveSend(p, true));
+        exec(Cmd::OneDriveSend(p.clone(), true));
+    }
+    // Envoi automatique vers Dropbox, si activé et connecté.
+    if with(|a| a.cfg.cloud_auto_db) == Some(true) && dropbox::is_connected() {
+        exec(Cmd::DropboxSend(p, true));
     }
 }
 
@@ -2035,7 +2066,10 @@ fn work(m: Msg) {
                 exec(Cmd::DriveSend(path.clone(), true));
             }
             if with(|a| a.cfg.cloud_auto_od) == Some(true) && onedrive::is_connected() {
-                exec(Cmd::OneDriveSend(path, true));
+                exec(Cmd::OneDriveSend(path.clone(), true));
+            }
+            if with(|a| a.cfg.cloud_auto_db) == Some(true) && dropbox::is_connected() {
+                exec(Cmd::DropboxSend(path, true));
             }
         }
         Msg::Ping(v) => {
@@ -2095,6 +2129,18 @@ fn work(m: Msg) {
         Msg::OneDriveSent(_p, auto, res) => match res {
             Ok(link) => cloud_sent("onedrive", "OneDrive", auto, &link),
             Err(e) => toast(Toast::new("onedrive", Kind::Error, "Envoi échoué", &e)),
+        },
+        Msg::DropboxAuth(res) => {
+            with(|a| a.dbx_busy = false);
+            match res {
+                Ok(()) => toast(Toast::new("dropbox", Kind::Ok, "Dropbox connecté", "Un dossier Zonshot est prêt sur ton Dropbox.")),
+                Err(e) => toast(Toast::new("dropbox", Kind::Error, "Connexion impossible", &e)),
+            }
+            repaint(false);
+        }
+        Msg::DropboxSent(_p, auto, res) => match res {
+            Ok(link) => cloud_sent("dropbox", "Dropbox", auto, &link),
+            Err(e) => toast(Toast::new("dropbox", Kind::Error, "Envoi échoué", &e)),
         },
     }
 }
