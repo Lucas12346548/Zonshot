@@ -645,7 +645,6 @@ impl<'a> P<'a> {
         if s.is_empty() {
             return;
         }
-        let s = crate::lang::t(s);
         if let Ok(l) = self.f.layout(s, size, weight, al, false, b.w, b.h) {
             self.put(Ink::Text(l, (b.x, b.y), Some((b.w, b.h)), self.c(c)));
         }
@@ -693,7 +692,7 @@ impl<'a> P<'a> {
     }
 
     pub fn width(&self, s: &str, size: f32, weight: u32) -> f32 {
-        self.f.measure(crate::lang::t(s), size, weight, None).0.ceil()
+        self.f.measure(s, size, weight, None).0.ceil()
     }
 
     pub fn clip<T>(&mut self, b: R, f: impl FnOnce(&mut Self) -> T) -> T {

@@ -1,9 +1,7 @@
 # Changements
 
 ## Version 1.16.0
-1. Zonshot parle trois langues : français, anglais, espagnol. Au premier lancement, la langue suit automatiquement celle de Windows. Si Windows est dans une autre langue, le français est utilisé.
-2. Réglage de langue. Dans Paramètres, section Langue, tu choisis la langue à la main ou tu laisses suivre Windows. Le changement est instantané, sans redémarrage, et ton choix est gardé.
-3. Traduction de la fenêtre principale, de l'icône près de l'horloge et de son menu. Certains messages rares ou construits avec des chiffres peuvent encore apparaître en français, ils seront traduits au fur et à mesure.
+1. Version de stabilité. Le système multilingue est retiré pour l'instant, le temps de le fiabiliser. Rien ne change pour toi, toutes les fonctions de la 1.15.1 restent là (Dropbox, clips, lecteur vidéo).
 
 ## Version 1.15.1
 1. Connexion Dropbox corrigée. L'adresse de redirection colle maintenant exactement à celle déclarée dans la console Dropbox (avec le slash final).

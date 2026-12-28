@@ -15,8 +15,6 @@ mod gfx;
 mod drive;
 mod onedrive;
 mod dropbox;
-mod lang;
-mod lang_data;
 mod host;
 mod imaging;
 mod library;
@@ -339,7 +337,6 @@ unsafe fn run() -> windows::core::Result<()> {
 
     worker::attach(hwnd);
     let cfg = Config::load();
-    lang::apply(cfg.lang);
     let mut a = App::new(hwnd, cfg, Toasts::new(thwnd));
     a.dpi = GetDpiForWindow(hwnd).max(96) as f32;
     let mut rc = RECT::default();

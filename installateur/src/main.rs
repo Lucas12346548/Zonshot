@@ -8,11 +8,6 @@ mod art;
 mod clipboard;
 #[path = "../../src/gfx.rs"]
 mod gfx;
-// gfx traduit ses textes ; l'installateur partage donc le module de langue (textes gardés en français faute de table).
-#[path = "../../src/lang.rs"]
-mod lang;
-#[path = "../../src/lang_data.rs"]
-mod lang_data;
 #[path = "../../src/imaging.rs"]
 mod imaging;
 #[path = "../../src/look.rs"]
