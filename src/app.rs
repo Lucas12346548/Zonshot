@@ -1904,7 +1904,7 @@ impl App {
         }
         const RH: f32 = 66.0;
         let jpg = self.cfg.format == Format::Jpg;
-        let groups: [(&str, usize); 8] = [
+        let groups: [(&str, usize); 9] = [
             ("Capture", 4),
             ("GIF", 3),
             ("Enregistrement", 3 + jpg as usize),
@@ -1913,6 +1913,7 @@ impl App {
             ("Liens", 3),
             ("Démarrage", 3),
             ("Stockage Cloud", 7),
+            ("Langue", 2),
         ];
         let content: f32 = groups.iter().map(|g| 40.0 + g.1 as f32 * RH + 26.0).sum::<f32>() + 10.0;
         ui.set_clip(Some(view));
@@ -2215,6 +2216,34 @@ impl App {
             row(p, y, "Copier le lien plutôt que l'image", dc, 44.0, soft());
             if ui.toggle(p, id("t-cloud-clip"), rx - 44.0, y + 21.0, self.cfg.cloud_link_clip) {
                 self.cfg.cloud_link_clip ^= true;
+                self.cmds.push(Cmd::Save);
+            }
+
+            // Langue
+            let g = open(p, 8);
+            let follow = self.cfg.lang == 0;
+            let d = if follow {
+                "Zonshot suit la langue de Windows."
+            } else {
+                "Langue choisie, gardée au redémarrage."
+            };
+            row(p, g, "Suivre la langue de Windows", d, 44.0, soft());
+            if ui.toggle(p, id("t-lang-auto"), rx - 44.0, g + 21.0, follow) {
+                // Bascule entre « suivre Windows » (0) et la langue active choisie.
+                self.cfg.lang = if follow { crate::lang::current().code() } else { 0 };
+                crate::lang::apply(self.cfg.lang);
+                self.cmds.push(Cmd::Save);
+            }
+            let y = g + RH;
+            row(p, y, "Langue", "Français, English, Español.", 300.0, soft());
+            let cur = match crate::lang::current() {
+                crate::lang::Lang::Fr => 0,
+                crate::lang::Lang::En => 1,
+                crate::lang::Lang::Es => 2,
+            };
+            if let Some(i) = ui.segment(p, id("set-lang"), r(rx - 300.0, y + 14.0, 300.0, 38.0), &["Français", "English", "Español"], cur) {
+                self.cfg.lang = (i + 1) as u8;
+                crate::lang::apply(self.cfg.lang);
                 self.cmds.push(Cmd::Save);
             }
         });

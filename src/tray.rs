@@ -88,20 +88,22 @@ pub fn remove(hwnd: HWND) {
 pub fn menu(hwnd: HWND, hotkey: &str, gif: &str, update: Option<&str>) -> i32 {
     unsafe {
         let Ok(m) = CreatePopupMenu() else { return 0 };
-        let cap = crate::sys::wide(&format!("Faire une capture\t{hotkey}"));
-        let _ = AppendMenuW(m, MF_STRING, 1, PCWSTR(cap.as_ptr()));
-        let film = crate::sys::wide(&format!("Filmer une zone en GIF\t{gif}"));
-        let _ = AppendMenuW(m, MF_STRING, 6, PCWSTR(film.as_ptr()));
+        let t = crate::lang::t;
+        let item = |m, id, s: &str| {
+            let w = crate::sys::wide(s);
+            let _ = AppendMenuW(m, MF_STRING, id, PCWSTR(w.as_ptr()));
+        };
+        item(m, 1, &format!("{}\t{hotkey}", t("Faire une capture")));
+        item(m, 6, &format!("{}\t{gif}", t("Filmer une zone en GIF")));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
-        let _ = AppendMenuW(m, MF_STRING, 2, w!("Ouvrir Zonshot"));
-        let _ = AppendMenuW(m, MF_STRING, 3, w!("Galerie"));
-        let _ = AppendMenuW(m, MF_STRING, 4, w!("Paramètres"));
+        item(m, 2, t("Ouvrir Zonshot"));
+        item(m, 3, t("Galerie"));
+        item(m, 4, t("Paramètres"));
         let _ = AppendMenuW(m, MF_SEPARATOR, 0, None);
         if let Some(text) = update {
-            let text = crate::sys::wide(text);
-            let _ = AppendMenuW(m, MF_STRING, 7, PCWSTR(text.as_ptr()));
+            item(m, 7, text);
         }
-        let _ = AppendMenuW(m, MF_STRING, 5, w!("Quitter"));
+        item(m, 5, t("Quitter"));
         let _ = SetMenuDefaultItem(m, 2, 0);
         let mut p = POINT::default();
         let _ = GetCursorPos(&mut p);

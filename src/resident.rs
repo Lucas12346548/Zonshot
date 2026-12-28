@@ -96,6 +96,7 @@ pub unsafe fn run(auto: bool) -> windows::core::Result<()> {
         WS_EX_TOOLWINDOW, CORE_CLASS, w!("Zonshot"), WS_POPUP, 0, 0, 0, 0, None, None, Some(inst), None,
     )?;
     let cfg = Config::load();
+    crate::lang::apply(cfg.lang);
     cfg.save();
     // Réécrit à chaque lancement : le chemin reste juste même si le fichier .exe a été déplacé.
     sys::set_autostart(cfg.autostart);
@@ -778,6 +779,7 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             CORE_RELOAD => {
                 with(|c| {
                     c.cfg = Config::load();
+                    crate::lang::apply(c.cfg.lang);
                     c.video.fails = 0;
                 });
                 video_sync();
@@ -804,6 +806,7 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     c.paused = wp.0 == 1;
                     if !c.paused {
                         c.cfg = Config::load();
+                        crate::lang::apply(c.cfg.lang);
                     }
                 });
                 let bits = sync().iter().enumerate().fold(KEYS, |n, (i, ok)| n | (!ok as usize) << i);
