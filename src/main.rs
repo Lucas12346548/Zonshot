@@ -12,6 +12,7 @@ mod film;
 mod editor;
 mod format;
 mod gfx;
+mod cloud;
 mod drive;
 mod onedrive;
 mod dropbox;

@@ -1,5 +1,9 @@
 # Changements
 
+## Version 1.16.2
+1. Nettoyage interne: les outils communs aux trois services cloud (Google Drive, OneDrive, Dropbox) étaient copiés trois fois. Ils sont maintenant écrits une seule fois, environ 400 lignes de code en moins. Rien ne change pour toi.
+2. Plus de tests automatiques pour fiabiliser les connexions cloud.
+
 ## Version 1.16.1
 1. Barre de lecture: corrigé un cas où elle pouvait rester figée quand tu déplaces tout à la fin d'une vidéo.
 2. Envoi d'un clip vers le cloud: le message ne dit plus "image gardée dans le presse-papiers" pour une vidéo. Le lien est copié à la place.
