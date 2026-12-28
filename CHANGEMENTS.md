@@ -1,5 +1,8 @@
 # Changements
 
+## Version 1.15.1
+1. Connexion Dropbox corrigée. L'adresse de redirection colle maintenant exactement à celle déclarée dans la console Dropbox (avec le slash final).
+
 ## Version 1.15.0
 1. Dropbox. Dans Paramètres, section Stockage Cloud, tu connectes ton compte Dropbox en un clic (OAuth sécurisé avec PKCE, sans aucun secret dans l'appli). Zonshot envoie dans un dossier Zonshot sur ton Dropbox, avec un lien de partage copié. Envoi automatique et clic droit Transférer vers Dropbox, comme Google Drive et OneDrive.
 2. Clips sans jeu en plein écran. Le replay peut tourner tout le temps, pas seulement pendant un jeu. Le réglage se trouve dans Vidéo, Replay, « Seulement en plein écran » (mets-le sur arrêt pour clipper à tout moment, même sur le bureau). Les nouvelles installations l'ont déjà sur arrêt.

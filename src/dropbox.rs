@@ -256,7 +256,8 @@ pub fn ready() -> bool {
 
 fn do_connect() -> R<Live> {
     let listener = TcpListener::bind(("127.0.0.1", PORT)).map_err(|_| Err_::Auth(format!("le port {PORT} est occupé, ferme l'appli qui l'utilise")))?;
-    let redirect = format!("http://localhost:{PORT}");
+    // Slash final inclus : doit correspondre exactement à l'URI déclarée dans la console Dropbox.
+    let redirect = format!("http://localhost:{PORT}/");
     let (verifier, challenge) = pkce();
     let state = b64url(&random(12));
 
