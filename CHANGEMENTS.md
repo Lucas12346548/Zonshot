@@ -1,5 +1,8 @@
 # Changements
 
+## Version 1.18.3
+1. Fenêtre adaptée aux petites résolutions. La taille minimale ne dépasse plus jamais l'écran courant, donc la fenêtre reste réductible et entièrement visible même sur un petit écran ou en DPI élevé. L'adaptation au DPI et le recalcul des colonnes selon la largeur étaient déjà en place.
+
 ## Version 1.18.2
 1. Vérification en plus: à chaque version, sur un vrai Windows, on demande au shell de construire le menu clic droit d'un fichier et on confirme que l'entrée Zonshot y figure. Le menu est donc prouvé présent, pas seulement les clés du registre.
 

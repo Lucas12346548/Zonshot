@@ -2251,8 +2251,17 @@ extern "system" fn main_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
             }
             WM_GETMINMAXINFO => {
                 let k = GetDpiForWindow(h).max(96) as f32 / 96.0;
+                let (mut mw, mut mh) = ((900.0 * k) as i32, (580.0 * k) as i32);
+                // Jamais plus grand que l'écran courant : la fenêtre reste
+                // réductible et utilisable même sur une petite résolution.
+                use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};
+                let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+                if GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mut mi).as_bool() {
+                    mw = mw.min(mi.rcWork.right - mi.rcWork.left);
+                    mh = mh.min(mi.rcWork.bottom - mi.rcWork.top);
+                }
                 let i = &mut *(lp.0 as *mut MINMAXINFO);
-                i.ptMinTrackSize = POINT { x: (900.0 * k) as i32, y: (580.0 * k) as i32 };
+                i.ptMinTrackSize = POINT { x: mw, y: mh };
                 return LRESULT(0);
             }
             WM_ERASEBKGND => return LRESULT(1),
