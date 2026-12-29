@@ -256,15 +256,20 @@ impl Fonts {
 
 pub fn window_target(f: &Fonts, hwnd: HWND, w: u32, h: u32, dpi: f32) -> Result<ID2D1HwndRenderTarget> {
     unsafe {
-        f.d2d.CreateHwndRenderTarget(
-            &D2D1_RENDER_TARGET_PROPERTIES { dpiX: dpi, dpiY: dpi, ..Default::default() },
-            &D2D1_HWND_RENDER_TARGET_PROPERTIES {
-                hwnd,
-                pixelSize: D2D_SIZE_U { width: w, height: h },
-                // L'image précédente est gardée : seules les zones qui changent sont redessinées.
-                presentOptions: D2D1_PRESENT_OPTIONS_RETAIN_CONTENTS,
-            },
-        )
+        let mk = |kind: D2D1_RENDER_TARGET_TYPE| {
+            f.d2d.CreateHwndRenderTarget(
+                &D2D1_RENDER_TARGET_PROPERTIES { r#type: kind, dpiX: dpi, dpiY: dpi, ..Default::default() },
+                &D2D1_HWND_RENDER_TARGET_PROPERTIES {
+                    hwnd,
+                    pixelSize: D2D_SIZE_U { width: w, height: h },
+                    // L'image précédente est gardée : seules les zones qui changent sont redessinées.
+                    presentOptions: D2D1_PRESENT_OPTIONS_RETAIN_CONTENTS,
+                },
+            )
+        };
+        // Matériel si dispo, sinon rendu logiciel : marche même sans carte
+        // graphique, en VM, en bureau à distance ou avec un pilote cassé.
+        mk(D2D1_RENDER_TARGET_TYPE_DEFAULT).or_else(|_| mk(D2D1_RENDER_TARGET_TYPE_SOFTWARE))
     }
 }
 

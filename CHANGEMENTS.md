@@ -1,5 +1,8 @@
 # Changements
 
+## Version 1.17.3
+1. Rendu logiciel de secours. Si l'accélération matérielle n'est pas dispo ou plante (PC sans carte graphique, machine virtuelle, bureau à distance, pilote cassé), le logiciel bascule tout seul en rendu logiciel au lieu de ne pas démarrer. Zonshot marche maintenant sur n'importe quelle machine Windows.
+
 ## Version 1.17.2
 1. Lecture des GIF optimisée. Le tampon de lecture est réutilisé d'une image à l'autre au lieu d'être réalloué à chaque image et à chaque boucle. Moins de CPU, moins de pression sur la mémoire, plus stable. La RAM reste au minimum, un GIF n'est jamais chargé en entier.
 
