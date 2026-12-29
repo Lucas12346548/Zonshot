@@ -273,6 +273,8 @@ pub struct Player {
     undo: Option<(gif::DisposalMethod, [u32; 4])>,
     next: std::time::Instant,
     bad: u8,
+    /// Tampon de lecture réutilisé d'une image à l'autre, jamais réalloué.
+    buf: Vec<u8>,
 }
 
 impl Player {
@@ -285,7 +287,7 @@ impl Player {
         if w == 0 || h == 0 || w as u64 * h as u64 > 8_000_000 {
             return None;
         }
-        Some(Player { path: p.to_path_buf(), dec, w, h, undo: None, next: std::time::Instant::now(), bad: 0 })
+        Some(Player { path: p.to_path_buf(), dec, w, h, undo: None, next: std::time::Instant::now(), bad: 0, buf: Vec::new() })
     }
 
     /// Attente avant l'image suivante, en ms.
@@ -335,7 +337,12 @@ impl Player {
         // Un GIF entrelacé donne ses lignes dans le désordre : lui seul est lu en entier.
         let step = if mixed { fh } else { on.lines().min(fh) };
         let (n, w) = (on.lines(), at[2] as usize);
-        let mut buf = vec![0u8; fw * step * 4];
+        // Tampon réutilisé : on le sort du lecteur, il ne grandit qu'au besoin.
+        let mut buf = std::mem::take(&mut self.buf);
+        let need = fw * step * 4;
+        if buf.len() < need {
+            buf.resize(need, 0);
+        }
         let mut y = 0;
         let mut ok = true;
         while ok && y < fh && fw > 0 {
@@ -364,6 +371,7 @@ impl Player {
             }
             y += h;
         }
+        self.buf = buf; // on le remet pour la prochaine image
         on.end();
         if ok {
             self.bad = 0;

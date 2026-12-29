@@ -1,5 +1,8 @@
 # Changements
 
+## Version 1.17.2
+1. Lecture des GIF optimisée. Le tampon de lecture est réutilisé d'une image à l'autre au lieu d'être réalloué à chaque image et à chaque boucle. Moins de CPU, moins de pression sur la mémoire, plus stable. La RAM reste au minimum, un GIF n'est jamais chargé en entier.
+
 ## Version 1.17.1
 1. Lecture de texte plus rapide: les cadres et soulignés sont dessinés une seule fois dans le fond, le glissement de sélection ne recalcule plus rien.
 2. Une copie inutile de tout l'écran en mémoire a été supprimée.
