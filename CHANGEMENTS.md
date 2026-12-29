@@ -1,5 +1,8 @@
 # Changements
 
+## Version 1.18.1
+1. La conversion par clic droit est maintenant vérifiée de bout en bout sur un vrai Windows à chaque version: téléchargement réel de ffmpeg, extraction, conversion d'une image en jpg et d'une vidéo avec son en mp3, et pose puis retrait du menu dans le registre.
+
 ## Version 1.18.0
 1. Nouveau: conversion de fichiers par le clic droit de Windows. Clic droit sur un fichier, menu Zonshot, tu choisis l'extension, le fichier est converti sans rien ouvrir. Le menu est intelligent: sur une image il propose png jpg webp bmp gif, sur une vidéo mp4 mkv webm gif plus mp3 et wav pour sortir le son, sur un audio mp3 wav ogg flac m4a.
 2. La conversion est faite par ffmpeg, téléchargé une seule fois à la première utilisation (environ 45 Mo), comme le moteur vidéo. Rien n'est embarqué dans Zonshot.

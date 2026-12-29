@@ -236,4 +236,52 @@ mod tests {
         assert_eq!(got, data);
         assert!(extract(&z, "bin/absent.exe").is_err());
     }
+
+    // Vrai bout en bout : seulement sur le Windows de la CI (réseau ouvert).
+    // Télécharge ffmpeg, extrait de l'archive réelle, convertit pour de vrai,
+    // et pose puis retire le menu dans le registre. Ignoré ailleurs.
+    #[test]
+    fn bout_en_bout_sur_windows() {
+        if std::env::var("GITHUB_ACTIONS").is_err() {
+            return;
+        }
+        // 1. Téléchargement + extraction depuis la vraie archive ffmpeg.
+        install().expect("téléchargement et extraction de ffmpeg");
+        assert!(ready(), "ffmpeg absent après installation");
+        let ff = path();
+        let v = std::process::Command::new(&ff).arg("-version").output().expect("lancer ffmpeg");
+        assert!(v.status.success(), "ffmpeg -version a échoué");
+
+        let d = std::env::temp_dir().join("zconv_ci");
+        let _ = std::fs::create_dir_all(&d);
+        let run = |args: &[&str]| {
+            let o = std::process::Command::new(&ff).args(args).output().expect("ffmpeg");
+            assert!(o.status.success(), "ffmpeg {:?} : {}", args, String::from_utf8_lossy(&o.stderr));
+        };
+        let via_convert = |input: &std::path::Path, ext: &str| {
+            let out = crate::convert::out_path(input, ext);
+            let a = crate::convert::args(input, &out);
+            let a: Vec<&str> = a.iter().map(|s| s.as_str()).collect();
+            run(&a);
+            assert!(out.exists() && std::fs::metadata(&out).unwrap().len() > 0, "sortie .{ext} vide");
+        };
+
+        // 2. Image rouge puis conversion png vers jpg par notre logique.
+        let png = d.join("in.png");
+        run(&["-y", "-f", "lavfi", "-i", "color=c=red:s=16x16:d=1", "-frames:v", "1", png.to_str().unwrap()]);
+        via_convert(&png, "jpg");
+
+        // 3. Vidéo avec son puis extraction mp4 vers mp3 (la fonction phare).
+        let mp4 = d.join("in.mp4");
+        run(&["-y", "-f", "lavfi", "-i", "testsrc=d=1:s=32x32", "-f", "lavfi", "-i", "sine=d=1", "-shortest", mp4.to_str().unwrap()]);
+        via_convert(&mp4, "mp3");
+
+        // 4. Menu du clic droit : pose puis retrait dans le registre réel.
+        crate::shellmenu::install(&ff).expect("registre install");
+        assert!(crate::shellmenu::installed(), "menu absent après install");
+        crate::shellmenu::uninstall().expect("registre uninstall");
+        assert!(!crate::shellmenu::installed(), "menu encore là après retrait");
+
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
