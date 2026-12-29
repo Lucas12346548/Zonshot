@@ -1,5 +1,13 @@
 # Changements
 
+## Version 1.19.0
+1. Nouveau: visualiseur de frappe pendant l'enregistrement, dans le style Medal. Un petit clavier compact et une souris s'affichent dans un coin du clip, et les touches s'allument quand tu les presses. Les clics et la molette de la souris aussi.
+2. Dix dispositions de clavier au choix, les plus connues d'abord (QWERTY, AZERTY, QWERTZ, Dvorak, Colemak...), et la langue de ton clavier Windows affichée en haut.
+3. Les touches s'allument par leur position physique, donc l'allumage est juste quelle que soit la disposition choisie.
+4. Un message rouge Clavier déconnecté ou Souris déconnectée apparait si le périphérique est débranché, et disparait tout seul au rebranchement.
+5. Choix du coin, et possibilité de montrer ou non la souris. À activer dans Réglages, section Visualiseur de frappe.
+6. Optimisé: objets graphiques créés une seule fois, double tampon sans scintillement, et redessin uniquement quand une touche change.
+
 ## Version 1.18.3
 1. Fenêtre adaptée aux petites résolutions. La taille minimale ne dépasse plus jamais l'écran courant, donc la fenêtre reste réductible et entièrement visible même sur un petit écran ou en DPI élevé. L'adaptation au DPI et le recalcul des colonnes selon la largeur étaient déjà en place.
 

@@ -1904,7 +1904,7 @@ impl App {
         }
         const RH: f32 = 66.0;
         let jpg = self.cfg.format == Format::Jpg;
-        let groups: [(&str, usize); 9] = [
+        let groups: [(&str, usize); 10] = [
             ("Capture", 5),
             ("GIF", 3),
             ("Enregistrement", 3 + jpg as usize),
@@ -1914,6 +1914,7 @@ impl App {
             ("Démarrage", 3),
             ("Stockage Cloud", 7),
             ("Windows", 1),
+            ("Visualiseur de frappe", 3),
         ];
         let content: f32 = groups.iter().map(|g| 40.0 + g.1 as f32 * RH + 26.0).sum::<f32>() + 10.0;
         ui.set_clip(Some(view));
@@ -2248,6 +2249,28 @@ impl App {
                 } else if let Ok(exe) = std::env::current_exe() {
                     let _ = crate::shellmenu::install(&exe);
                 }
+            }
+
+            // Visualiseur de frappe
+            let g = open(p, 9);
+            let bw = 180.0;
+            let kv = self.cfg.keyviz as usize;
+            let label = if kv == 0 { "Désactivé".to_string() } else { crate::keyviz::LAYOUTS[(kv - 1).min(9)].0.to_string() };
+            row(p, g, "Visualiseur de frappe", "Affiche un clavier et une souris dans un coin du clip, les touches s'allument quand tu les presses. Clique pour choisir la disposition.", bw, soft());
+            if ui.button(p, id("kv"), r(rx - bw, g + 14.0, bw, 38.0), None, &label, Btn::Plain) {
+                self.cfg.keyviz = ((self.cfg.keyviz as usize + 1) % 11) as u8;
+                self.cmds.push(Cmd::Save);
+            }
+            let corners = ["Haut gauche", "Haut droite", "Bas gauche", "Bas droite"];
+            row(p, g + RH, "Coin de l'écran", "Où poser l'affichage dans la zone filmée.", bw, soft());
+            if ui.button(p, id("kvc"), r(rx - bw, g + RH + 14.0, bw, 38.0), None, corners[(self.cfg.keyviz_corner as usize).min(3)], Btn::Plain) {
+                self.cfg.keyviz_corner = (self.cfg.keyviz_corner + 1) % 4;
+                self.cmds.push(Cmd::Save);
+            }
+            row(p, g + 2.0 * RH, "Montrer la souris", "Ajoute une souris à côté du clavier.", 44.0, soft());
+            if ui.toggle(p, id("kvm"), rx - 44.0, g + 2.0 * RH + 21.0, self.cfg.keyviz_mouse) {
+                self.cfg.keyviz_mouse ^= true;
+                self.cmds.push(Cmd::Save);
             }
         });
         ui.set_clip(None);

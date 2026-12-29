@@ -14,6 +14,7 @@ mod format;
 mod gfx;
 mod cloud;
 mod ocr;
+mod keyviz;
 mod convert;
 mod ffmpeg;
 mod shellmenu;

@@ -150,6 +150,11 @@ unsafe fn record(z: Rc, cfg: &Config, file: std::fs::File, live: Arc<Live>) -> R
     let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     SetTimer(Some(hwnd), 1, 250, None);
 
+    // Visualiseur de frappe dans un coin de la zone, capturé par le film.
+    if cfg.keyviz > 0 {
+        crate::keyviz::start(z, k, (cfg.keyviz - 1) as usize, cfg.keyviz_corner, cfg.keyviz_mouse);
+    }
+
     let (fps, max, id) = (cfg.gif_fps.clamp(5, 25), cfg.gif_max as i32, hwnd.0 as isize);
     let l2 = live.clone();
     let job = std::thread::spawn(move || {
@@ -165,6 +170,7 @@ unsafe fn record(z: Rc, cfg: &Config, file: std::fs::File, live: Arc<Live>) -> R
         DispatchMessageW(&m);
     }
     live.stop.store(true, Relaxed);
+    crate::keyviz::stop();
     if let Some(e) = edge {
         let _ = DestroyWindow(e);
     }
