@@ -1904,7 +1904,7 @@ impl App {
         }
         const RH: f32 = 66.0;
         let jpg = self.cfg.format == Format::Jpg;
-        let groups: [(&str, usize); 8] = [
+        let groups: [(&str, usize); 9] = [
             ("Capture", 5),
             ("GIF", 3),
             ("Enregistrement", 3 + jpg as usize),
@@ -1913,6 +1913,7 @@ impl App {
             ("Liens", 3),
             ("Démarrage", 3),
             ("Stockage Cloud", 7),
+            ("Windows", 1),
         ];
         let content: f32 = groups.iter().map(|g| 40.0 + g.1 as f32 * RH + 26.0).sum::<f32>() + 10.0;
         ui.set_clip(Some(view));
@@ -2235,6 +2236,18 @@ impl App {
             if ui.toggle(p, id("t-cloud-clip"), rx - 44.0, y + 21.0, self.cfg.cloud_link_clip) {
                 self.cfg.cloud_link_clip ^= true;
                 self.cmds.push(Cmd::Save);
+            }
+
+            // Windows
+            let g = open(p, 8);
+            let on_menu = crate::shellmenu::installed();
+            row(p, g, "Menu clic droit", "Ajoute Zonshot au clic droit de Windows pour convertir image, audio et vidéo. Sous Afficher plus d'options sur Windows 11.", 44.0, soft());
+            if ui.toggle(p, id("t-menu"), rx - 44.0, g + 21.0, on_menu) {
+                if on_menu {
+                    let _ = crate::shellmenu::uninstall();
+                } else if let Ok(exe) = std::env::current_exe() {
+                    let _ = crate::shellmenu::install(&exe);
+                }
             }
         });
         ui.set_clip(None);

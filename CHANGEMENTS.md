@@ -1,5 +1,11 @@
 # Changements
 
+## Version 1.18.0
+1. Nouveau: conversion de fichiers par le clic droit de Windows. Clic droit sur un fichier, menu Zonshot, tu choisis l'extension, le fichier est converti sans rien ouvrir. Le menu est intelligent: sur une image il propose png jpg webp bmp gif, sur une vidéo mp4 mkv webm gif plus mp3 et wav pour sortir le son, sur un audio mp3 wav ogg flac m4a.
+2. La conversion est faite par ffmpeg, téléchargé une seule fois à la première utilisation (environ 45 Mo), comme le moteur vidéo. Rien n'est embarqué dans Zonshot.
+3. Sur Windows 10 le menu est dans le clic droit normal, sur Windows 11 sous Afficher plus d'options. À activer dans Réglages, section Windows.
+4. Le fichier d'origine n'est jamais écrasé, un numéro est ajouté si besoin.
+
 ## Version 1.17.3
 1. Rendu logiciel de secours. Si l'accélération matérielle n'est pas dispo ou plante (PC sans carte graphique, machine virtuelle, bureau à distance, pilote cassé), le logiciel bascule tout seul en rendu logiciel au lieu de ne pas démarrer. Zonshot marche maintenant sur n'importe quelle machine Windows.
 

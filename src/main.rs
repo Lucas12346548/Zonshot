@@ -14,6 +14,9 @@ mod format;
 mod gfx;
 mod cloud;
 mod ocr;
+mod convert;
+mod ffmpeg;
+mod shellmenu;
 mod drive;
 mod onedrive;
 mod dropbox;
@@ -213,6 +216,11 @@ fn main() {
         }
         if has("--moteur-installer") {
             std::process::exit(moteur::run_install());
+        }
+        // Conversion d'un fichier depuis le menu clic droit, sans fenêtre.
+        if has("--convertir") {
+            let a: Vec<String> = std::env::args().skip(2).collect();
+            std::process::exit(convert::run_cli(&a));
         }
         // Essais : écrit la vidéo telle qu'elle part chez l'hébergeur.
         #[cfg(feature = "e2e")]
