@@ -287,9 +287,9 @@ pub struct App {
     need: Vec<PathBuf>,
     pub recording: bool,
     /// Raccourcis libres : capture, GIF, vidéo, clip.
-    pub key_ok: [bool; 4],
+    pub key_ok: [bool; 5],
     /// Dernier raccourci demandé à Windows.
-    pub registered: Option<[Option<sys::Hotkey>; 4]>,
+    pub registered: Option<[Option<sys::Hotkey>; 5]>,
     /// Raccourci en cours de choix, dans le même ordre.
     pub rec_key: usize,
     pub asked: bool,
@@ -408,7 +408,7 @@ impl App {
             decoder: None,
             need: Vec::new(),
             recording: false,
-            key_ok: [true; 4],
+            key_ok: [true; 5],
             registered: None,
             rec_key: 0,
             asked: false,
@@ -1905,7 +1905,7 @@ impl App {
         const RH: f32 = 66.0;
         let jpg = self.cfg.format == Format::Jpg;
         let groups: [(&str, usize); 8] = [
-            ("Capture", 4),
+            ("Capture", 5),
             ("GIF", 3),
             ("Enregistrement", 3 + jpg as usize),
             ("Notifications", 1),
@@ -1973,6 +1973,25 @@ impl App {
             if ui.toggle(p, id("t-guides"), rx - 44.0, g + 3.0 * RH + 21.0, self.cfg.guides) {
                 self.cfg.guides ^= true;
                 self.cmds.push(Cmd::Save);
+            }
+            let rec = self.recording && self.rec_key == 4;
+            let label = if rec { "Appuie sur une touche".into() } else { self.cfg.read_key.label() };
+            let bw = (p.width(&label, 14.0, 600) + 40.0).max(110.0);
+            let (d, c) = if rec {
+                ("Échap pour garder le raccourci actuel.", soft())
+            } else if self.key_ok[4] {
+                ("Lit le texte à l'écran : sélectionne, copie, recherche, ouvre les liens. Clique pour changer.", soft())
+            } else {
+                ("Déjà pris par une autre application. Choisis une autre touche.", warn())
+            };
+            row(p, g + 4.0 * RH, "Lecture de texte", d, bw, c);
+            if ui.button(p, id("readkey"), r(rx - bw, g + 4.0 * RH + 14.0, bw, 38.0), None, &label, if rec { Btn::Main } else { Btn::Plain })
+                && !self.recording
+            {
+                self.recording = true;
+                self.rec_key = 4;
+                ui.focus = id("readkey");
+                ui.keys.clear();
             }
 
             // GIF

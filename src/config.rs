@@ -26,6 +26,8 @@ pub struct Config {
     pub quality: u32, // JPG, en %
     pub notify: Notify,
     pub gif_key: Hotkey,
+    /// Lecture de texte à l'écran (OCR).
+    pub read_key: Hotkey,
     pub gif_fps: u32,
     /// Plus grand côté du GIF, 0 pour la taille réelle.
     pub gif_max: u32,
@@ -283,6 +285,7 @@ impl Default for Config {
             quality: 92,
             notify: Notify::All,
             gif_key: Hotkey { mods: 2, vk: 0x77 },
+            read_key: Hotkey { mods: 0, vk: 0x78 },
             gif_fps: 15,
             gif_max: 800,
             theme: 0,
@@ -341,6 +344,14 @@ impl Config {
                         }
                     }
                 }
+                "read_key" => {
+                    if let Some((Ok(mods), Ok(vk))) = v.split_once(',').map(|(m, k)| (m.parse(), k.parse())) {
+                        let h = Hotkey { mods, vk };
+                        if h.usable() {
+                            c.read_key = h;
+                        }
+                    }
+                }
                 "gif_fps" => c.gif_fps = v.parse().ok().filter(|n| GIF_FPS.contains(n)).unwrap_or(15),
                 "gif_max" => c.gif_max = v.parse().ok().filter(|n| GIF_MAX.contains(n)).unwrap_or(800),
                 "theme" => c.theme = v.parse().ok().filter(|i| *i < look::THEMES.len()).unwrap_or(0),
@@ -379,20 +390,20 @@ impl Config {
     pub fn serialize(&self) -> String {
         let b = |x: bool| x as u8;
         format!(
-            "hotkey={},{}\ndim={}\nloupe={}\nguides={}\ndir={}\nautosave={}\nautocopy={}\nautostart={}\nstart_min={}\nclose_tray={}\nfallback={}\nlink_ok={}\nlist_view={}\nsort={}\nformat={}\nquality={}\nnotify={}\nhost={}\ngif_key={},{}\ngif_fps={}\ngif_max={}\ntheme={}\naccent={}\ncustom={:06X}\ncorners={}\nanims={}\nwelcomed={}\ncloud_auto={}\ncloud_auto_od={}\ncloud_auto_db={}\ncloud_link_clip={}\n",
+            "hotkey={},{}\ndim={}\nloupe={}\nguides={}\ndir={}\nautosave={}\nautocopy={}\nautostart={}\nstart_min={}\nclose_tray={}\nfallback={}\nlink_ok={}\nlist_view={}\nsort={}\nformat={}\nquality={}\nnotify={}\nhost={}\ngif_key={},{}\nread_key={},{}\ngif_fps={}\ngif_max={}\ntheme={}\naccent={}\ncustom={:06X}\ncorners={}\nanims={}\nwelcomed={}\ncloud_auto={}\ncloud_auto_od={}\ncloud_auto_db={}\ncloud_link_clip={}\n",
             self.hotkey.mods, self.hotkey.vk, self.dim, b(self.loupe), b(self.guides), self.dir.display(),
             b(self.autosave), b(self.autocopy), b(self.autostart), b(self.start_min), b(self.close_tray),
             b(self.fallback), b(self.link_ok), b(self.list_view), self.sort as u8,
             self.format.ext(), self.quality, self.notify as u8, self.host,
-            self.gif_key.mods, self.gif_key.vk, self.gif_fps, self.gif_max,
+            self.gif_key.mods, self.gif_key.vk, self.read_key.mods, self.read_key.vk, self.gif_fps, self.gif_max,
             self.theme, self.accent, self.custom, self.corners, b(self.anims), b(self.welcomed), b(self.cloud_auto), b(self.cloud_auto_od), b(self.cloud_auto_db), b(self.cloud_link_clip)
         ) + &self.video.write()
     }
 
     /// Raccourcis demandés à Windows : capture, GIF, vidéo, clip. Les deux derniers n'existent qu'avec la vidéo.
-    pub fn keys(&self) -> [Option<Hotkey>; 4] {
+    pub fn keys(&self) -> [Option<Hotkey>; 5] {
         let v = |k: Hotkey| self.video.on.then_some(k);
-        [Some(self.hotkey), Some(self.gif_key), v(self.video.rec_key), v(self.video.clip_key)]
+        [Some(self.hotkey), Some(self.gif_key), v(self.video.rec_key), v(self.video.clip_key), Some(self.read_key)]
     }
 
     pub fn key_mut(&mut self, i: usize) -> &mut Hotkey {
@@ -400,7 +411,8 @@ impl Config {
             0 => &mut self.hotkey,
             1 => &mut self.gif_key,
             2 => &mut self.video.rec_key,
-            _ => &mut self.video.clip_key,
+            3 => &mut self.video.clip_key,
+            _ => &mut self.read_key,
         }
     }
 

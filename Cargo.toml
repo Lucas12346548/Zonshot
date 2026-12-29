@@ -3,7 +3,7 @@ members = ["installateur"]
 
 [package]
 name = "zonshot"
-version = "1.16.2"
+version = "1.17.0"
 edition = "2021"
 description = "Capture d'écran légère pour Windows 10 et 11"
 
@@ -27,6 +27,8 @@ gif = { version = "0.14", default-features = false, features = ["std", "color_qu
 weezl = "0.1"
 # Décompresse le moteur vidéo téléchargé.
 miniz_oxide = "0.9"
+# Lecture de QR codes à l'écran, pur Rust, léger.
+rqrr = "0.9"
 
 [dependencies.windows]
 version = "0.62"
@@ -42,6 +44,7 @@ features = [
   "Win32_Graphics_Imaging",
   "Win32_Media_Audio",
   "Win32_Media_MediaFoundation",
+  "Win32_Media_Speech",
   "Win32_Devices_Display",
   "Win32_Networking_WinHttp",
   "Win32_Security",
@@ -69,6 +72,11 @@ features = [
   "Win32_UI_Shell_Common",
   "Win32_UI_Shell_PropertiesSystem",
   "Win32_UI_WindowsAndMessaging",
+  "Foundation",
+  "Foundation_Collections",
+  "Media_Ocr",
+  "Graphics_Imaging",
+  "Storage_Streams",
 ]
 
 [build-dependencies]

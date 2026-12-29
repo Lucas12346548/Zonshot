@@ -13,6 +13,7 @@ mod editor;
 mod format;
 mod gfx;
 mod cloud;
+mod ocr;
 mod drive;
 mod onedrive;
 mod dropbox;
@@ -654,11 +655,11 @@ fn after() {
     // Le raccourci est suspendu pendant qu'on en choisit un autre, puis le gardien relit les réglages.
     let said = link::ask_core(link::CORE_PAUSE, want.is_none() as usize);
     // Sans réponse, le gardien est occupé : on ne l'accuse pas d'un raccourci déjà pris.
-    let bad = if said & link::KEYS != 0 && want.is_some() { said & 15 } else { 0 };
+    let bad = if said & link::KEYS != 0 && want.is_some() { said & 31 } else { 0 };
     let ok = bad & 1 == 0;
     let first = with(|a| {
         a.registered = want;
-        a.key_ok = [0, 1, 2, 3].map(|i| bad >> i & 1 == 0);
+        a.key_ok = [0, 1, 2, 3, 4].map(|i| bad >> i & 1 == 0);
         !std::mem::replace(&mut a.asked, true)
     });
     if !ok && want.is_some() && first == Some(false) {
@@ -2173,7 +2174,7 @@ fn record_key(vk: u32) {
             let me = a.rec_key;
             // Aussi les raccourcis de la vidéo quand elle est coupée : elle peut être remise plus tard.
             let v = &a.cfg.video;
-            if [a.cfg.hotkey, a.cfg.gif_key, v.rec_key, v.clip_key].iter().enumerate().any(|(i, o)| i != me && *o == k) {
+            if [a.cfg.hotkey, a.cfg.gif_key, v.rec_key, v.clip_key, a.cfg.read_key].iter().enumerate().any(|(i, o)| i != me && *o == k) {
                 return true;
             }
             *a.cfg.key_mut(me) = k;

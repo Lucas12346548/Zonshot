@@ -27,13 +27,14 @@ const HOTKEY_ID: i32 = 1;
 const GIF_ID: i32 = 2;
 const REC_ID: i32 = 3;
 const CLIP_ID: i32 = 4;
+const READ_ID: i32 = 5;
 
 struct Core {
     hwnd: HWND,
     cfg: Config,
     /// Raccourcis demandés à Windows : capture, GIF, vidéo, clip.
-    reg: [Option<Hotkey>; 4],
-    ok: [bool; 4],
+    reg: [Option<Hotkey>; 5],
+    ok: [bool; 5],
     video: Video,
     /// Un film est en cours, ou sa zone est en train d'être choisie.
     filming: bool,
@@ -104,8 +105,8 @@ pub unsafe fn run(auto: bool) -> windows::core::Result<()> {
         *c.borrow_mut() = Some(Core {
             hwnd,
             cfg,
-            reg: [None; 4],
-            ok: [true; 4],
+            reg: [None; 5],
+            ok: [true; 5],
             video: Video::default(),
             filming: false,
             paused: false,
@@ -148,14 +149,14 @@ fn tip() -> String {
 }
 
 /// Aligne les raccourcis globaux et l'icône sur les réglages. Renvoie `false` pour un raccourci déjà pris.
-fn sync() -> [bool; 4] {
-    let Some((h, want, have, ok, film)) = with(|c| (c.hwnd, if c.paused || c.suspended { [None; 4] } else { c.cfg.keys() }, c.reg, c.ok, c.video.film.is_some())) else { return [true; 4] };
+fn sync() -> [bool; 5] {
+    let Some((h, want, have, ok, film)) = with(|c| (c.hwnd, if c.paused || c.suspended { [None; 5] } else { c.cfg.keys() }, c.reg, c.ok, c.video.film.is_some())) else { return [true; 5] };
     tray::add(h, &tip(), film);
-    if want == have && ok == [true; 4] {
+    if want == have && ok == [true; 5] {
         return ok;
     }
-    let mut ok = [true; 4];
-    let ids = [HOTKEY_ID, GIF_ID, REC_ID, CLIP_ID];
+    let mut ok = [true; 5];
+    let ids = [HOTKEY_ID, GIF_ID, REC_ID, CLIP_ID, READ_ID];
     unsafe {
         // Tous libérés d'abord : deux raccourcis peuvent avoir été échangés.
         for id in ids {
@@ -752,6 +753,7 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             WM_HOTKEY if wp.0 as i32 == GIF_ID => film(),
             WM_HOTKEY if wp.0 as i32 == REC_ID => record(),
             WM_HOTKEY if wp.0 as i32 == CLIP_ID => clip(),
+            WM_HOTKEY if wp.0 as i32 == READ_ID => crate::ocr::run(),
             CORE_VIDEO => match wp.0 {
                 0 => record(),
                 1 => clip(),

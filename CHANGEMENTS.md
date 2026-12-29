@@ -1,5 +1,11 @@
 # Changements
 
+## Version 1.17.0
+1. Nouveau: lecture de texte à l'écran. Une touche (F9 par défaut, réglable dans Capture) fige l'écran et lit tout le texte avec le moteur OCR de Windows. Tu glisses sur le texte, une barre propose Copier, Google, YouTube, Ouvrir (si c'est un lien ou un mail) et Lire à voix haute.
+2. Les liens repérés à l'écran sont soulignés en bleu, un clic les ouvre. Les QR codes sont encadrés, un clic ouvre leur lien.
+3. Tout en local: capture, OCR et QR ne passent par aucun serveur. La voix utilise celle de Windows, hors ligne.
+4. À venir: traducteur intégré multilingue sur le texte sélectionné.
+
 ## Version 1.16.2
 1. Nettoyage interne: les outils communs aux trois services cloud (Google Drive, OneDrive, Dropbox) étaient copiés trois fois. Ils sont maintenant écrits une seule fois, environ 400 lignes de code en moins. Rien ne change pour toi.
 2. Plus de tests automatiques pour fiabiliser les connexions cloud.
