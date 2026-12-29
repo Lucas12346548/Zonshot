@@ -87,3 +87,61 @@ fn close(key: HKEY) {
         let _ = RegCloseKey(key);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    // Vrai test du shell : seulement sur le Windows de la CI. On installe le
+    // menu, puis on demande à Windows de construire le menu clic droit d'un
+    // vrai fichier image et on vérifie que l'entrée Zonshot y est. C'est le
+    // chemin « Afficher plus d'options ». Ignoré ailleurs (Wine, local).
+    #[test]
+    fn menu_present_dans_le_shell() {
+        if std::env::var("GITHUB_ACTIONS").is_err() {
+            return;
+        }
+        use windows::core::PCWSTR;
+        use windows::Win32::Foundation::HWND;
+        use windows::Win32::System::Com::*;
+        use windows::Win32::UI::Shell::Common::ITEMIDLIST;
+        use windows::Win32::UI::Shell::*;
+        use windows::Win32::UI::WindowsAndMessaging::*;
+
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+
+            let d = std::env::temp_dir().join("zmenu_ci");
+            let _ = std::fs::create_dir_all(&d);
+            let f = d.join("echantillon.png");
+            std::fs::write(&f, b"x").unwrap();
+
+            let exe = std::env::current_exe().unwrap();
+            super::install(&exe).expect("install menu");
+
+            let wide: Vec<u16> = f.to_string_lossy().encode_utf16().chain([0]).collect();
+            let mut pidl: *mut ITEMIDLIST = std::ptr::null_mut();
+            SHParseDisplayName(PCWSTR(wide.as_ptr()), None, &mut pidl, 0, None).expect("pidl");
+            let mut child: *mut ITEMIDLIST = std::ptr::null_mut();
+            let folder: IShellFolder = SHBindToParent(pidl, Some(&mut child)).expect("parent");
+            let menu: IContextMenu = folder.GetUIObjectOf(HWND::default(), &[child as *const _], None).expect("contextmenu");
+
+            let hmenu = CreatePopupMenu().expect("menu");
+            const CMF_NORMAL: u32 = 0;
+            let _ = menu.QueryContextMenu(hmenu, 0, 1, 0x7FFF, CMF_NORMAL);
+
+            let mut found = false;
+            for i in 0..GetMenuItemCount(Some(hmenu)) {
+                let mut buf = [0u16; 260];
+                let len = GetMenuStringW(hmenu, i as u32, Some(&mut buf), MF_BYPOSITION);
+                if len > 0 && String::from_utf16_lossy(&buf[..len as usize]).to_lowercase().contains("zonshot") {
+                    found = true;
+                    break;
+                }
+            }
+
+            let _ = DestroyMenu(hmenu);
+            let _ = super::uninstall();
+            let _ = std::fs::remove_dir_all(&d);
+            assert!(found, "l'entrée Zonshot n'apparait pas dans le menu du shell");
+        }
+    }
+}

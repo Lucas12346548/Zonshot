@@ -1,5 +1,8 @@
 # Changements
 
+## Version 1.18.2
+1. Vérification en plus: à chaque version, sur un vrai Windows, on demande au shell de construire le menu clic droit d'un fichier et on confirme que l'entrée Zonshot y figure. Le menu est donc prouvé présent, pas seulement les clés du registre.
+
 ## Version 1.18.1
 1. La conversion par clic droit est maintenant vérifiée de bout en bout sur un vrai Windows à chaque version: téléchargement réel de ffmpeg, extraction, conversion d'une image en jpg et d'une vidéo avec son en mp3, et pose puis retrait du menu dans le registre.
 
