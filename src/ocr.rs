@@ -73,6 +73,7 @@ struct Ov {
     hover: i32,
     flash: Option<Instant>,
     note: String,
+    hint: String,
     voice: Option<ISpVoice>,
 }
 
@@ -96,12 +97,24 @@ pub fn run() {
 
 unsafe fn inner() -> Option<()> {
     let (ox, oy, w, h, dib) = grab()?;
-    let px = dib.pixels().to_vec();
-    let lines = ocr(&px, w, h).unwrap_or_default();
-    let qrs = qr(&px, w as usize, h as usize);
-    if lines.is_empty() && qrs.is_empty() {
-        return None; // rien à lire : on ne fige pas l'écran pour rien
-    }
+    let res = ocr(dib.pixels(), w, h);
+    let ocr_ok = res.is_ok();
+    let lines = res.unwrap_or_default();
+    let qrs = qr(dib.pixels(), w as usize, h as usize);
+    // Les cadres et soulignés sont gravés une fois dans le fond : le rendu
+    // pendant la sélection n'est plus qu'une recopie, aucun recalcul.
+    decorate(&dib, &lines, &qrs);
+    // Toujours afficher l'overlay : si rien n'est trouvé, on dit pourquoi
+    // plutôt que de laisser la touche sans effet.
+    let hint = if lines.is_empty() && qrs.is_empty() {
+        if ocr_ok {
+            "Aucun texte détecté à l'écran. Échap pour fermer.".to_string()
+        } else {
+            "OCR indisponible. Installe un pack de langue dans Windows (Paramètres, Heure et langue, Langue). Échap pour fermer.".to_string()
+        }
+    } else {
+        String::new()
+    };
 
     let inst: HINSTANCE = GetModuleHandleW(None).ok()?.into();
     let class = w!("ZonshotOCR");
@@ -132,6 +145,7 @@ unsafe fn inner() -> Option<()> {
         hover: -1,
         flash: None,
         note: String::new(),
+        hint,
         voice: None,
     }));
 
@@ -463,44 +477,20 @@ impl Ov {
     unsafe fn paint(&self, hwnd: HWND) {
         let mut ps = PAINTSTRUCT::default();
         let hdc = BeginPaint(hwnd, &mut ps);
+        // Fond déjà décoré (cadres, liens, QR) : simple recopie.
         let _ = BitBlt(hdc, 0, 0, self.w, self.h, Some(self.dib.dc), 0, 0, SRCCOPY);
 
-        // Cadres fins sur chaque ligne, bleu souligné pour les liens.
-        let gray = CreatePen(PS_SOLID, 1, COLORREF(0x00A0_A0A0));
-        let blue = CreatePen(PS_SOLID, 2, COLORREF(0x00E0_7A14));
-        let green = CreatePen(PS_SOLID, 3, COLORREF(0x0000_C800));
-        let hollow = GetStockObject(NULL_BRUSH);
-        let oldb = SelectObject(hdc, hollow);
-        for l in &self.lines {
-            if l.link {
-                SelectObject(hdc, blue.into());
-                let _ = MoveToEx(hdc, l.r.0, l.r.3, None);
-                let _ = LineTo(hdc, l.r.2, l.r.3);
-                let _ = Rectangle(hdc, l.r.0 - 1, l.r.1 - 1, l.r.2 + 1, l.r.3 + 1);
-            } else {
-                SelectObject(hdc, gray.into());
-                let _ = Rectangle(hdc, l.r.0 - 1, l.r.1 - 1, l.r.2 + 1, l.r.3 + 1);
-            }
-        }
-        SelectObject(hdc, green.into());
-        for q in &self.qrs {
-            let _ = Rectangle(hdc, q.r.0, q.r.1, q.r.2, q.r.3);
-        }
-
-        // Sélection en cours.
+        // Rectangle de sélection, seul élément redessiné pendant le glissement.
         if self.drag || self.menu {
             let sel = if self.menu { self.sel } else { norm(self.a, self.b) };
             let pen = CreatePen(PS_SOLID, 2, COLORREF(0x00FF_8000));
-            SelectObject(hdc, pen.into());
+            let oldp = SelectObject(hdc, pen.into());
+            let oldb = SelectObject(hdc, GetStockObject(NULL_BRUSH));
             let _ = Rectangle(hdc, sel.0, sel.1, sel.2, sel.3);
             SelectObject(hdc, oldb);
+            SelectObject(hdc, oldp);
             let _ = DeleteObject(pen.into());
-            SelectObject(hdc, hollow);
         }
-        SelectObject(hdc, oldb);
-        let _ = DeleteObject(gray.into());
-        let _ = DeleteObject(blue.into());
-        let _ = DeleteObject(green.into());
 
         // Barre d'actions.
         if self.menu {
@@ -528,6 +518,24 @@ impl Ov {
             SelectObject(hdc, font);
         }
 
+        // Message central quand il n'y a rien à lire.
+        if !self.hint.is_empty() {
+            let font = SelectObject(hdc, GetStockObject(DEFAULT_GUI_FONT));
+            SetBkMode(hdc, TRANSPARENT);
+            let wide: Vec<u16> = self.hint.encode_utf16().collect();
+            let mut sz = SIZE::default();
+            let _ = GetTextExtentPoint32W(hdc, &wide, &mut sz);
+            let tx = (self.w - sz.cx) / 2;
+            let ty = self.h / 2;
+            let bg = CreateSolidBrush(COLORREF(0x0022_2222));
+            let rc = RECT { left: tx - 16, top: ty - 12, right: tx + sz.cx + 16, bottom: ty + sz.cy + 12 };
+            FillRect(hdc, &rc, bg);
+            let _ = DeleteObject(bg.into());
+            SetTextColor(hdc, COLORREF(0x00FF_FFFF));
+            let _ = TextOutW(hdc, tx, ty, &wide);
+            SelectObject(hdc, font);
+        }
+
         // Confirmation brève.
         if self.flash.is_some() {
             let font = SelectObject(hdc, GetStockObject(DEFAULT_GUI_FONT));
@@ -540,6 +548,35 @@ impl Ov {
 
         let _ = EndPaint(hwnd, &ps);
     }
+}
+
+/// Grave une fois pour toutes les cadres des lignes, les soulignés bleus des
+/// liens et les cadres verts des QR dans l'image de fond.
+unsafe fn decorate(d: &Dib, lines: &[Line], qrs: &[Qr]) {
+    let gray = CreatePen(PS_SOLID, 1, COLORREF(0x00A0_A0A0));
+    let blue = CreatePen(PS_SOLID, 2, COLORREF(0x00E0_7A14));
+    let green = CreatePen(PS_SOLID, 3, COLORREF(0x0000_C800));
+    let oldb = SelectObject(d.dc, GetStockObject(NULL_BRUSH));
+    let oldp = SelectObject(d.dc, gray.into());
+    for l in lines {
+        if l.link {
+            SelectObject(d.dc, blue.into());
+            let _ = MoveToEx(d.dc, l.r.0, l.r.3, None);
+            let _ = LineTo(d.dc, l.r.2, l.r.3);
+        } else {
+            SelectObject(d.dc, gray.into());
+        }
+        let _ = Rectangle(d.dc, l.r.0 - 1, l.r.1 - 1, l.r.2 + 1, l.r.3 + 1);
+    }
+    SelectObject(d.dc, green.into());
+    for q in qrs {
+        let _ = Rectangle(d.dc, q.r.0, q.r.1, q.r.2, q.r.3);
+    }
+    SelectObject(d.dc, oldp);
+    SelectObject(d.dc, oldb);
+    let _ = DeleteObject(gray.into());
+    let _ = DeleteObject(blue.into());
+    let _ = DeleteObject(green.into());
 }
 
 unsafe fn open_url(hwnd: HWND, url: &str) {
@@ -707,5 +744,53 @@ mod tests {
     fn hors_selection() {
         let lines = vec![line((0, 0, 50, 20), "x")];
         assert_eq!(pick_text(&lines, (100, 100, 200, 200)), "");
+    }
+
+    #[test]
+    fn encodage_accents() {
+        // Le texte français doit être encodé octet par octet en UTF-8.
+        assert_eq!(enc("café"), "caf%C3%A9");
+        assert_eq!(enc("l'été"), "l%27%C3%A9t%C3%A9");
+        assert_eq!(target(Act::Google, "où ça"), "https://www.google.com/search?q=o%C3%B9%20%C3%A7a");
+    }
+
+    #[test]
+    fn mails_bords() {
+        assert!(is_mail("a@b.co"));
+        assert!(!is_mail("a@b.")); // finit par un point
+        assert!(!is_mail("@b.com")); // pas de partie locale
+        assert!(!is_mail("a@bcom")); // pas de point dans le domaine
+    }
+
+    #[test]
+    fn selection_inversee() {
+        // Glisser de bas-droite vers haut-gauche donne la même sélection.
+        assert_eq!(norm((100, 80), (10, 5)), (10, 5, 100, 80));
+    }
+
+    #[test]
+    fn trois_colonnes_ordre() {
+        let lines = vec![
+            line((300, 0, 400, 20), "c"),
+            line((0, 0, 100, 20), "a"),
+            line((150, 0, 250, 20), "b"),
+        ];
+        // Même ligne (même y), tri par x : a, b, c.
+        assert_eq!(pick_text(&lines, (-10, -10, 500, 50)), "a\nb\nc");
+    }
+
+    #[test]
+    fn clic_dans_cadre() {
+        let r = (10, 10, 50, 30);
+        assert!(inside(r, 10, 10));
+        assert!(inside(r, 49, 29));
+        assert!(!inside(r, 50, 30)); // bords exclusifs en bas-droite
+        assert!(!inside(r, 9, 20));
+    }
+
+    #[test]
+    fn ouvrir_garde_https() {
+        // Un lien déjà complet n'est pas modifié.
+        assert_eq!(target(Act::Open, "https://rust-lang.org/fr"), "https://rust-lang.org/fr");
     }
 }

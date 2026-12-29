@@ -1,5 +1,11 @@
 # Changements
 
+## Version 1.17.1
+1. Lecture de texte plus rapide: les cadres et soulignés sont dessinés une seule fois dans le fond, le glissement de sélection ne recalcule plus rien.
+2. Une copie inutile de tout l'écran en mémoire a été supprimée.
+3. Si rien n'est détecté, un message s'affiche au lieu de ne rien faire, et il explique quoi faire si l'OCR est indisponible (pack de langue Windows).
+4. Plus de tests automatiques sur la détection des liens, des mails et la sélection.
+
 ## Version 1.17.0
 1. Nouveau: lecture de texte à l'écran. Une touche (F9 par défaut, réglable dans Capture) fige l'écran et lit tout le texte avec le moteur OCR de Windows. Tu glisses sur le texte, une barre propose Copier, Google, YouTube, Ouvrir (si c'est un lien ou un mail) et Lire à voix haute.
 2. Les liens repérés à l'écran sont soulignés en bleu, un clic les ouvre. Les QR codes sont encadrés, un clic ouvre leur lien.
