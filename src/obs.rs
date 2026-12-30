@@ -47,6 +47,28 @@ pub struct VideoInfo {
     pub scale: c_int,
 }
 
+/// Début de `obs_source_info` (libobs/obs-source.h). OBS lit la taille donnée et met le reste à zéro.
+#[repr(C)]
+pub struct SourceInfo {
+    pub id: Str,
+    /// 0 : source d'entrée.
+    pub kind: c_int,
+    pub flags: u32,
+    pub get_name: unsafe extern "C" fn(Ptr) -> Str,
+    pub create: unsafe extern "C" fn(Ptr, Ptr) -> Ptr,
+    pub destroy: unsafe extern "C" fn(Ptr),
+    pub get_width: unsafe extern "C" fn(Ptr) -> u32,
+    pub get_height: unsafe extern "C" fn(Ptr) -> u32,
+    /// get_defaults, get_properties, update, activate, deactivate, show, hide, video_tick.
+    pub unused: [usize; 8],
+    pub video_render: unsafe extern "C" fn(Ptr, Ptr),
+}
+/// OBS_SOURCE_VIDEO | OBS_SOURCE_SRGB.
+pub const SOURCE_VIDEO_SRGB: u32 = 1 | 1 << 15;
+/// GS_BGRA et GS_DYNAMIC.
+pub const BGRA: c_int = 5;
+pub const DYNAMIC: u32 = 2;
+
 #[repr(C)]
 pub struct AudioInfo {
     pub rate: u32,
@@ -101,6 +123,14 @@ api! {
     obs_scene_release(Ptr);
     obs_scene_get_source(Ptr) -> Ptr;
     obs_scene_add(Ptr, Ptr) -> Ptr;
+    obs_sceneitem_set_pos(Ptr, *const [f32; 2]);
+    obs_register_source_s(*const SourceInfo, usize);
+    obs_source_draw(Ptr, c_int, c_int, u32, u32, bool);
+    obs_enter_graphics();
+    obs_leave_graphics();
+    gs_texture_create(u32, u32, c_int, u32, *const *const u8, u32) -> Ptr;
+    gs_texture_set_image(Ptr, *const u8, u32, bool);
+    gs_texture_destroy(Ptr);
     obs_sceneitem_set_bounds_type(Ptr, c_int);
     obs_sceneitem_set_bounds(Ptr, *const [f32; 2]);
     obs_video_encoder_create(Str, Str, Ptr, Ptr) -> Ptr;

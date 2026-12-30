@@ -20,6 +20,8 @@ use windows::Win32::Graphics::Direct2D::{ID2D1Bitmap, ID2D1HwndRenderTarget};
 
 pub const SIDE_W: f32 = 232.0;
 pub const TOP_H: f32 = 44.0;
+/// Place prise en haut à droite par réduire, agrandir et fermer.
+pub const WIN_W: f32 = 132.0;
 /// Durée d'un message dans la fenêtre, en ms.
 pub const NOTE_MS: u32 = 3600;
 pub(crate) const PAD: f32 = 28.0;
@@ -215,6 +217,8 @@ pub struct App {
     pub(crate) page_t0: Instant,
     /// Sens d'arrivée de la page : 1 par le bas, -1 par le haut.
     page_dir: f32,
+    /// Hauteur des notes de version, mesurée au dessin précédent.
+    scroll_h: f32,
     pub(crate) scroll: [Scroll; 12], // accueil, galerie, paramètres, à propos, collections, choix de collection, guide, liens, statistiques, apparence, réglages de la vidéo, vidéos
     pub ui: Ui,
     pub gfx: Option<Gfx>,
@@ -270,7 +274,7 @@ pub struct App {
     /// Téléchargement de libmpv au premier lancement du lecteur : octets faits et total.
     pub mpv_get: Option<(u64, u64)>,
     /// Vidéo à ouvrir une fois libmpv téléchargé.
-    pub mpv_pending: Option<PathBuf>,
+    pub mpv_pending: Option<(PathBuf, bool)>,
     pub uploads: HashMap<PathBuf, f32>,
     /// Envois qui attendent leur tour, et envois en cours.
     pub queue: std::collections::VecDeque<PathBuf>,
@@ -357,6 +361,7 @@ impl App {
             page: Page::Gallery,
             page_t0: Instant::now(),
             page_dir: 1.0,
+            scroll_h: 0.0,
             scroll: Default::default(),
             ui: Ui::default(),
             gfx: None,
@@ -532,8 +537,15 @@ impl App {
         let bin = self.view == View::Bin;
         let list: Vec<&Shot> = if bin { self.bin.iter().map(|b| &b.shot).collect() } else { self.shots.iter().collect() };
         // Nom, collections, date et favoris réunis : un mot suffit, plusieurs mots affinent.
+        // « Photo 3 » est le nom d'une image : on ne montre pas aussi toutes celles prises à 20 h 32.
+        let named = terms.len() > 1 && {
+            let all = fold(&self.search.text);
+            list.iter().any(|s| fold(&s.name).contains(all.trim()))
+        };
         self.hay = if terms.is_empty() {
             Vec::new()
+        } else if named {
+            list.iter().map(|s| fold(&s.name)).collect()
         } else {
             list.iter()
                 .enumerate()
@@ -1134,6 +1146,11 @@ impl App {
             if i == 5 && self.video.filming() {
                 let b = at(i);
                 p.circle((b.right() - 18.0, b.mid().1), 4.5, None, rgb(0xFF3B4E));
+            }
+            // Notes de version pas encore vues.
+            if i == 11 && self.cfg.notes_seen != env!("CARGO_PKG_VERSION") {
+                let b = at(i);
+                p.circle((b.right() - 9.0, b.y + 9.0), 3.5, None, accent());
             }
             if q.clicked {
                 match i {
@@ -2662,8 +2679,22 @@ impl App {
             self.cmds.push(Cmd::WatchMemory);
         }
 
-        let y = y + 150.0;
-        p.text("Raccourcis", r(x, y, 300.0, 30.0), 16.0, 600, Al::L, fg());
+        if self.cfg.notes_seen != env!("CARGO_PKG_VERSION") {
+            self.cfg.notes_seen = env!("CARGO_PKG_VERSION").into();
+            self.cmds.push(Cmd::Save);
+        }
+
+        // Dossier et mise à jour, toujours visibles. Le reste défile.
+        let y = y + 134.0;
+        if ui.button(p, id("dir"), r(x, y, 220.0, 40.0), Some(Ic::Folder), "Dossier des captures", Btn::Plain) {
+            self.cmds.push(Cmd::Reveal(self.cfg.dir.clone()));
+        }
+        let found = self.update != 0;
+        let label = if found { format!("Installer la version {}", crate::update::label(self.update)) } else { "Chercher une mise à jour".into() };
+        let kind = if found { Btn::Main } else { Btn::Plain };
+        if crate::update::enabled() && ui.button(p, id("maj"), r(x + 236.0, y, 250.0, 40.0), None, &label, kind) {
+            self.cmds.push(Cmd::Update(found));
+        }
         let hk = self.cfg.hotkey.label();
         let gk = self.cfg.gif_key.label();
         let rows = [
@@ -2680,42 +2711,54 @@ impl App {
             ("Suppr", "Mettre à la corbeille"),
             ("F5", "Actualiser"),
         ];
-        let b = r(x, y + 38.0, (a.w - 2.0 * PAD).min(560.0), rows.len() as f32 * 31.0 + 16.0);
-        p.fill(b, 14.0, card());
-        p.stroke(b, 14.0, 1.0, hair());
-        for (i, (k, t)) in rows.iter().enumerate() {
-            let ry = b.y + 8.0 + i as f32 * 31.0;
-            p.text(k, r(x + 20.0, ry, 170.0, 31.0), 13.5, 600, Al::L, fg());
-            p.text(t, r(x + 200.0, ry, b.w - 220.0, 31.0), 13.5, 400, Al::L, soft());
-        }
-        // Quoi de neuf : les notes de la version en cours, à droite des raccourcis.
-        let nx = b.right() + 20.0;
-        let nw = a.w - PAD - nx;
-        if nw > 240.0 {
-            let (ver, lignes) = crate::update::notes();
-            let nb = r(nx, y + 38.0, nw.min(420.0), b.h);
+        let w = a.w - 2.0 * PAD;
+        let view = r(a.x, y + 56.0, a.w, (a.h - y - 56.0).max(0.0));
+        // Côte à côte si la place le permet, sinon les nouveautés d'abord.
+        let two = w > 860.0;
+        let nw = if two { (w - 460.0 - 20.0).min(620.0) } else { w.min(760.0) };
+        let kw = if two { 460.0 } else { nw };
+        let kh = rows.len() as f32 * 31.0 + 58.0;
+        let nh = self.scroll_h;
+        let content = if two { nh.max(kh) } else { nh + 20.0 + kh } + 24.0;
+        let free = self.dialog.is_none() && self.menu.is_none();
+        ui.set_clip(Some(view));
+        p.clip(view, |p| {
+            let y0 = view.y + 4.0 - self.scroller(ui, p, 3, view, content, free);
+            // Quoi de neuf, version par version.
+            let nb = r(x, y0, nw, nh);
             p.fill(nb, 14.0, card());
             p.stroke(nb, 14.0, 1.0, hair());
-            p.text(&format!("Nouveautés · {ver}"), r(nb.x + 18.0, nb.y + 14.0, nb.w - 36.0, 24.0), 15.0, 700, Al::L, fg());
-            let mut ly = nb.y + 46.0;
-            for l in lignes.iter().take(8) {
-                if ly > nb.bottom() - 18.0 {
-                    break;
+            let mut ly = nb.y + 16.0;
+            for (i, (ver, lines)) in crate::update::notes().iter().take(6).enumerate() {
+                if i > 0 {
+                    p.fill(r(nb.x + 18.0, ly + 2.0, nb.w - 36.0, 1.0), 0.0, hair());
+                    ly += 16.0;
                 }
-                p.circle((nb.x + 22.0, ly + 8.0), 2.5, None, accent());
-                let h = p.para(l, nb.x + 32.0, ly, nb.w - 50.0, 12.8, soft());
-                ly += h.max(18.0) + 8.0;
+                let t = if i == 0 { format!("Nouveautés de la version {ver}") } else { format!("Version {ver}") };
+                p.text(&t, r(nb.x + 18.0, ly, nb.w - 36.0, 24.0), if i == 0 { 16.0 } else { 14.0 }, 700, Al::L, fg());
+                ly += 32.0;
+                for l in lines {
+                    p.circle((nb.x + 23.0, ly + 9.0), 2.5, None, accent());
+                    ly += p.para(l, nb.x + 36.0, ly, nb.w - 56.0, 13.0, soft()).max(18.0) + 8.0;
+                }
             }
-        }
-        if ui.button(p, id("dir"), r(x, b.bottom() + 20.0, 220.0, 40.0), Some(Ic::Folder), "Dossier des captures", Btn::Plain) {
-            self.cmds.push(Cmd::Reveal(self.cfg.dir.clone()));
-        }
-        let found = self.update != 0;
-        let label = if found { format!("Installer la version {}", crate::update::label(self.update)) } else { "Chercher une mise à jour".into() };
-        let kind = if found { Btn::Main } else { Btn::Plain };
-        if crate::update::enabled() && ui.button(p, id("maj"), r(x + 236.0, b.bottom() + 20.0, 250.0, 40.0), None, &label, kind) {
-            self.cmds.push(Cmd::Update(found));
-        }
+            let h = ly + 8.0 - nb.y;
+            if (h - self.scroll_h).abs() > 0.5 {
+                self.scroll_h = h;
+                ui.moving = true;
+            }
+
+            let b = if two { r(x + nw + 20.0, y0, kw, kh) } else { r(x, nb.bottom() + 20.0, kw, kh) };
+            p.fill(b, 14.0, card());
+            p.stroke(b, 14.0, 1.0, hair());
+            p.text("Raccourcis", r(b.x + 20.0, b.y + 14.0, 300.0, 26.0), 16.0, 700, Al::L, fg());
+            for (i, (k, t)) in rows.iter().enumerate() {
+                let ry = b.y + 48.0 + i as f32 * 31.0;
+                p.text(k, r(b.x + 20.0, ry, 130.0, 31.0), 13.5, 600, Al::L, fg());
+                p.text(t, r(b.x + 150.0, ry, b.w - 164.0, 31.0), 13.5, 400, Al::L, soft());
+            }
+        });
+        ui.set_clip(None);
     }
 
     // ---------------------------------------------------------------- clavier

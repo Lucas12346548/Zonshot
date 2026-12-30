@@ -34,6 +34,8 @@ pub struct Config {
     pub keyviz_corner: u8,
     /// Montrer aussi la souris.
     pub keyviz_mouse: bool,
+    /// Son quand un clip ou une vidéo est enregistré.
+    pub film_sound: bool,
     pub gif_fps: u32,
     /// Plus grand côté du GIF, 0 pour la taille réelle.
     pub gif_max: u32,
@@ -45,6 +47,8 @@ pub struct Config {
     pub anims: bool,
     /// La page de bienvenue a été vue.
     pub welcomed: bool,
+    /// Dernière version dont les notes ont été ouvertes.
+    pub notes_seen: String,
     /// Envoyer chaque nouvelle capture vers Google Drive.
     pub cloud_auto: bool,
     /// Envoyer chaque nouvelle capture vers OneDrive.
@@ -295,6 +299,7 @@ impl Default for Config {
             keyviz: 0,
             keyviz_corner: 3,
             keyviz_mouse: true,
+            film_sound: true,
             gif_fps: 15,
             gif_max: 800,
             theme: 0,
@@ -303,6 +308,7 @@ impl Default for Config {
             corners: 1,
             anims: true,
             welcomed: false,
+            notes_seen: String::new(),
             cloud_auto: false,
             cloud_auto_od: false,
             cloud_auto_db: false,
@@ -364,6 +370,7 @@ impl Config {
                 "keyviz" => c.keyviz = v.parse().ok().filter(|n| *n <= 10).unwrap_or(0),
                 "keyviz_corner" => c.keyviz_corner = v.parse().ok().filter(|n| *n <= 3).unwrap_or(3),
                 "keyviz_mouse" => c.keyviz_mouse = v != "0",
+                "film_sound" => c.film_sound = v != "0",
                 "gif_fps" => c.gif_fps = v.parse().ok().filter(|n| GIF_FPS.contains(n)).unwrap_or(15),
                 "gif_max" => c.gif_max = v.parse().ok().filter(|n| GIF_MAX.contains(n)).unwrap_or(800),
                 "theme" => c.theme = v.parse().ok().filter(|i| *i < look::THEMES.len()).unwrap_or(0),
@@ -372,6 +379,7 @@ impl Config {
                 "corners" => c.corners = v.parse().ok().filter(|i| *i < look::ROUND.len()).unwrap_or(1),
                 "anims" => c.anims = b,
                 "welcomed" => c.welcomed = b,
+                "notes_seen" => c.notes_seen = v.into(),
                 "cloud_auto" => c.cloud_auto = b,
                 "cloud_auto_od" => c.cloud_auto_od = b,
                 "cloud_auto_db" => c.cloud_auto_db = b,
@@ -402,13 +410,13 @@ impl Config {
     pub fn serialize(&self) -> String {
         let b = |x: bool| x as u8;
         format!(
-            "hotkey={},{}\ndim={}\nloupe={}\nguides={}\ndir={}\nautosave={}\nautocopy={}\nautostart={}\nstart_min={}\nclose_tray={}\nfallback={}\nlink_ok={}\nlist_view={}\nsort={}\nformat={}\nquality={}\nnotify={}\nhost={}\ngif_key={},{}\nread_key={},{}\nkeyviz={}\nkeyviz_corner={}\nkeyviz_mouse={}\ngif_fps={}\ngif_max={}\ntheme={}\naccent={}\ncustom={:06X}\ncorners={}\nanims={}\nwelcomed={}\ncloud_auto={}\ncloud_auto_od={}\ncloud_auto_db={}\ncloud_link_clip={}\n",
+            "hotkey={},{}\ndim={}\nloupe={}\nguides={}\ndir={}\nautosave={}\nautocopy={}\nautostart={}\nstart_min={}\nclose_tray={}\nfallback={}\nlink_ok={}\nlist_view={}\nsort={}\nformat={}\nquality={}\nnotify={}\nhost={}\ngif_key={},{}\nread_key={},{}\nkeyviz={}\nkeyviz_corner={}\nkeyviz_mouse={}\nfilm_sound={}\ngif_fps={}\ngif_max={}\ntheme={}\naccent={}\ncustom={:06X}\ncorners={}\nanims={}\nwelcomed={}\nnotes_seen={}\ncloud_auto={}\ncloud_auto_od={}\ncloud_auto_db={}\ncloud_link_clip={}\n",
             self.hotkey.mods, self.hotkey.vk, self.dim, b(self.loupe), b(self.guides), self.dir.display(),
             b(self.autosave), b(self.autocopy), b(self.autostart), b(self.start_min), b(self.close_tray),
             b(self.fallback), b(self.link_ok), b(self.list_view), self.sort as u8,
             self.format.ext(), self.quality, self.notify as u8, self.host,
-            self.gif_key.mods, self.gif_key.vk, self.read_key.mods, self.read_key.vk, self.keyviz, self.keyviz_corner, self.keyviz_mouse as u8, self.gif_fps, self.gif_max,
-            self.theme, self.accent, self.custom, self.corners, b(self.anims), b(self.welcomed), b(self.cloud_auto), b(self.cloud_auto_od), b(self.cloud_auto_db), b(self.cloud_link_clip)
+            self.gif_key.mods, self.gif_key.vk, self.read_key.mods, self.read_key.vk, self.keyviz, self.keyviz_corner, self.keyviz_mouse as u8, b(self.film_sound), self.gif_fps, self.gif_max,
+            self.theme, self.accent, self.custom, self.corners, b(self.anims), b(self.welcomed), self.notes_seen, b(self.cloud_auto), b(self.cloud_auto_od), b(self.cloud_auto_db), b(self.cloud_link_clip)
         ) + &self.video.write()
     }
 

@@ -46,6 +46,7 @@ fn consent() -> bool {
     unsafe { MessageBoxW(None, t, w!("Zonshot"), MB_YESNO | MB_ICONQUESTION) == IDYES }
 }
 
+/// Sans question : quand le bouton cliqué dit déjà ce qui va se passer.
 pub(crate) fn install() -> Result<(), String> {
     let zip = fetch().ok_or("Le téléchargement de ffmpeg a échoué. Vérifie ta connexion, puis réessaie.")?;
     let exe = extract(&zip, "bin/ffmpeg.exe")?;

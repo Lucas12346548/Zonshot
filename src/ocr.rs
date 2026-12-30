@@ -18,7 +18,7 @@ use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::Media::Speech::{ISpVoice, SpVoice, SPF_ASYNC, SPF_PURGEBEFORESPEAK};
 use windows::Win32::System::Com::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, ReleaseCapture, SetCapture};
 use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -28,6 +28,8 @@ struct Line {
     r: R,
     text: String,
     link: bool,
+    /// Les mots, de gauche à droite : la sélection s'arrête au mot près.
+    words: Vec<(R, String)>,
 }
 struct Qr {
     r: R,
@@ -231,25 +233,17 @@ unsafe fn ocr(px: &[u32], w: i32, h: i32) -> windows::core::Result<Vec<Line>> {
         if text.trim().is_empty() {
             continue;
         }
-        let mut r: Option<R> = None;
+        let mut words = Vec::new();
         for word in &line.Words()? {
             let b: FRect = word.BoundingRect()?;
-            let wr = (
-                b.X as i32,
-                b.Y as i32,
-                (b.X + b.Width) as i32,
-                (b.Y + b.Height) as i32,
-            );
-            r = Some(match r {
-                None => wr,
-                Some(c) => (c.0.min(wr.0), c.1.min(wr.1), c.2.max(wr.2), c.3.max(wr.3)),
-            });
+            words.push(((b.X as i32, b.Y as i32, (b.X + b.Width) as i32, (b.Y + b.Height) as i32), word.Text()?.to_string()));
         }
-        if let Some(r) = r {
+        if let Some(r) = words.iter().map(|w| w.0).reduce(join) {
             let link = is_url(&text) || is_mail(&text);
-            out.push(Line { r, text, link });
+            out.push(Line { r, text, link, words });
         }
     }
+    reading_order(&mut out);
     Ok(out)
 }
 
@@ -315,53 +309,61 @@ fn enc(s: &str) -> String {
     o
 }
 
-fn norm(a: (i32, i32), b: (i32, i32)) -> R {
-    (a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1))
-}
-
 fn inside(r: R, x: i32, y: i32) -> bool {
     x >= r.0 && x < r.2 && y >= r.1 && y < r.3
 }
 
-/// Index de la ligne la plus proche d'un point : celle qui le contient, sinon
-/// la plus proche par distance au rectangle.
-fn line_at(lines: &[Line], x: i32, y: i32) -> Option<usize> {
-    if let Some(i) = lines.iter().position(|l| inside(l.r, x, y)) {
-        return Some(i);
+fn join(a: R, b: R) -> R {
+    (a.0.min(b.0), a.1.min(b.1), a.2.max(b.2), a.3.max(b.3))
+}
+
+/// Windows ne rend pas toujours les lignes dans l'ordre. On les range de haut
+/// en bas, puis de gauche à droite pour celles qui sont à la même hauteur.
+fn reading_order(v: &mut Vec<Line>) {
+    let mid = |l: &Line| (l.r.1 + l.r.3) / 2;
+    v.sort_by_key(mid);
+    let mut i = 0;
+    while i < v.len() {
+        let (y, half) = (mid(&v[i]), (v[i].r.3 - v[i].r.1) / 2);
+        let n = v[i..].iter().take_while(|l| mid(l) - y <= half).count().max(1);
+        v[i..i + n].sort_by_key(|l| l.r.0);
+        i += n;
     }
-    let dist = |r: R| {
-        let dx = (r.0 - x).max(0).max(x - r.2) as i64;
-        let dy = (r.1 - y).max(0).max(y - r.3) as i64;
-        dx * dx + dy * dy
+}
+
+/// Le rectangle le plus proche d'un point. La hauteur compte plus que la largeur :
+/// lâcher loin à droite d'une ligne prend cette ligne, pas un texte plus bas.
+fn nearest<'a>(rs: impl Iterator<Item = &'a R>, x: i32, y: i32) -> Option<usize> {
+    let d = |r: &R| {
+        let dx = (r.0 - x).max(x - r.2).max(0) as i64;
+        let dy = (r.1 - y).max(y - r.3).max(0) as i64;
+        dx + dy * 8
     };
-    (0..lines.len()).min_by_key(|&i| dist(lines[i].r))
+    rs.enumerate().min_by_key(|(_, r)| d(r)).map(|(i, _)| i)
 }
 
-/// Les lignes sélectionnées, de l'ancre `a` au point `b`, en ordre de lecture.
-/// Les lignes sont déjà triées, donc l'intervalle d'indices suffit. Comme pour
-/// une sélection de texte, tout ce qui est entre les deux bouts est pris.
-fn sel_range(lines: &[Line], a: (i32, i32), b: (i32, i32)) -> Option<(usize, usize)> {
-    let i = line_at(lines, a.0, a.1)?;
-    let j = line_at(lines, b.0, b.1)?;
-    Some((i.min(j), i.max(j)))
-}
-
-/// Le texte des lignes sélectionnées, dans l'ordre.
-fn pick_text(lines: &[Line], a: (i32, i32), b: (i32, i32)) -> String {
-    match sel_range(lines, a, b) {
-        Some((s, e)) => lines[s..=e].iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n"),
-        None => String::new(),
-    }
-}
-
-/// Le cadre qui entoure les lignes sélectionnées, pour poser la barre d'actions.
-fn sel_bounds(lines: &[Line], a: (i32, i32), b: (i32, i32)) -> Option<R> {
-    let (s, e) = sel_range(lines, a, b)?;
-    let mut r = lines[s].r;
-    for l in &lines[s..=e] {
-        r = (r.0.min(l.r.0), r.1.min(l.r.1), r.2.max(l.r.2), r.3.max(l.r.3));
-    }
-    Some(r)
+/// Ce que prend la sélection entre `a` et `b`, comme dans un texte : du mot
+/// sous le premier point au mot sous le deuxième, ligne par ligne. Les lignes
+/// d'une autre colonne (un menu à côté, par exemple) ne sont pas prises.
+fn selection(lines: &[Line], a: (i32, i32), b: (i32, i32)) -> Vec<(R, String)> {
+    let at = |p: (i32, i32)| {
+        let l = nearest(lines.iter().map(|l| &l.r), p.0, p.1)?;
+        Some((l, nearest(lines[l].words.iter().map(|w| &w.0), p.0, p.1)?))
+    };
+    let (Some(p), Some(q)) = (at(a), at(b)) else { return Vec::new() };
+    let (s, e) = (p.min(q), p.max(q));
+    let span = join(lines[s.0].r, lines[e.0].r);
+    (s.0..=e.0)
+        .filter(|&i| i == s.0 || i == e.0 || lines[i].r.0 < span.2 && span.0 < lines[i].r.2)
+        .filter_map(|i| {
+            let w = &lines[i].words;
+            let from = if i == s.0 { s.1 } else { 0 };
+            let to = if i == e.0 { e.1 } else { w.len() - 1 };
+            let w = &w[from..=to];
+            let text = w.iter().map(|w| w.1.as_str()).collect::<Vec<_>>().join(" ");
+            Some((w.iter().map(|w| w.0).reduce(join)?, text))
+        })
+        .collect()
 }
 
 /// La cible web d'une action sur un texte.
@@ -396,8 +398,9 @@ fn lo(lp: LPARAM) -> (i32, i32) {
 impl Ov {
     /// Prépare la barre d'actions sous la sélection (ou au-dessus si pas de place).
     unsafe fn build_menu(&mut self, hwnd: HWND) {
-        self.text = pick_text(&self.lines, self.a, self.b);
-        let sel = sel_bounds(&self.lines, self.a, self.b).unwrap_or_else(|| norm(self.a, self.b));
+        let took = selection(&self.lines, self.a, self.b);
+        self.text = took.iter().map(|t| t.1.as_str()).collect::<Vec<_>>().join("\n");
+        let sel = took.iter().map(|t| t.0).reduce(join).unwrap_or_default();
         if self.text.trim().is_empty() {
             self.menu = false;
             let _ = InvalidateRect(Some(hwnd), None, true);
@@ -512,14 +515,15 @@ impl Ov {
         // Surlignage de la sélection : chaque ligne prise, de l'ancre au point
         // courant, en bleu translucide. Comme quand on sélectionne du texte.
         if self.drag || self.menu {
-            if let Some((s, e)) = sel_range(&self.lines, self.a, self.b) {
+            let took = selection(&self.lines, self.a, self.b);
+            if !took.is_empty() {
                 let src = CreateCompatibleDC(Some(hdc));
                 let bmp = CreateCompatibleBitmap(hdc, 1, 1);
                 let old = SelectObject(src, bmp.into());
                 SetPixel(src, 0, 0, COLORREF(0x00E0_8A3A)); // bleu sélection (BGR)
                 let bf = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 104, AlphaFormat: 0 };
-                for l in &self.lines[s..=e] {
-                    let _ = AlphaBlend(hdc, l.r.0 - 2, l.r.1 - 1, (l.r.2 - l.r.0) + 4, (l.r.3 - l.r.1) + 2, src, 0, 0, 1, 1, bf);
+                for (r, _) in &took {
+                    let _ = AlphaBlend(hdc, r.0 - 2, r.1 - 1, (r.2 - r.0) + 4, (r.3 - r.1) + 2, src, 0, 0, 1, 1, bf);
                 }
                 SelectObject(src, old);
                 let _ = DeleteObject(bmp.into());
@@ -696,6 +700,18 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                 let _ = DestroyWindow(h);
                 LRESULT(0)
             }
+            // Ctrl + C copie la sélection, Ctrl + A prend tout le texte.
+            WM_KEYDOWN if GetKeyState(0x11) < 0 && matches!(wp.0, 0x41 | 0x43) => {
+                if let Some(o) = ovptr(h).as_mut() {
+                    if wp.0 == 0x41 {
+                        (o.a, o.b) = ((0, 0), (o.w, o.h));
+                        o.build_menu(h);
+                    } else if o.menu {
+                        o.do_act(0, h);
+                    }
+                }
+                LRESULT(0)
+            }
             WM_KEYDOWN if wp.0 as u32 == 0x1B => {
                 if let Some(o) = ovptr(h).as_mut() {
                     if o.menu {
@@ -730,42 +746,54 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
 mod tests {
     use super::*;
 
+    /// Une ligne dont les mots se partagent la largeur.
     fn line(r: R, t: &str) -> Line {
-        Line { r, text: t.into(), link: is_url(t) || is_mail(t) }
+        let n = t.split(' ').count() as i32;
+        let w = (r.2 - r.0) / n;
+        let words = t.split(' ').enumerate().map(|(i, m)| ((r.0 + i as i32 * w, r.1, r.0 + (i as i32 + 1) * w - 4, r.3), m.to_string())).collect();
+        Line { r, text: t.into(), link: is_url(t) || is_mail(t), words }
     }
 
-    // Trois lignes empilées, déjà en ordre de lecture.
-    fn trois() -> Vec<Line> {
-        vec![
-            line((10, 10, 110, 30), "première"),
-            line((10, 40, 110, 60), "deuxième"),
-            line((10, 70, 110, 90), "troisième"),
-        ]
+    fn pick(l: &[Line], a: (i32, i32), b: (i32, i32)) -> String {
+        selection(l, a, b).into_iter().map(|t| t.1).collect::<Vec<_>>().join("\n")
     }
 
-    #[test]
-    fn selection_suit_le_texte() {
-        let l = trois();
-        // De la 1re ligne à la 3e : tout est pris, dans l'ordre.
-        assert_eq!(pick_text(&l, (50, 20), (50, 80)), "première\ndeuxième\ntroisième");
-        // Même sélection à l'envers (bas vers haut) : même résultat.
-        assert_eq!(pick_text(&l, (50, 80), (50, 20)), "première\ndeuxième\ntroisième");
-        // Deux premières lignes seulement.
-        assert_eq!(pick_text(&l, (50, 15), (50, 45)), "première\ndeuxième");
-    }
-
-    #[test]
-    fn point_hors_ligne_prend_la_plus_proche() {
-        let l = trois();
-        // Un point loin au-dessus choisit quand même la ligne la plus proche.
-        assert_eq!(line_at(&l, 50, -100), Some(0));
-        assert_eq!(line_at(&l, 50, 1000), Some(2));
+    // Deux lignes de texte et un menu à gauche, données dans le désordre.
+    fn page() -> Vec<Line> {
+        let mut v = vec![
+            line((200, 70, 500, 90), "la fin ici"),
+            line((200, 10, 500, 30), "un deux trois"),
+            line((10, 41, 90, 61), "Menu"),
+            line((200, 40, 500, 60), "quatre cinq six"),
+        ];
+        reading_order(&mut v);
+        v
     }
 
     #[test]
-    fn cadre_de_la_selection() {
-        let l = trois();
-        assert_eq!(sel_bounds(&l, (50, 20), (50, 80)), Some((10, 10, 110, 90)));
+    fn selection_au_mot_pres() {
+        let l = page();
+        // Un seul mot, puis deux, puis d'un bout à l'autre sur trois lignes.
+        assert_eq!(pick(&l, (320, 20), (340, 20)), "deux");
+        assert_eq!(pick(&l, (320, 20), (480, 20)), "deux trois");
+        assert_eq!(pick(&l, (320, 20), (220, 80)), "deux trois\nquatre cinq six\nla");
+        // À l'envers : pareil.
+        assert_eq!(pick(&l, (220, 80), (320, 20)), "deux trois\nquatre cinq six\nla");
+    }
+
+    #[test]
+    fn ordre_de_lecture() {
+        let v: Vec<_> = page().into_iter().map(|l| l.text).collect();
+        assert_eq!(v, ["un deux trois", "Menu", "quatre cinq six", "la fin ici"]);
+        assert!(selection(&[], (0, 0), (9, 9)).is_empty());
+    }
+
+    #[test]
+    fn surlignage_partiel() {
+        // La première ligne commence au mot choisi, pas au bord.
+        let s = selection(&page(), (320, 20), (220, 80));
+        assert_eq!(s[0].0 .0, 300);
+        assert_eq!(s[1].0 .0, 200);
     }
 
     #[test]
@@ -810,23 +838,11 @@ mod tests {
     }
 
     #[test]
-    fn selection_inversee() {
-        // Glisser de bas-droite vers haut-gauche donne la même sélection.
-        assert_eq!(norm((100, 80), (10, 5)), (10, 5, 100, 80));
-    }
-
-    #[test]
-    fn trois_colonnes_ordre() {
-        // Comme en vrai, les lignes arrivent triées en ordre de lecture (par y
-        // puis x). Sur la même rangée : a, b, c.
-        let mut lines = vec![
-            line((300, 0, 400, 20), "c"),
-            line((0, 0, 100, 20), "a"),
-            line((150, 0, 250, 20), "b"),
-        ];
-        lines.sort_by_key(|l| (l.r.1, l.r.0));
-        // Du bout gauche au bout droit : tout est pris, dans l'ordre.
-        assert_eq!(pick_text(&lines, (10, 10), (350, 10)), "a\nb\nc");
+    fn lacher_loin_a_droite_reste_sur_la_ligne() {
+        let r = [(40, 200, 540, 235), (40, 250, 420, 285), (690, 610, 880, 640)];
+        assert_eq!(nearest(r.iter(), 990, 275), Some(1));
+        assert_eq!(nearest(r.iter(), 990, 215), Some(0));
+        assert_eq!(nearest(r.iter(), 700, 600), Some(2));
     }
 
     #[test]

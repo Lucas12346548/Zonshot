@@ -154,8 +154,8 @@ mod tests {
         if std::env::var("GITHUB_ACTIONS").is_err() {
             return;
         }
-        use windows::core::PCWSTR;
-        use windows::Win32::Foundation::HWND;
+        use windows::core::{Interface, PCWSTR};
+        use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
         use windows::Win32::System::Com::*;
         use windows::Win32::UI::Shell::Common::ITEMIDLIST;
         use windows::Win32::UI::Shell::*;
@@ -183,12 +183,22 @@ mod tests {
             const CMF_NORMAL: u32 = 0;
             let _ = menu.QueryContextMenu(hmenu, 0, 1, 0x7FFF, CMF_NORMAL);
 
-            let mut found = false;
+            let (mut found, mut formats) = (false, Vec::new());
             for i in 0..GetMenuItemCount(Some(hmenu)) {
                 let mut buf = [0u16; 260];
                 let len = GetMenuStringW(hmenu, i as u32, Some(&mut buf), MF_BYPOSITION);
                 if len > 0 && String::from_utf16_lossy(&buf[..len as usize]).to_lowercase().contains("zonshot") {
                     found = true;
+                    // Le sous-menu se remplit à l'ouverture, comme sous la souris.
+                    let sub = GetSubMenu(hmenu, i);
+                    if let Ok(m2) = menu.cast::<IContextMenu2>() {
+                        let _ = m2.HandleMenuMsg(WM_INITMENUPOPUP, WPARAM(sub.0 as usize), LPARAM(i as isize));
+                    }
+                    for j in 0..GetMenuItemCount(Some(sub)) {
+                        let mut b = [0u16; 64];
+                        let n = GetMenuStringW(sub, j as u32, Some(&mut b), MF_BYPOSITION);
+                        formats.push(String::from_utf16_lossy(&b[..n.max(0) as usize]));
+                    }
                     break;
                 }
             }
@@ -197,6 +207,7 @@ mod tests {
             let _ = super::uninstall();
             let _ = std::fs::remove_dir_all(&d);
             assert!(found, "l'entrée Zonshot n'apparait pas dans le menu du shell");
+            assert_eq!(formats, ["PNG", "JPG", "WEBP", "BMP", "GIF"], "contenu du sous-menu");
         }
     }
 }

@@ -142,7 +142,7 @@ pub(crate) fn duration(p: &Path) -> Option<u32> {
                 f.read_exact(&mut b).ok()?;
                 let n = |i: usize| u32::from_be_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]) as u64;
                 let (scale, time) = if b[0] == 1 { (n(20), n(24) << 32 | n(28)) } else { (n(12), n(16)) };
-                return time.checked_div(scale).map(|s| s as u32);
+                return (time + scale / 2).checked_div(scale).map(|s| s as u32);
             }
             _ => at += size,
         }
@@ -377,7 +377,7 @@ impl App {
         let rows = (list.len() as f32 / cols).ceil();
         // Le bandeau d'enregistrement n'apparaît que sur l'onglet Clips ; l'onglet Vidéos garde une ligne pour les boutons.
         let top = if clips { 168.0 } else { 46.0 };
-        let content = top + if list.is_empty() { 220.0 } else { 40.0 + rows * (ch + 16.0) } + 10.0;
+        let content = top + if list.is_empty() { 256.0 } else { 40.0 + rows * (ch + 16.0) } + 10.0;
         let free = self.dialog.is_none() && self.menu.is_none();
         ui.set_clip(Some(view));
         p.clip(view, |p| {
@@ -388,7 +388,7 @@ impl App {
             }
             let y = y0 + top;
             if list.is_empty() {
-                let b = r(x, y, w, 190.0);
+                let b = r(x, y + 36.0, w, 190.0);
                 p.fill(b, 16.0, card());
                 p.stroke(b, 16.0, 1.0, hair());
                 p.icon(Ic::Film, (b.mid().0, b.y + 58.0), 34.0, soft());
@@ -401,7 +401,7 @@ impl App {
                     p.text("Choisis le dossier de tes vidéos avec le bouton à droite.", r(b.x, b.y + 113.0, b.w, 24.0), 13.5, 400, Al::M, soft());
                 }
                 // Le bouton de dossier reste visible même sans vidéo.
-                self.videos_folder_button(ui, p, r(x, y - 42.0, w, 34.0), clips);
+                self.videos_folder_button(ui, p, r(x, y - 8.0, w, 34.0), clips);
                 return;
             }
             let n = list.len();
@@ -571,7 +571,7 @@ impl App {
                 }
             });
             match act {
-                Some(0) => self.open_studio(c.shot.path.clone(), c.secs as f64),
+                Some(0) => self.cmds.push(Cmd::Montage(c.shot.path.clone())),
                 Some(1) => self.link_action(c.shot.path.clone()),
                 Some(2) => self.video_do(Do::CopyFile(c.shot.path.clone())),
                 Some(3) => self.cmds.push(Cmd::Reveal(c.shot.path.clone())),
@@ -673,7 +673,7 @@ impl App {
             ("Écran", 2.0 * RH),
             ("Son", (2.0 + v.desk as u8 as f32 + 3.0 * v.mic as u8 as f32 + (v.mic && v.desk) as u8 as f32) * RH),
             ("Replay", if v.replay { 3.0 * RH } else { RH }),
-            ("Raccourcis et dossier", 3.0 * RH),
+            ("Raccourcis et dossier", 4.0 * RH),
             ("Moteur", (2.0 + bad as u8 as f32) * RH),
             ("Visualiseur de frappe", 3.0 * RH),
         ];
@@ -886,6 +886,14 @@ impl App {
             if ui.button(p, id("v-open"), r(rx - 222.0, y + 14.0, 102.0, 38.0), None, "Ouvrir", Btn::Plain) {
                 self.cmds.push(Cmd::Reveal(v.dir.clone()));
             }
+            row(p, y + RH, false, "Son de confirmation", "Quand un clip ou une vidéo est enregistré.", 44.0, soft());
+            if ui.toggle(p, id("v-ding"), rx - 44.0, y + RH + 21.0, self.cfg.film_sound) {
+                self.cfg.film_sound ^= true;
+                if self.cfg.film_sound {
+                    crate::son::play(true);
+                }
+                save = true;
+            }
 
             // Moteur
             let mut g = open(p, 5);
@@ -929,13 +937,13 @@ impl App {
             let bw = 180.0;
             let kv = self.cfg.keyviz as usize;
             let lay = if kv == 0 { "Désactivé".to_string() } else { crate::keyviz::LAYOUTS[(kv - 1).min(9)].0.to_string() };
-            row(p, g, true, "Visualiseur de frappe", "Un clavier et une souris dans un coin du clip, les touches s'allument quand tu les presses. Clique pour choisir la disposition.", bw, soft());
+            row(p, g, true, "Visualiseur de frappe", "Dans les clips et les vidéos seulement, rien à l'écran. Clique pour choisir la disposition.", bw, soft());
             if ui.button(p, id("kv"), r(rx - bw, g + 14.0, bw, 38.0), None, &lay, Btn::Plain) {
                 self.cfg.keyviz = ((self.cfg.keyviz as usize + 1) % 11) as u8;
                 save = true;
             }
             let corners = ["Haut gauche", "Haut droite", "Bas gauche", "Bas droite"];
-            row(p, g + RH, false, "Coin de l'écran", "Où poser l'affichage dans la zone filmée.", bw, soft());
+            row(p, g + RH, false, "Coin de l'écran", "Où le poser dans la vidéo.", bw, soft());
             if ui.button(p, id("kvc"), r(rx - bw, g + RH + 14.0, bw, 38.0), None, corners[(self.cfg.keyviz_corner as usize).min(3)], Btn::Plain) {
                 self.cfg.keyviz_corner = (self.cfg.keyviz_corner + 1) % 4;
                 save = true;
@@ -966,7 +974,7 @@ mod tests {
         let file = [bx(b"ftyp", vec![0; 16]), bx(b"mdat", vec![7; 5000]), bx(b"moov", [bx(b"udta", vec![1; 9]), bx(b"mvhd", m)].concat())].concat();
         let p = std::env::temp_dir().join(format!("zclip{}.mp4", std::process::id()));
         std::fs::write(&p, &file).unwrap();
-        assert_eq!(duration(&p), Some(95));
+        assert_eq!(duration(&p), Some(96)); // 95,5 s, arrondi
         // Coupé au milieu : pas de durée, et pas de boucle.
         std::fs::write(&p, &file[..3000]).unwrap();
         assert_eq!(duration(&p), None);

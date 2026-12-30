@@ -1147,7 +1147,6 @@ pub fn private_bytes() -> usize {
 #[cfg(test)]
 mod leak {
     use super::*;
-    use windows::Win32::Graphics::Gdi::*;
     use windows::Win32::System::ProcessStatus::*;
 
     fn private() -> usize {

@@ -98,6 +98,8 @@ struct State {
 }
 
 enum Drag {
+    /// Bouton tenu sans rien à tirer : un appui ne compte qu'une fois.
+    Hold,
     New,
     Pan(Pt, Pt),
     Move(Pt, Arc<Op>, bool),
@@ -1119,6 +1121,7 @@ impl App {
         } else if q.down && e.drag.is_none() {
             let was_typing = e.typing.is_some();
             e.commit_text();
+            e.drag = Some(Drag::Hold);
             if e.tool == Tool::Crop {
                 if let Some(c) = e.crop_edit {
                     if let Some(g) = Self::crop_grip(c, m, tol * 1.5) {
@@ -1191,6 +1194,7 @@ impl App {
 
         let up = !q.down && !grab;
         match e.drag.take() {
+            Some(Drag::Hold) if !up => e.drag = Some(Drag::Hold),
             Some(Drag::Pan(from, pan)) if !up => {
                 e.pan = (pan.0 + ui.mouse.0 - from.0, pan.1 + ui.mouse.1 - from.1);
                 e.drag = Some(Drag::Pan(from, pan));

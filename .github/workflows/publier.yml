@@ -80,6 +80,20 @@ jobs:
           path: moteur/libmpv-2.dll
           if-no-files-found: error
 
+  tests:
+    # Tous les tests du code, sur un vrai Windows : vrai ffmpeg, vrai menu clic droit, vraies touches.
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tests
+        shell: bash
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal --target x86_64-pc-windows-msvc --no-self-update
+          rustup default 1.97.0
+          # Un seul fil : le clavier, le registre et le presse-papiers sont communs à tous les tests.
+          cargo test --locked -p zonshot --target x86_64-pc-windows-msvc -- --test-threads=1 --nocapture
+
   essai:
     needs: compiler
     permissions:
@@ -106,8 +120,43 @@ jobs:
         shell: pwsh
         run: ./essais/video.ps1
 
+  tout:
+    # Chaque page et chaque fonction, à la souris et au clavier.
+    needs: compiler
+    permissions:
+      contents: read
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: zonshot
+          path: sortie
+      - name: Essayer toutes les fonctions
+        shell: pwsh
+        run: ./essais/tout.ps1
+
+  monteur:
+    needs: compiler
+    permissions:
+      contents: read
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: zonshot
+          path: sortie
+      - name: Monter une vidéo à la souris
+        shell: pwsh
+        run: ./essais/monteur.ps1
+
   publier:
-    needs: [compiler, essai, libmpv]
+    needs: [compiler, tests, essai, tout, monteur, libmpv]
+    # Une branche d'essai se teste, mais ne se publie jamais.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4

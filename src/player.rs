@@ -16,7 +16,12 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 
 enum Cmd {
     Toggle,
+    Pause(bool),
+    /// Remplit la fenêtre en rognant les bords, comme l'export recadré.
+    Fill(bool),
     Seek(f64),
+    /// Adresse mpv et temps de départ.
+    Load(String, f64),
     Volume(f32),
     Mute(bool),
     Speed(f64),
@@ -112,6 +117,15 @@ impl Player {
     pub fn toggle(&self) {
         let _ = self.tx.send(Cmd::Toggle);
     }
+    pub fn pause(&self, on: bool) {
+        let _ = self.tx.send(Cmd::Pause(on));
+    }
+    pub fn fill(&self, on: bool) {
+        let _ = self.tx.send(Cmd::Fill(on));
+    }
+    pub fn load(&self, url: String, at: f64) {
+        let _ = self.tx.send(Cmd::Load(url, at.max(0.0)));
+    }
     pub fn seek(&self, secs: f64) {
         let _ = self.tx.send(Cmd::Seek(secs.max(0.0)));
     }
@@ -174,6 +188,17 @@ fn run(child: isize, path: PathBuf, shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd
             match cmd {
                 Cmd::Quit => quit = true,
                 Cmd::Toggle => mpv.pause(!mpv.paused()),
+                Cmd::Pause(on) => mpv.pause(on),
+                Cmd::Fill(on) => mpv.fill(on),
+                Cmd::Load(url, s) => {
+                    mpv.load_at(&url, s);
+                    seek_to = Some(s);
+                    seek_age = 0;
+                    if let Ok(mut sh) = shared.lock() {
+                        sh.pos = s;
+                        sh.ended = false;
+                    }
+                }
                 Cmd::Seek(s) => {
                     mpv.seek(s);
                     seek_to = Some(s);

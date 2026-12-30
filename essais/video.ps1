@@ -97,6 +97,29 @@ function Web($f) {
     if ($md5[0] -ne $md5[1] -or $md5[0] -notmatch '^MD5=') { throw "contenu différent : $md5" }
     "prête pour le web : $($f.Name)"
 }
+# Points du bleu des touches allumées, dans le coin bas droit. L'image peut être réduite par rapport à l'écran.
+function Bleus($bmp) {
+    $n = 0; $w = $bmp.Width; $h = $bmp.Height
+    for ($y = [int]($h * 0.6); $y -lt $h; $y++) { for ($x = [int]($w * 0.6); $x -lt $w; $x++) {
+        $c = $bmp.GetPixel($x, $y)
+        if ([math]::Abs($c.R - 60) -lt 30 -and [math]::Abs($c.G - 120) -lt 30 -and $c.B -gt 215) { $n++ }
+    } }
+    $n
+}
+function Ecran {
+    $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+    $m = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+    [System.Drawing.Graphics]::FromImage($m).CopyFromScreen(0, 0, 0, 0, $m.Size); $m
+}
+function Visualiseur($f, $quoi, $a) {
+    $o = Join-Path $PWD 'touches.png'; Remove-Item $o -ErrorAction SilentlyContinue
+    & $ff -v error -y -ss $a -i $f.FullName -frames:v 1 $o
+    $i = [System.Drawing.Bitmap]::FromFile($o); $v = Bleus $i; $i.Dispose()
+    "MES $quoi : $v points bleus dans la vidéo, $script:vu à l'écran"
+    if ($Images) { Envoyer $o "touches-$quoi" 900 }
+    if ($v -lt 100) { Journal; throw "$quoi : le visualiseur n'est pas dans la vidéo" }
+    if ($script:vu -gt $v / 4) { throw "$quoi : le visualiseur se voit à l'écran" }
+}
 # Un son continu, pour vérifier que le son du PC est enregistré.
 $hz = 44100; $n = $hz * 2; $ms = New-Object IO.MemoryStream; $bw = New-Object IO.BinaryWriter $ms
 $bw.Write([Text.Encoding]::ASCII.GetBytes('RIFF')); $bw.Write([int](36 + $n * 2)); $bw.Write([Text.Encoding]::ASCII.GetBytes('WAVEfmt ')); $bw.Write([int]16); $bw.Write([int16]1); $bw.Write([int16]1); $bw.Write([int]$hz); $bw.Write([int]($hz * 2)); $bw.Write([int16]2); $bw.Write([int16]16); $bw.Write([Text.Encoding]::ASCII.GetBytes('data')); $bw.Write([int]($n * 2))
@@ -105,7 +128,7 @@ $ms.Position = 0; $bip = New-Object System.Media.SoundPlayer $ms
 try { $bip.PlayLooping(); 'Son de test : joué' } catch { "Son de test : $($_.Exception.Message)" }
 
 '=== 1. Installer le moteur depuis la fenêtre'
-Regler ''
+Regler "keyviz=2`nkeyviz_corner=3`nkeyviz_mouse=1"
 Lancer
 $h = [W.U]::FindWindowW('ZonshotUi', [NullString]::Value); [void][W.U]::MoveWindow($h, 0, 0, 1020, 720, $true); [void][W.U]::SetForegroundWindow($h); Start-Sleep 1
 Clic 80 316; Start-Sleep 2; Photo '1-installer'
@@ -115,11 +138,16 @@ Start-Sleep 3; Photo '2-pret'
 
 '=== 2. Enregistrer avec le raccourci'
 Touche 0x78; Attendre 'départ' 25 { Moteur }
-Start-Sleep 7; Photo '3-film'; Mesure 'enregistrement Léger'
+Start-Sleep 3
+# Touches W et Maj tenues : elles s'allument dans la vidéo, et rien ne paraît à l'écran.
+[W.U]::keybd_event(0x57, 0x11, 0, [UIntPtr]::Zero); [W.U]::keybd_event(0x10, 0x2A, 0, [UIntPtr]::Zero); Start-Sleep 2
+$m = Ecran; $vu = Bleus $m; $m.Dispose(); Photo '3-film'
+Start-Sleep 2; [W.U]::keybd_event(0x57, 0x11, 2, [UIntPtr]::Zero); [W.U]::keybd_event(0x10, 0x2A, 2, [UIntPtr]::Zero)
+Mesure 'enregistrement Léger'
 Touche 0x78; Attendre 'fermeture du moteur' 15 { -not (Moteur) }
 Start-Sleep 2; Photo '4-fini'
 $f = Dernier 'Zonshot_2*.mp4'; if (-not $f) { Journal; throw 'aucune vidéo' }
-Lire $f | Format-List | Out-String; Image $f '5-image-video' 3; Web $f
+Lire $f | Format-List | Out-String; Visualiseur $f 'film' 5; Web $f
 Journal
 Quitter
 

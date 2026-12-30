@@ -63,6 +63,8 @@ pub enum Cur {
     Text,
     Cross,
     Move,
+    /// Tirer un bord à gauche ou à droite.
+    Side,
 }
 
 impl Ui {

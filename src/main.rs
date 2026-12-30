@@ -19,6 +19,7 @@ mod convert;
 mod monteur;
 mod ffmpeg;
 mod shellmenu;
+mod son;
 mod studio;
 mod drive;
 mod onedrive;
@@ -124,7 +125,7 @@ use std::cell::RefCell;
 use std::path::PathBuf;
 use store::Link;
 use sys::Hotkey;
-use toast::{Act, Kind, Toast, Toasts};
+use toast::{Act, Film, Kind, Toast, Toasts};
 use windows::core::w;
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Direct2D::Common::D2D_SIZE_U;
@@ -189,7 +190,9 @@ fn toast(t: Toast) {
             // Une notification ne doit pas se retrouver dans la vidéo.
             if a.cfg.video.on {
                 unsafe {
-                    let _ = SetWindowDisplayAffinity(a.toasts.hwnd, WDA_EXCLUDEFROMCAPTURE);
+                    for h in a.toasts.windows() {
+                        let _ = SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE);
+                    }
                 }
             }
             a.toasts.push(t);
@@ -331,7 +334,7 @@ unsafe fn run() -> windows::core::Result<()> {
         Some(inst),
         None,
     )?;
-    let thwnd = CreateWindowExW(
+    let small = || CreateWindowExW(
         WS_EX_LAYERED | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         toast::CLASS,
         w!("Zonshot"),
@@ -344,13 +347,14 @@ unsafe fn run() -> windows::core::Result<()> {
         None,
         Some(inst),
         None,
-    )?;
+    );
+    let (thwnd, fhwnd) = (small()?, small()?);
     let on = windows::core::BOOL(1);
     let _ = DwmSetWindowAttribute(hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &on as *const _ as *const _, 4);
 
     worker::attach(hwnd);
     let cfg = Config::load();
-    let mut a = App::new(hwnd, cfg, Toasts::new(thwnd));
+    let mut a = App::new(hwnd, cfg, Toasts::new(thwnd).with_film(fhwnd));
     a.dpi = GetDpiForWindow(hwnd).max(96) as f32;
     let mut rc = RECT::default();
     let _ = GetClientRect(hwnd, &mut rc);
@@ -531,7 +535,8 @@ fn order(s: &str) {
         "filme" => {
             read_video();
             let k = with(|a| a.cfg.video.rec_key.label()).unwrap_or_default();
-            toast(Toast::new("film", Kind::Ok, "Enregistrement en cours", &format!("{k} pour arrêter.")));
+            // Sans son : il se retrouverait au début de la vidéo.
+            toast(Toast { film: Some(Film::Start), ..Toast::new("film", Kind::Ok, "Enregistrement lancé", &format!("{k} pour arrêter.")) });
         }
         "film" | "clip" => {
             read_video();
@@ -846,11 +851,8 @@ fn exec(c: Cmd) {
         Cmd::Trash(p) => trash(p),
         Cmd::Play(p) => video(clips::Do::Play(p)),
         Cmd::CopyFile(p) => video(clips::Do::CopyFile(p)),
-        Cmd::Montage(p) => {
-            let d = clips::duration(&p).unwrap_or(0) as f64;
-            with(|a| a.open_studio(p, d));
-            repaint(false);
-        }
+        Cmd::Montage(p) if mpv::on_disk() => open_studio(p),
+        Cmd::Montage(p) => fetch_player(p, true),
         Cmd::Restore(p) => restore(p),
         Cmd::Purge(p) => {
             let r = with(|a| a.lib.purge(&p));
@@ -1292,6 +1294,35 @@ fn open_player(h: HWND, p: std::path::PathBuf) {
     repaint(false);
 }
 
+/// Premier usage : Zonshot télécharge le lecteur une seule fois, puis ouvre la vidéo, dans le monteur si `edit`.
+fn fetch_player(p: std::path::PathBuf, edit: bool) {
+    if with(|a| a.mpv_get.is_none()) != Some(true) {
+        return;
+    }
+    with(|a| {
+        a.mpv_get = Some((0, 0));
+        a.mpv_pending = Some((p, edit));
+    });
+    worker::spawn(|| {
+        let mut last = std::time::Instant::now();
+        let r = mpv::fetch(&mut |done, total| {
+            // On n'envoie pas toutes les 256 Ko : une fois par 150 ms suffit pour la barre.
+            if last.elapsed().as_millis() >= 150 || done == total {
+                last = std::time::Instant::now();
+                worker::post(Msg::MpvGet(done, total, None));
+            }
+        });
+        worker::post(Msg::MpvGet(0, 0, Some(r)));
+    });
+    repaint(false);
+}
+
+fn open_studio(p: std::path::PathBuf) {
+    let d = clips::duration(&p).unwrap_or(0) as f64;
+    with(|a| a.open_studio(p, d));
+    repaint(false);
+}
+
 fn video(d: clips::Do) {
     use clips::Do;
     let h = main_hwnd();
@@ -1359,24 +1390,8 @@ fn video(d: clips::Do) {
             }
             if mpv::on_disk() {
                 open_player(h, p);
-            } else if with(|a| a.mpv_get.is_none()) == Some(true) {
-                // Premier lancement : Zonshot télécharge le lecteur une seule fois, puis ouvre la vidéo.
-                with(|a| {
-                    a.mpv_get = Some((0, 0));
-                    a.mpv_pending = Some(p);
-                });
-                worker::spawn(|| {
-                    let mut last = std::time::Instant::now();
-                    let r = mpv::fetch(&mut |done, total| {
-                        // On n'envoie pas toutes les 256 Ko : une fois par 150 ms suffit pour la barre.
-                        if last.elapsed().as_millis() >= 150 || done == total {
-                            last = std::time::Instant::now();
-                            worker::post(Msg::MpvGet(done, total, None));
-                        }
-                    });
-                    worker::post(Msg::MpvGet(0, 0, Some(r)));
-                });
-                repaint(false);
+            } else {
+                fetch_player(p, false);
             }
         }
         Do::CopyFile(p) => {
@@ -2080,6 +2095,7 @@ fn work(m: Msg) {
             t.open = Some(Act::Play(path.clone()));
             t.buttons = vec![("Créer un lien", Act::Link(path.clone())), ("Dossier", Act::Reveal(path.clone()))];
             t.secs = 8.0;
+            t.film = Some(if replay { Film::Clip } else { Film::Video });
             toast(t);
             // Envoi automatique de la vidéo vers les clouds, comme pour les captures.
             if with(|a| a.cfg.cloud_auto) == Some(true) && drive::is_connected() {
@@ -2109,8 +2125,10 @@ fn work(m: Msg) {
                     a.mpv_pending.take()
                 })
                 .flatten();
-                if let Some(p) = p {
-                    open_player(main_hwnd(), p);
+                match p {
+                    Some((p, true)) => open_studio(p),
+                    Some((p, false)) => open_player(main_hwnd(), p),
+                    None => {}
                 }
             }
             Some(Err(e)) => {
@@ -2120,9 +2138,12 @@ fn work(m: Msg) {
                 })
                 .flatten();
                 toast(Toast::new("mpv", Kind::Error, "Lecteur indisponible", &e));
-                // Pas de moteur : on ouvre quand même avec le lecteur de Windows.
-                if let Some(p) = p {
-                    exec(Cmd::OpenWith(p));
+                match p {
+                    // Couper et exporter marchent sans aperçu.
+                    Some((p, true)) => open_studio(p),
+                    // Pas de moteur : on ouvre quand même avec le lecteur de Windows.
+                    Some((p, false)) => exec(Cmd::OpenWith(p)),
+                    None => {}
                 }
             }
         },
@@ -2252,7 +2273,7 @@ extern "system" fn main_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
                 let _ = ScreenToClient(h, &mut p);
                 let k = with(|a| a.dpi).unwrap_or(96.0) / 96.0;
                 let (x, y) = (p.x as f32 / k, p.y as f32 / k);
-                let free = with(|a| [0, ui::id("view"), ui::id("ed-bg"), ui::id("welcome")].contains(&a.ui.hit((x, y)))).unwrap_or(false);
+                let free = with(|a| [0, ui::id("view"), ui::id("ed-bg"), ui::id("mo-bg"), ui::id("welcome")].contains(&a.ui.hit((x, y)))).unwrap_or(false);
                 if !IsZoomed(h).as_bool() && y < 5.0 {
                     let w = with(|a| a.dips().0).unwrap_or(0.0);
                     return LRESULT(if x < 10.0 { HTTOPLEFT } else if x > w - 10.0 { HTTOPRIGHT } else { HTTOP } as isize);
@@ -2345,7 +2366,7 @@ extern "system" fn main_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
                     if a.ui.active != 0 && a.ui.trail.len() < 4096 {
                         a.ui.trail.push(p);
                     }
-                    let c = hot != a.ui.hot || a.ui.active != 0 || a.ui.mid || a.ui.cursor != ui::Cur::Arrow || hot == ui::id("canvas");
+                    let c = hot != a.ui.hot || a.ui.active != 0 || a.ui.mid || a.ui.cursor != ui::Cur::Arrow || hot == ui::id("canvas") || hot == ui::id("mo-track");
                     a.ui.hot = hot;
                     c
                 });
@@ -2428,6 +2449,7 @@ extern "system" fn main_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
                     ui::Cur::Text => IDC_IBEAM,
                     ui::Cur::Cross => IDC_CROSS,
                     ui::Cur::Move => IDC_SIZEALL,
+                    ui::Cur::Side => IDC_SIZEWE,
                 };
                 if let Ok(c) = LoadCursorW(None, c) {
                     SetCursor(Some(c));
@@ -2611,14 +2633,15 @@ extern "system" fn toast_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESUL
     unsafe {
         match m {
             WM_TIMER => {
-                with(|a| a.toasts.tick());
+                with(|a| a.toasts.at(h).tick());
                 LRESULT(0)
             }
             WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
             WM_LBUTTONUP => {
                 let a = with(|a| {
-                    let k = a.toasts.scale();
-                    a.toasts.click((lp.0 & 0xFFFF) as i16 as f32 / k, (lp.0 >> 16 & 0xFFFF) as i16 as f32 / k)
+                    let t = a.toasts.at(h);
+                    let k = t.scale();
+                    t.click((lp.0 & 0xFFFF) as i16 as f32 / k, (lp.0 >> 16 & 0xFFFF) as i16 as f32 / k)
                 })
                 .flatten();
                 if let Some(a) = a {

@@ -47,7 +47,7 @@ struct Engine {
     obs: Obs,
     cfg: Video,
     screen: (u32, u32),
-    /// Coin haut-gauche de l'écran filmé, pour poser le visualiseur de frappe.
+    /// Coin haut-gauche de l'écran filmé : il donne son échelle.
     at: (i32, i32),
     scene: Ptr,
     /// Son du PC, micro.
@@ -60,10 +60,6 @@ struct Engine {
     /// Un clip est demandé, on attend son fichier.
     clip: Option<Instant>,
     quitting: bool,
-    /// Visualiseur de frappe : disposition (0 = coupé), coin, souris, état.
-    kv: u8,
-    kv_corner: u8,
-    kv_mouse: bool,
     keyviz_on: bool,
 }
 
@@ -223,9 +219,6 @@ impl Engine {
             replay: None,
             clip: None,
             quitting: false,
-            kv: 0,
-            kv_corner: 0,
-            kv_mouse: false,
             keyviz_on: false,
         };
         e.sound();
@@ -439,24 +432,46 @@ impl Engine {
         (!s.is_empty()).then(|| PathBuf::from(s.replace('/', "\\")))
     }
 
-    /// Montre le visualiseur de frappe tant qu'on filme (film ou replay),
-    /// capturé par OBS. Le cache dès qu'on ne filme plus. Sans ça il n'aurait
-    /// jamais paru dans une vidéo, seulement dans les GIF.
-    unsafe fn sync_keyviz(&mut self) {
-        use windows::Win32::Foundation::RECT;
-        use windows::Win32::Graphics::Gdi::{MonitorFromRect, MONITOR_DEFAULTTONEAREST};
-        use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
-        let want = self.kv > 0 && (self.film.is_some() || self.replay.is_some());
-        if want && !self.keyviz_on {
-            let z = (self.at.0, self.at.1, self.at.0 + self.screen.0 as i32, self.at.1 + self.screen.1 as i32);
-            let mon = MonitorFromRect(&RECT { left: z.0, top: z.1, right: z.2, bottom: z.3 }, MONITOR_DEFAULTTONEAREST);
-            let (mut dx, mut dy) = (96u32, 96u32);
-            let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
-            self.keyviz_on = crate::keyviz::start(z, dx as f32 / 96.0, (self.kv - 1) as usize, self.kv_corner, self.kv_mouse);
-        } else if !want && self.keyviz_on {
-            crate::keyviz::stop();
-            self.keyviz_on = false;
+    /// Pose le clavier et la souris dans un coin de l'image filmée. Rien ne
+    /// s'affiche à l'écran : c'est une source d'OBS, pas une fenêtre.
+    unsafe fn keys(&mut self, cfg: &Config, at: (i32, i32)) {
+        if cfg.keyviz == 0 {
+            return;
         }
+        use windows::Win32::Graphics::Gdi::{MonitorFromPoint, MONITOR_DEFAULTTONEAREST};
+        use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+        let mon = MonitorFromPoint(POINT { x: at.0 + 1, y: at.1 + 1 }, MONITOR_DEFAULTTONEAREST);
+        let (mut dx, mut dy) = (96u32, 96u32);
+        let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
+        let k = dx as f32 / 96.0;
+        let Some((w, h)) = crate::keyviz::start(k, cfg.keyviz as usize - 1, cfg.keyviz_mouse) else { return };
+        self.keyviz_on = true;
+        let o = &self.obs;
+        let _ = DRAW.set(Draw { draw: o.obs_source_draw, create: o.gs_texture_create, set: o.gs_texture_set_image, destroy: o.gs_texture_destroy, enter: o.obs_enter_graphics, leave: o.obs_leave_graphics });
+        let info = crate::obs::SourceInfo {
+            id: KEYS_ID.as_ptr(),
+            kind: 0,
+            flags: crate::obs::SOURCE_VIDEO_SRGB,
+            get_name: keys_name,
+            create: keys_create,
+            destroy: keys_destroy,
+            get_width: keys_width,
+            get_height: keys_height,
+            unused: [0; 8],
+            video_render: keys_render,
+        };
+        (o.obs_register_source_s)(&info, std::mem::size_of_val(&info));
+        let Some(src) = o.source("zonshot_touches", &[]) else {
+            note("zonshot: le visualiseur de frappe n'a pas pu se poser dans l'image");
+            return;
+        };
+        let item = (o.obs_scene_add)(self.scene, src);
+        (o.obs_source_release)(src);
+        let m = 10.0 * k;
+        let (sw, sh) = (self.screen.0 as f32, self.screen.1 as f32);
+        let x = if cfg.keyviz_corner & 1 == 0 { m } else { sw - w as f32 - m };
+        let y = if cfg.keyviz_corner & 2 == 0 { m } else { sh - h as f32 - m };
+        (o.obs_sceneitem_set_pos)(item, &[x.max(0.0), y.max(0.0)]);
     }
 
     unsafe fn end(&mut self) {
@@ -486,6 +501,68 @@ impl Engine {
         }
         note(&format!("zonshot: {} images en retard sur {}", (self.obs.obs_get_lagged_frames)(), (self.obs.obs_get_total_frames)()));
         (self.obs.obs_shutdown)();
+    }
+}
+
+// ------------------------------------------------------------------ clavier dans l'image
+
+const KEYS_ID: &std::ffi::CStr = c"zonshot_touches";
+
+/// Ce que le fil graphique d'OBS appelle pour dessiner le panneau.
+struct Draw {
+    draw: unsafe extern "C" fn(Ptr, c_int, c_int, u32, u32, bool),
+    create: unsafe extern "C" fn(u32, u32, c_int, u32, *const *const u8, u32) -> Ptr,
+    set: unsafe extern "C" fn(Ptr, *const u8, u32, bool),
+    destroy: unsafe extern "C" fn(Ptr),
+    enter: unsafe extern "C" fn(),
+    leave: unsafe extern "C" fn(),
+}
+static DRAW: std::sync::OnceLock<Draw> = std::sync::OnceLock::new();
+
+/// La texture du panneau et le dessin qu'elle contient.
+struct Keys {
+    tex: Ptr,
+    turn: u32,
+}
+
+unsafe extern "C" fn keys_name(_: Ptr) -> Str {
+    KEYS_ID.as_ptr()
+}
+unsafe extern "C" fn keys_create(_: Ptr, _: Ptr) -> Ptr {
+    Box::into_raw(Box::new(Keys { tex: std::ptr::null_mut(), turn: 0 })) as Ptr
+}
+unsafe extern "C" fn keys_destroy(p: Ptr) {
+    let k = Box::from_raw(p as *mut Keys);
+    if let Some(d) = DRAW.get().filter(|_| !k.tex.is_null()) {
+        (d.enter)();
+        (d.destroy)(k.tex);
+        (d.leave)();
+    }
+}
+unsafe extern "C" fn keys_width(_: Ptr) -> u32 {
+    crate::keyviz::PANEL.lock().unwrap_or_else(|e| e.into_inner()).w
+}
+unsafe extern "C" fn keys_height(_: Ptr) -> u32 {
+    crate::keyviz::PANEL.lock().unwrap_or_else(|e| e.into_inner()).h
+}
+/// À chaque image : la texture n'est renvoyée à la carte que si une touche a changé.
+unsafe extern "C" fn keys_render(p: Ptr, _: Ptr) {
+    let (k, Some(d)) = (&mut *(p as *mut Keys), DRAW.get()) else { return };
+    {
+        let v = crate::keyviz::PANEL.lock().unwrap_or_else(|e| e.into_inner());
+        if v.px.is_empty() {
+            return;
+        }
+        let bits = v.px.as_ptr() as *const u8;
+        if k.tex.is_null() {
+            k.tex = (d.create)(v.w, v.h, crate::obs::BGRA, 1, &bits, crate::obs::DYNAMIC);
+        } else if k.turn != v.turn {
+            (d.set)(k.tex, bits, v.w * 4, false);
+        }
+        k.turn = v.turn;
+    }
+    if !k.tex.is_null() {
+        (d.draw)(k.tex, 0, 0, 0, 0, false);
     }
 }
 
@@ -559,10 +636,7 @@ pub fn run(args: &[String]) {
         match Engine::start(&cfg.video) {
             Ok(mut e) => {
                 started.store(true, Relaxed);
-                // Réglages du visualiseur de frappe : ils vivent sur Config, pas Video.
-                e.kv = cfg.keyviz;
-                e.kv_corner = cfg.keyviz_corner;
-                e.kv_mouse = cfg.keyviz_mouse;
+                e.keys(&cfg, e.at);
                 let _ = GET.set(e.obs.calldata_get_data);
                 ENGINE.with(|x| *x.borrow_mut() = Some(e));
             }
@@ -626,7 +700,6 @@ fn record() {
     if let Some(Err(e)) = r {
         tell(&format!("err\n{e}"));
     }
-    with(|e| unsafe { e.sync_keyviz() });
     state();
 }
 
@@ -644,7 +717,6 @@ fn replay(on: bool) {
     if let Some(Err(e)) = r {
         tell(&format!("err\n{e}"));
     }
-    with(|e| unsafe { e.sync_keyviz() });
     state();
 }
 
@@ -657,7 +729,6 @@ fn finished(which: usize, code: i64) {
         if which == 1 {
             e.clip = None;
         }
-        e.sync_keyviz();
     });
     if which == 0 {
         match std::fs::metadata(&f.path) {

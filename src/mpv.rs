@@ -117,6 +117,7 @@ impl Mpv {
                 ("input-vo-keyboard", "no"),
                 ("force-window", "yes"),
                 ("keep-open", "yes"),
+                ("force-window", "yes"),
                 ("terminal", "no"),
                 ("ytdl", "no"),
                 // Cache réduit : lecture de fichiers locaux, la mémoire reste basse.
@@ -178,8 +179,16 @@ impl Mpv {
         let p = path.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
         self.cmd(&format!("loadfile \"{p}\""));
     }
+    /// Charge une adresse mpv (fichier ou liste de morceaux) à un temps donné, sans toucher à la pause.
+    pub fn load_at(&self, url: &str, at: f64) {
+        self.set_str("start", &format!("{at:.3}"));
+        self.cmd(&format!("loadfile \"{}\"", url.replace('\\', "\\\\").replace('"', "\\\"")));
+    }
     pub fn pause(&self, on: bool) {
         self.set_flag("pause", on);
+    }
+    pub fn fill(&self, on: bool) {
+        self.set_str("panscan", if on { "1" } else { "0" });
     }
     pub fn seek(&self, secs: f64) {
         self.cmd(&format!("seek {secs:.3} absolute"));

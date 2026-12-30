@@ -1,12 +1,16 @@
 //! Visualiseur de frappe, style Medal. Un petit clavier compact et une souris
-//! dans un coin de la zone filmée, les touches s'allument quand on les presse.
-//! L'enregistrement capture l'affichage comme le reste de l'écran.
+//! dans un coin de la vidéo, les touches s'allument quand on les presse.
 //!
-//! Points d'optimisation : objets GDI créés une seule fois, double tampon pour
-//! zéro scintillement, étiquettes pré-encodées en UTF-16, et redessin
-//! uniquement quand une touche change, jamais en continu. L'allumage se fait
-//! par position physique (scancode), donc juste quelle que soit la disposition.
+//! Rien ne s'affiche à l'écran : le panneau est dessiné en mémoire, et le
+//! moteur d'OBS le pose dans l'image filmée (voir `video`).
+//!
+//! Points d'optimisation : objets GDI créés une seule fois, étiquettes
+//! pré-encodées en UTF-16, et redessin uniquement quand une touche change,
+//! jamais en continu. L'allumage se fait par position physique (scancode),
+//! donc juste quelle que soit la disposition.
+use crate::capture::Dib;
 use std::cell::RefCell;
+use std::sync::Mutex;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
@@ -130,7 +134,7 @@ fn rows() -> [Vec<Spec>; 5] {
 }
 
 /// Construit la grille en pixels et la taille du panneau.
-fn build(layout: usize, k: f32) -> (Vec<Key>, i32, i32, i32, i32, i32) {
+fn build(layout: usize, k: f32, mouse: bool) -> (Vec<Key>, i32, i32, i32, i32, i32) {
     let lay = LAYOUTS.get(layout).unwrap_or(&LAYOUTS[0]).1;
     let u = (28.0 * k).round() as i32;
     let g = (4.0 * k).round() as i32;
@@ -159,7 +163,9 @@ fn build(layout: usize, k: f32) -> (Vec<Key>, i32, i32, i32, i32, i32) {
     let (mut pw, ph) = (pad + kb_w + pad, pad + lang_h + kb_h + pad);
     // Place de la souris à droite du clavier.
     let mouse_w = (2.4 * u as f32) as i32;
-    pw += g * 2 + mouse_w; // toujours réservée ; cachée si non demandée
+    if mouse {
+        pw += g * 2 + mouse_w;
+    }
     (keys, pw, ph, kb_x + kb_w, kb_y, mouse_w)
 }
 
@@ -188,8 +194,9 @@ struct Viz {
     mouse_on: bool,
     lang: Vec<u16>,
     // objets GDI gardés
-    mem: HDC,
-    bmp: HBITMAP,
+    mem: Dib,
+    /// Opacité de chaque point : coins arrondis, fond un peu transparent.
+    mask: Vec<u8>,
     font: HFONT,
     small: HFONT,
     pen_line: HPEN,
@@ -209,47 +216,60 @@ fn with<T>(f: impl FnOnce(&mut Viz) -> T) -> Option<T> {
 
 const CLASS: PCWSTR = w!("ZonshotKeyViz");
 
-/// Démarre l'affichage dans un coin de la zone `z`. `corner` 0..3 :
-/// 0 haut-gauche, 1 haut-droite, 2 bas-gauche, 3 bas-droite.
-pub fn start(z: (i32, i32, i32, i32), k: f32, layout: usize, corner: u8, show_mouse: bool) -> bool {
-    unsafe { start_inner(z, k, layout, corner, show_mouse).is_some() }
+/// Le panneau prêt à poser dans la vidéo, en BGRA. `turn` change à chaque dessin.
+pub struct Panel {
+    pub w: u32,
+    pub h: u32,
+    pub px: Vec<u32>,
+    pub turn: u32,
 }
 
-unsafe fn start_inner(z: (i32, i32, i32, i32), k: f32, layout: usize, corner: u8, show_mouse: bool) -> Option<()> {
+/// Lu par le fil graphique d'OBS, écrit par celui qui écoute le clavier.
+pub static PANEL: Mutex<Panel> = Mutex::new(Panel { w: 0, h: 0, px: Vec::new(), turn: 0 });
+
+/// Opacité du panneau : 235 au milieu, coins arrondis lissés.
+fn mask(w: i32, h: i32, rad: f32) -> Vec<u8> {
+    let mut v = Vec::with_capacity((w * h) as usize);
+    for y in 0..h {
+        for x in 0..w {
+            let d = |p: i32, n: i32| (rad - (p as f32 + 0.5)).max(p as f32 + 0.5 - (n as f32 - rad)).max(0.0);
+            let (dx, dy) = (d(x, w), d(y, h));
+            let edge = (rad + 0.5 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
+            v.push((235.0 * edge) as u8);
+        }
+    }
+    v
+}
+
+/// Écoute le clavier et la souris, et dessine le panneau en mémoire. Rend sa
+/// taille en pixels.
+pub fn start(k: f32, layout: usize, show_mouse: bool) -> Option<(u32, u32)> {
+    unsafe { start_inner(k, layout, show_mouse) }
+}
+
+unsafe fn start_inner(k: f32, layout: usize, show_mouse: bool) -> Option<(u32, u32)> {
     let inst: HINSTANCE = windows::Win32::System::LibraryLoader::GetModuleHandleW(None).ok()?.into();
     let wc = WNDCLASSW { lpfnWndProc: Some(proc), hInstance: inst, lpszClassName: CLASS, ..Default::default() };
     RegisterClassW(&wc);
 
-    let (keys, pw, ph, kb_right, kb_y, mouse_w) = build(layout, k);
-    let m = (10.0 * k) as i32;
-    let (x, y) = match corner {
-        0 => (z.0 + m, z.1 + m),
-        1 => (z.2 - pw - m, z.1 + m),
-        2 => (z.0 + m, z.3 - ph - m),
-        _ => (z.2 - pw - m, z.3 - ph - m),
-    };
+    let (keys, pw, ph, kb_right, kb_y, mouse_w) = build(layout, k, show_mouse);
 
-    // Fenêtre en couches, transparente aux clics, toujours au-dessus. Pas de
-    // WDA_EXCLUDEFROMCAPTURE : on veut justement qu'elle soit filmée.
-    let ex = WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE;
-    let hwnd = CreateWindowExW(ex, CLASS, w!("Zonshot"), WS_POPUP, x, y, pw, ph, None, None, Some(inst), None).ok()?;
-    let _ = SetLayeredWindowAttributes(hwnd, COLORREF(0), 235, LWA_ALPHA);
-    // Coins arrondis.
-    let rr = (14.0 * k) as i32;
-    let rgn = CreateRoundRectRgn(0, 0, pw + 1, ph + 1, rr, rr);
-    let _ = SetWindowRgn(hwnd, Some(rgn), false);
+    // Fenêtre de messages : elle porte les minuteries et n'est jamais visible.
+    let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), CLASS, w!("Zonshot"), WINDOW_STYLE(0), 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(inst), None).ok()?;
 
-    // Tampon mémoire créé une fois.
+    // Image en mémoire créée une fois.
     let screen = GetDC(None);
-    let mem = CreateCompatibleDC(Some(screen));
-    let bmp = CreateCompatibleBitmap(screen, pw, ph);
+    let mem = Dib::new(screen, pw, ph);
     ReleaseDC(None, screen);
-    SelectObject(mem, bmp.into());
+    let Some(mem) = mem else {
+        let _ = DestroyWindow(hwnd);
+        return None;
+    };
 
     let fh = (15.0 * k) as i32;
     let pitch = (FF_DONTCARE.0 | VARIABLE_PITCH.0) as u32;
-    let font = CreateFontW(fh, 0, 0, 0, FW_SEMIBOLD.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, pitch, w!("Segoe UI"));
-    let small = CreateFontW((13.0 * k) as i32, 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, pitch, w!("Segoe UI"));
+    let font = CreateFontW(fh, 0, 0, 0, FW_SEMIBOLD.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, pitch, w!("Segoe UI"));
+    let small = CreateFontW((13.0 * k) as i32, 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, pitch, w!("Segoe UI"));
 
     let viz = Viz {
         hwnd,
@@ -270,7 +290,7 @@ unsafe fn start_inner(z: (i32, i32, i32, i32), k: f32, layout: usize, corner: u8
         mouse_on: true,
         lang: lang_name().encode_utf16().collect(),
         mem,
-        bmp,
+        mask: mask(pw, ph, 14.0 * k),
         font,
         small,
         pen_line: CreatePen(PS_SOLID, (1.0 * k).max(1.0) as i32, rgb(92, 94, 100)),
@@ -292,9 +312,8 @@ unsafe fn start_inner(z: (i32, i32, i32, i32), k: f32, layout: usize, corner: u8
 
     refresh_devices();
     with(|v| v.render());
-    let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
     SetTimer(Some(hwnd), 9, 1000, None); // sondage branchement périphériques
-    Some(())
+    Some((pw as u32, ph as u32))
 }
 
 /// Arrête l'affichage et libère tout.
@@ -315,8 +334,6 @@ pub fn stop() {
                 let _ = DeleteObject(v.pen_hi.into());
                 let _ = DeleteObject(v.br_bg.into());
                 let _ = DeleteObject(v.br_hi.into());
-                let _ = DeleteObject(v.bmp.into());
-                let _ = DeleteDC(v.mem);
                 let _ = DestroyWindow(v.hwnd);
             }
         }
@@ -334,15 +351,18 @@ fn active(v: &Viz, key: &Key) -> bool {
 }
 
 impl Viz {
-    fn invalidate(&self) {
-        unsafe {
-            let _ = InvalidateRect(Some(self.hwnd), None, false);
-        }
+    /// Donne le dessin à la vidéo, avec son opacité.
+    fn publish(&self) {
+        let mut p = PANEL.lock().unwrap_or_else(|e| e.into_inner());
+        (p.w, p.h) = (self.pw as u32, self.ph as u32);
+        p.px.clear();
+        p.px.extend(self.mem.pixels().iter().zip(&self.mask).map(|(c, a)| c & 0x00FF_FFFF | (*a as u32) << 24));
+        p.turn = p.turn.wrapping_add(1);
     }
 
     fn render(&self) {
         unsafe {
-            let dc = self.mem;
+            let dc = self.mem.dc;
             let full = RECT { left: 0, top: 0, right: self.pw, bottom: self.ph };
             FillRect(dc, &full, self.br_bg);
             SetBkMode(dc, TRANSPARENT);
@@ -385,7 +405,9 @@ impl Viz {
                     self.banner(dc, self.mouse_x, self.mouse_y, "Souris déconnectée");
                 }
             }
+            let _ = GdiFlush();
         }
+        self.publish();
     }
 
     unsafe fn banner(&self, dc: HDC, x: i32, y: i32, text: &str) {
@@ -456,7 +478,6 @@ fn set_key(code: u32, down: bool) {
         };
         if changed {
             v.render();
-            v.invalidate();
         }
     });
 }
@@ -471,7 +492,6 @@ fn set_mouse(bit: u8, down: bool) {
         }
         if v.mouse != before {
             v.render();
-            v.invalidate();
         }
     });
 }
@@ -480,7 +500,6 @@ fn set_wheel(up: bool) {
     with(|v| {
         v.wheel = Some(up);
         v.render();
-        v.invalidate();
         unsafe {
             SetTimer(Some(v.hwnd), 8, 200, None);
         }
@@ -495,7 +514,6 @@ fn refresh_devices() {
         v.mouse_on = ms > 0;
         if changed {
             v.render();
-            v.invalidate();
         }
     });
 }
@@ -561,15 +579,6 @@ unsafe extern "system" fn ms_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
 extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         match m {
-            WM_PAINT => {
-                let mut ps = PAINTSTRUCT::default();
-                let hdc = BeginPaint(h, &mut ps);
-                with(|v| {
-                    let _ = BitBlt(hdc, 0, 0, v.pw, v.ph, Some(v.mem), 0, 0, SRCCOPY);
-                });
-                let _ = EndPaint(h, &ps);
-                LRESULT(0)
-            }
             WM_TIMER => {
                 match wp.0 {
                     9 => refresh_devices(),
@@ -578,14 +587,12 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                         with(|v| {
                             v.wheel = None;
                             v.render();
-                            v.invalidate();
                         });
                     }
                     _ => {}
                 }
                 LRESULT(0)
             }
-            WM_NCHITTEST => LRESULT(HTTRANSPARENT as isize),
             _ => DefWindowProcW(h, m, wp, lp),
         }
     }
@@ -617,7 +624,7 @@ mod tests {
 
     #[test]
     fn grille() {
-        let (keys, pw, ph, _, _, _) = build(0, 1.0);
+        let (keys, pw, ph, _, _, _) = build(0, 1.0, true);
         // 6 + 6 + 6 + 6 + 4 = 28 touches.
         assert_eq!(keys.len(), 28);
         assert!(pw > 0 && ph > 0);
@@ -625,9 +632,31 @@ mod tests {
         let w = keys.iter().find(|k| k.code == 0x11).unwrap();
         assert_eq!(w.label, vec!['W' as u16]);
         // En AZERTY, la même position physique porte "Z".
-        let (keys2, ..) = build(1, 1.0);
+        let (keys2, ..) = build(1, 1.0, true);
         let w2 = keys2.iter().find(|k| k.code == 0x11).unwrap();
         assert_eq!(w2.label, vec!['Z' as u16]);
+    }
+
+    #[test]
+    fn panneau_pour_la_video() {
+        let (w, h) = start(1.0, 1, true).expect("panneau");
+        set_key(0x11, true);
+        let blue = |p: &Panel| p.px.iter().filter(|c| **c & 0xFF_FFFF == 0x3C78FF).count();
+        {
+            let p = PANEL.lock().unwrap();
+            assert_eq!((p.w, p.h, p.px.len()), (w, h, (w * h) as usize));
+            assert_eq!(p.px[0] >> 24, 0, "le coin doit être transparent");
+            assert_eq!(p.px[(h / 2 * w + 4) as usize] >> 24, 235);
+            assert!(blue(&p) > 100, "la touche pressée doit être bleue");
+        }
+        set_key(0x11, false);
+        assert_eq!(blue(&PANEL.lock().unwrap()), 0);
+        // Aucune fenêtre visible : le panneau n'existe que dans la vidéo.
+        unsafe { assert!(!IsWindowVisible(with(|v| v.hwnd).unwrap()).as_bool()) };
+        stop();
+        let (narrow, ..) = start(1.0, 1, false).expect("sans souris");
+        assert!(narrow < w);
+        stop();
     }
 
     // Vrai test clavier + souris, seulement sur le Windows de la CI. On installe
@@ -641,8 +670,7 @@ mod tests {
         use std::time::Instant;
         use windows::Win32::UI::Input::KeyboardAndMouse::*;
         unsafe {
-            let z = (0, 0, 1200, 800);
-            assert!(start(z, 1.0, 0, 3, true), "démarrage de l'affichage");
+            assert!(start(1.0, 0, true).is_some(), "démarrage du panneau");
 
             let pump = || {
                 let mut m = MSG::default();

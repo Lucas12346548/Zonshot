@@ -72,6 +72,8 @@ struct Video {
     seen: Option<Instant>,
     /// Réglages avec lesquels le moteur a démarré.
     with: Option<config::Video>,
+    /// Visualiseur de frappe avec lequel il a démarré : disposition, coin, souris.
+    keys: (u8, u8, bool),
     /// Le moteur est en train d'être changé ou effacé.
     locked: bool,
 }
@@ -402,7 +404,7 @@ fn video_start(replay: bool, film: bool) {
     let Some((me, busy)) = with(|c| {
         let busy = c.video.up || c.video.locked;
         if !busy {
-            c.video = Video { up: true, fails: c.video.fails, seen: c.video.seen, with: Some(c.cfg.video.clone()), ..Default::default() };
+            c.video = Video { up: true, fails: c.video.fails, seen: c.video.seen, with: Some(c.cfg.video.clone()), keys: keys(&c.cfg), ..Default::default() };
         }
         (c.hwnd.0 as isize, busy)
     }) else {
@@ -485,6 +487,10 @@ fn replay_wanted() -> bool {
     .unwrap_or(false)
 }
 
+fn keys(c: &Config) -> (u8, u8, bool) {
+    (c.keyviz, c.keyviz_corner, c.keyviz_mouse)
+}
+
 /// Aligne le moteur vidéo sur les réglages. Appelé après un changement, puis toutes les trois secondes si le replay attend un jeu.
 fn video_sync() {
     let Some((h, v)) = with(|c| (c.hwnd, c.cfg.video.clone())) else { return };
@@ -509,7 +515,7 @@ fn video_sync() {
     }
     // Le volume change en direct. Le reste demande un nouveau départ, après l'enregistrement en cours.
     if let Some(old) = old {
-        let same = old.engine() == v.engine();
+        let same = old.engine() == v.engine() && with(|c| c.video.keys == keys(&c.cfg)) == Some(true);
         if (old.desk_vol, old.mic_vol) != (v.desk_vol, v.mic_vol) && same {
             to_video(video::SOUND, 0);
             with(|c| c.video.with = Some(v.clone()));
@@ -527,6 +533,13 @@ fn video_sync() {
 fn video_close() {
     with(|c| c.video.closing = true);
     to_video(video::QUIT, 0);
+}
+
+/// Le son part d'ici, sans attendre l'interface : il confirme aussi en jeu plein écran, où rien ne s'affiche.
+fn ding(clip: bool) {
+    if with(|c| c.cfg.film_sound) == Some(true) {
+        crate::son::play(clip);
+    }
 }
 
 /// Nouvelles du moteur vidéo.
@@ -550,14 +563,12 @@ fn video_said(s: &str) {
             sync();
             video_sync();
         }
-        ["film", path, ms] => notify(&format!("film\n{path}\n{ms}"), false),
+        ["film", path, ms] => {
+            ding(false);
+            notify(&format!("film\n{path}\n{ms}"), false);
+        }
         ["clip", path] => {
-            // En plein écran, un petit son confirme sans rien afficher.
-            if sys::gaming() {
-                unsafe {
-                    let _ = windows::Win32::System::Diagnostics::Debug::MessageBeep(MB_OK);
-                }
-            }
+            ding(true);
             notify(&format!("clip\n{path}"), false);
         }
         ["err", why] => {

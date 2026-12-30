@@ -1,5 +1,19 @@
 # Changements
 
+## Version 1.25.0
+1. Nouveau : une carte animée en haut à gauche quand un enregistrement démarre, quand un clip est gardé et quand une vidéo est enregistrée. Elle ne se voit jamais dans la vidéo.
+2. Nouveau : un son de confirmation pour les clips et les vidéos, aussi en jeu plein écran. Il se coupe dans les réglages de la vidéo, Raccourcis et dossier.
+3. Visualiseur de frappe : il ne s'affiche plus sur ton écran, seulement dans les clips et les vidéos. Changer un réglage relance le replay avec le nouveau choix. Il n'est plus dans les GIF.
+4. Monteur : la frise est refaite. Supprimer un morceau l'enlève vraiment et referme le trou. Glisse un morceau pour changer l'ordre. Tire ses bords pour le raccourcir ou le rallonger.
+5. Monteur : l'aperçu joue exactement le montage, et montre l'image du bord que tu tires. La flèche retour et Échap ferment vraiment, les boutons ne passent plus sous ceux de la fenêtre.
+6. Monteur : l'export marche sans carte NVIDIA, coupe à l'image près et montre son avancement. L'aperçu est recadré comme l'export.
+7. Monteur : séparer le son crée un fichier par piste. Le lecteur se télécharge tout seul au premier usage.
+8. Lecture de texte : la sélection va au mot près et suit l'ordre des lignes. Ctrl + C copie, Ctrl + A prend tout. Lâcher la souris loin à droite ne saute plus au texte du bas.
+9. Éditeur : l'outil Texte marche à chaque clic. Avant, le champ disparaissait une fois sur deux.
+10. Recherche : taper le nom exact d'une image ne montre plus celles dont la date contient les mêmes chiffres.
+11. À propos : les notes des dernières versions se lisent à toutes les tailles de fenêtre. Un point apparaît quand une nouvelle version a des notes.
+12. Page Vidéos vide : le bouton Dossier ne chevauche plus le bandeau d'enregistrement.
+
 ## Version 1.24.0
 1. Monteur : l'aperçu prend maintenant la forme du format choisi (16:9, 1:1, 4:5, 9:16) et affiche ses dimensions. On voit tout de suite l'effet du bouton de format.
 

@@ -99,6 +99,8 @@ La première fois, clique sur "Installer le moteur" dans la page Vidéos. Zonsho
 5. Choix de l'écran, son du PC, micro, volumes, réduction de bruit et pistes séparées.
 6. Fichiers MP4 dans `Vidéos\Zonshot`, ou dans le dossier de ton choix. Un enregistrement coupé net reste lisible.
 
+**Monter une vidéo** : passe la souris sur une vidéo et clique sur le clap. Coupe avec le ciseau, supprime un morceau, glisse-le pour changer l'ordre, tire ses bords pour l'ajuster. Exporte en format d'origine, 16:9, 1:1, 4:5 ou 9:16. L'original ne change pas.
+
 **Partager une vidéo** : passe la souris dessus et clique sur la chaîne. Le lien copié ouvre directement le lecteur, sans page de téléchargement. Jusqu'à 200 Mo, il n'a pas de date de fin et le nombre de vidéos n'est pas limité. De 200 Mo à 1 Go, il dure 3 jours.
 
 ![Les réglages de la vidéo](images/video-reglages.png)
