@@ -561,6 +561,34 @@ mod tests {
                 Err(e) => panic!("{kind:?} : {e}"),
             }
         }
+        // Les mêmes programmes et les mêmes réglages, sur une vidéo servie par ce PC : vrai même quand YouTube bloque.
+        let film = std::env::temp_dir().join("zyt-source.mp4");
+        assert!(Command::new(ffmpeg::path())
+            .args(["-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=640x360:r=30:d=4", "-f", "lavfi", "-i", "sine=440:d=4", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac"])
+            .arg(&film).status().unwrap().success());
+        let data = std::fs::read(&film).unwrap();
+        let web = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/essai.mp4", web.local_addr().unwrap());
+        std::thread::spawn(move || {
+            use std::io::Write;
+            for mut c in web.incoming().flatten() {
+                let mut b = [0u8; 4096];
+                let n = c.read(&mut b).unwrap_or(0);
+                let head = format!("HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", data.len());
+                let _ = c.write_all(head.as_bytes());
+                if !b[..n].starts_with(b"HEAD") {
+                    let _ = c.write_all(&data);
+                }
+            }
+        });
+        for (kind, end) in [(Kind::Both, "mp4"), (Kind::Audio, "mp3")] {
+            let mut a = args("jNQXAC9IVRw", kind, 720, &to, &tools().join("en-cours"));
+            *a.last_mut().unwrap() = url.clone();
+            let f = run(&a, &g).unwrap_or_else(|e| panic!("{kind:?} : {e}"));
+            println!("YOUTUBE chaîne complète {kind:?} : {}, {} octets", f.display(), std::fs::metadata(&f).unwrap().len());
+            assert_eq!(f.extension().unwrap(), end);
+        }
+        let _ = std::fs::remove_dir_all(tools().join("en-cours"));
         assert!(tools().join("yt-dlp.exe").is_file() && tools().join("qjs.exe").is_file() && !tools().join("en-cours").exists());
         let _ = std::fs::remove_dir_all(&to);
     }

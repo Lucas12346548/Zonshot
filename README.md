@@ -27,7 +27,7 @@ Windows 10 ou 11, 64 bits. La version est écrite dans le nom du fichier. Prends
 
 ## Sommaire
 
-[Ce que fait le logiciel](#ce-que-fait-le-logiciel), [Installer](#installer), [Capturer](#capturer-une-image), [GIF](#filmer-un-gif), [Vidéo et replay](#vidéo-et-replay), [Galerie](#galerie), [Apparence](#apparence), [Statistiques](#statistiques), [Éditeur](#éditeur), [Liens](#liens), [Formats](#formats-dimage), [Raccourcis](#raccourcis), [Questions](#questions), [Compiler](#compiler)
+[Ce que fait le logiciel](#ce-que-fait-le-logiciel), [Installer](#installer), [Capturer](#capturer-une-image), [GIF](#filmer-un-gif), [Vidéo et replay](#vidéo-et-replay), [YouTube](#youtube), [Galerie](#galerie), [Apparence](#apparence), [Statistiques](#statistiques), [Éditeur](#éditeur), [Liens](#liens), [Formats](#formats-dimage), [Raccourcis](#raccourcis), [Questions](#questions), [Compiler](#compiler)
 
 ## Ce que fait le logiciel
 
@@ -110,6 +110,12 @@ La page Vidéos a deux onglets. **Clips** montre tes captures et tes replays. **
 La carte graphique encode la vidéo quand elle le peut (NVIDIA, AMD ou Intel), sinon le processeur s'en charge. Sur un PC sans carte graphique, prends Léger.
 
 Le moteur tourne dans son propre programme, `Zonshot-video.exe`, et se ferme dès qu'il ne filme plus. Le replay garde ses images en RAM : Zonshot affiche le maximum en Mo avant que tu l'actives. Rien n'est injecté dans les jeux.
+
+## YouTube
+
+Dans le menu, YouTube est juste au-dessus de Corbeille. Colle le lien d'une vidéo ou d'un short, choisis vidéo et son, vidéo sans son ou audio MP3, puis 720p, 1080p ou la meilleure qualité. Le fichier arrive dans `Vidéos\YouTube`.
+
+C'est gratuit et sans compte. Le travail est fait par [yt-dlp](https://github.com/yt-dlp/yt-dlp), [QuickJS](https://github.com/quickjs-ng/quickjs) et [ffmpeg](https://ffmpeg.org), trois logiciels libres que Zonshot télécharge au premier usage, environ 120 Mo. YouTube demande parfois une pause après beaucoup de téléchargements : réessaie quelques minutes plus tard. Ne télécharge que tes vidéos, ou celles que tu as le droit de garder.
 
 ## Galerie
 
