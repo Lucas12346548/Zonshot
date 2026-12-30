@@ -1,5 +1,9 @@
 # Changements
 
+## Version 1.20.1
+1. Moteur de montage optimisé pour les petits PC. La coupe sans recadrage reste en copie de flux, zéro charge processeur et instantanée. Le recadrage sort en yuv420p, lu partout même sur vieux lecteurs, et prend le GPU si présent.
+2. Les fichiers exportés démarrent tout de suite à la lecture (index placé au début).
+
 ## Version 1.20.0
 1. Base du mini monteur vidéo. Le moteur sait couper un passage, recadrer en plusieurs formats (short 9:16, carré, portrait, paysage) et séparer la piste son dans un fichier à part.
 2. La coupe sans recadrage se fait en copie de flux, donc instantanée et sans perte. Le recadrage prend l'encodage matériel du GPU si présent (NVIDIA NVENC, AMD AMF, Intel QSV), sinon le processeur, pour garder le débit d'images élevé.

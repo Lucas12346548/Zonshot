@@ -131,13 +131,18 @@ pub fn export_args(input: &Path, start: Option<f64>, end: Option<f64>, fmt: Fmt,
             a.push("-vf".into());
             a.push(vf);
             a.extend(enc_args(enc));
-            a.extend(["-c:a", "aac"].iter().map(|s| s.to_string()));
+            // yuv420p : lu partout, même sur vieux lecteurs et petits PC.
+            a.extend(["-pix_fmt", "yuv420p", "-c:a", "aac"].iter().map(|s| s.to_string()));
         }
         None => {
+            // Copie de flux : aucune charge processeur, instantané.
             a.push("-c".into());
             a.push("copy".into());
         }
     }
+    // L'index au début : la vidéo démarre tout de suite à la lecture.
+    a.push("-movflags".into());
+    a.push("+faststart".into());
     a.push(out.to_string_lossy().into_owned());
     a
 }
@@ -218,6 +223,7 @@ mod tests {
         assert!(a.windows(2).any(|w| w[0] == "-ss" && w[1] == "2.000"));
         assert!(a.windows(2).any(|w| w[0] == "-t" && w[1] == "3.000"));
         assert!(!a.iter().any(|s| s == "libx264")); // copie, pas de ré-encodage
+        assert!(a.windows(2).any(|w| w[0] == "-movflags" && w[1] == "+faststart"));
     }
 
     #[test]
@@ -226,6 +232,8 @@ mod tests {
         let vf = a.iter().position(|s| s == "-vf").map(|i| &a[i + 1]).unwrap();
         assert!(vf.contains("crop=1080:1920"));
         assert!(a.iter().any(|s| s == "libx264"));
+        assert!(a.windows(2).any(|w| w[0] == "-pix_fmt" && w[1] == "yuv420p"));
+        assert!(a.windows(2).any(|w| w[0] == "-movflags" && w[1] == "+faststart"));
     }
 
     #[test]
