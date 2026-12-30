@@ -49,6 +49,8 @@ pub enum Dialog {
     LeaveEditor,
     QuitApp,
     DropEngine,
+    ClearPresse,
+    TakeWinV,
 }
 
 #[derive(Clone)]
@@ -404,6 +406,27 @@ impl App {
                 "Effacer",
                 Btn::Danger,
             ),
+            Dialog::ClearPresse => {
+                let k = self.presse.items.iter().filter(|i| i.pin).count();
+                let n = self.presse.items.len() - k;
+                let what = |n: usize| if n > 1 { format!("{n} éléments") } else { "1 élément".to_string() };
+                (
+                    "Vider l'historique ?",
+                    match (n, k) {
+                        (0, k) => format!("{} épinglés compris : tout sera effacé de ce PC. Cette action est sans retour.", what(k)),
+                        (n, 0) => format!("{} effacés de ce PC. Cette action est sans retour.", what(n)),
+                        (n, k) => format!("{} effacés de ce PC, sans retour. Les épinglés restent ({k}).", what(n)),
+                    },
+                    "Vider",
+                    Btn::Danger,
+                )
+            }
+            Dialog::TakeWinV => (
+                "Utiliser Win + V dans Zonshot ?",
+                format!("Windows se sert de ce raccourci pour son propre historique. Zonshot lui demande de le lâcher : c'est pris en compte quand tu fermes ta session Windows et que tu la rouvres. En attendant, {} ouvre l'historique. Le bouton Rendre remet tout comme avant.", crate::presse::SPARE.label()),
+                "Utiliser",
+                Btn::Main,
+            ),
             Dialog::EmptyBin => (
                 "Vider la corbeille ?",
                 if n == 1 {
@@ -481,6 +504,8 @@ impl App {
         match d {
             Dialog::Purge(f) => self.cmds.push(Cmd::Purge(f)),
             Dialog::EmptyBin => self.cmds.push(Cmd::EmptyBin),
+            Dialog::ClearPresse => self.cmds.push(Cmd::PresseClear),
+            Dialog::TakeWinV => self.cmds.push(Cmd::WinV(true)),
             Dialog::DropCol(c) => {
                 self.lib.remove(c);
                 if self.view == View::Col(c) {

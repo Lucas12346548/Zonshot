@@ -174,6 +174,83 @@ Essai 'menu horloge' {
     Souris 700 400; [void][W.T]::PostMessageW($c, 0x8002, [IntPtr]::Zero, [IntPtr]0x205); Start-Sleep 2; Photo 'h-menu'; Touche 0x1B
 }
 
+'=== historique du presse-papiers'
+$pp = "$env:LOCALAPPDATA\Zonshot\Presse-papiers"
+$cb = [System.Windows.Forms.Clipboard]
+function Combi([byte[]]$k) {
+    foreach ($x in $k) { [W.T]::keybd_event($x, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 40 }
+    [array]::Reverse($k); foreach ($x in $k) { [W.T]::keybd_event($x, 0, 2, [UIntPtr]::Zero) }; Start-Sleep -Milliseconds 300
+}
+function Liste { if (Test-Path "$pp\liste.dat") { (Get-Item "$pp\liste.dat").LastWriteTimeUtc.Ticks } else { 0 } }
+function Images { @(Get-ChildItem $pp -Filter *.zpp -ErrorAction SilentlyContinue).Count }
+function Copie([scriptblock]$quoi) { $a = Liste; & $quoi; Attendre 8 { (Liste) -ne $a }; Start-Sleep -Milliseconds 300 }
+function Dessin($r, $g, $b, $w = 320, $h = 200) { $m = New-Object System.Drawing.Bitmap $w, $h; [System.Drawing.Graphics]::FromImage($m).Clear([System.Drawing.Color]::FromArgb($r, $g, $b)); $m }
+function Chercher($mot) { Combi 0x5B, 0x12, 0x56; Start-Sleep 3; [System.Windows.Forms.SendKeys]::SendWait($mot); Start-Sleep 1 }
+Essai 'copies gardees, fenetre fermee' {
+    Get-Process zonshot* | Stop-Process -Force; Start-Sleep 1; Remove-Item $pp -Recurse -Force -ErrorAction SilentlyContinue
+    Start-Process $exe -ArgumentList '--autostart'; Start-Sleep 3
+    Copie { $cb::SetText("Bonjour depuis un autre programme`r`navec deux lignes et un accent : été") }
+    Copie { $cb::SetImage((Dessin 200 30 40)) }
+    Copie { $cb::SetText('https://github.com/Lucas12346548/Zonshot') }
+    Vrai ((Images) -eq 1) "images gardées : $(Images)"
+    $b = [IO.File]::ReadAllBytes("$pp\liste.dat"); Vrai (-not [Text.Encoding]::UTF8.GetString($b).Contains('Bonjour')) 'lisible sur le disque'
+}
+Essai 'recopier un texte au clavier' {
+    Chercher 'accent deux'; Photo 'pp-cherche'; Touche 0x0D; Start-Sleep 2
+    Vrai ($cb::GetText() -eq "Bonjour depuis un autre programme`r`navec deux lignes et un accent : été") "reçu : $($cb::GetText())"
+    Photo 'pp-copie'
+}
+Essai 'recopier une image apres redemarrage' {
+    Get-Process zonshot* | Stop-Process -Force; Start-Sleep 1; $cb::Clear(); Start-Process $exe -ArgumentList '--autostart'; Start-Sleep 3
+    Ouvrir; Clic 90 506; Start-Sleep 2; Photo 'pp-page'; Clic 841 314; Start-Sleep 2
+    Vrai ($cb::ContainsImage()) 'pas d''image'; $i = $cb::GetImage(); $p = $i.GetPixel(10, 10)
+    Vrai ($i.Width -eq 320 -and $i.Height -eq 200 -and $p.R -eq 200 -and $p.G -eq 30 -and $p.B -eq 40) "image $($i.Width) x $($i.Height), $p"
+}
+Essai 'doublon et copies privees' {
+    Copie { $cb::SetImage((Dessin 10 200 40)) }; $n = Images
+    $cb::SetImage((Dessin 10 200 40)); Start-Sleep 2; Vrai ((Images) -eq $n) 'le doublon a été gardé'
+    $a = Liste
+    $d = New-Object System.Windows.Forms.DataObject; $d.SetText('ceci est prive'); $d.SetData('ExcludeClipboardContentFromMonitorProcessing', $true); $cb::SetDataObject($d, $true); Start-Sleep 2
+    Vrai ((Liste) -eq $a) 'copie privée gardée'
+    $d = New-Object System.Windows.Forms.DataObject; $d.SetText('ceci aussi'); $d.SetData('CanIncludeInClipboardHistory', (New-Object IO.MemoryStream (, [byte[]](0, 0, 0, 0)))); $cb::SetDataObject($d, $true); Start-Sleep 2
+    Vrai ((Liste) -eq $a) 'copie interdite d''historique gardée'
+    $cb::SetText('Tr0ub4dor&3x!'); Start-Sleep 2; Vrai ((Liste) -eq $a) 'mot de passe gardé'
+    Copie { $cb::SetText('ceci est normal') }
+}
+Essai 'pause' {
+    Ouvrir; Clic 90 180; Clic 90 506; Clic 822 133; Start-Sleep 1; Photo 'pp-pause'; $a = Liste
+    $cb::SetText('pendant la pause'); Start-Sleep 2; Vrai ((Liste) -eq $a) 'gardé pendant la pause'
+    Clic 822 133; Start-Sleep 1; Copie { $cb::SetText('apres la pause') }; Start-Sleep 1; Photo 'pp-reprise'
+}
+Essai 'epingler, supprimer, vider' {
+    $n = Images; Ouvrir; Clic 90 180; Clic 90 506; Start-Sleep 1
+    Copie { Clic 920 230 }; Photo 'pp-epingle'
+    Copie { Clic 958 314 }; Copie { Clic 958 314 }; Start-Sleep 1; Vrai ((Images) -lt $n) 'le fichier de l''image est resté'
+    Clic 939 133; Start-Sleep 1; Photo 'pp-vider'; Copie { Touche 0x0D }; Start-Sleep 1; Photo 'pp-vide'; Vrai ((Images) -eq 0) 'il reste des images'
+}
+Essai 'reglages du presse-papiers' { Clic 928 75; Start-Sleep 1; Photo 'pp-reglages' }
+Essai 'leger' {
+    $g = Get-Process zonshot | Sort-Object StartTime | Select-Object -First 1; $a = $g.TotalProcessorTime.TotalMilliseconds
+    Start-Sleep 10; $g.Refresh(); $repos = $g.TotalProcessorTime.TotalMilliseconds - $a; $a = $g.TotalProcessorTime.TotalMilliseconds
+    1..40 | ForEach-Object { $cb::SetText("copie numero $_ " + 'mot ' * 200); Start-Sleep -Milliseconds 250 }
+    Start-Sleep 1; $g.Refresh(); $texte = ($g.TotalProcessorTime.TotalMilliseconds - $a) / 40; $a = $g.TotalProcessorTime.TotalMilliseconds
+    1..5 | ForEach-Object { $cb::SetImage((Dessin (40 * $_) 90 9 3840 2160)); Start-Sleep 2 }
+    $g.Refresh(); $img = ($g.TotalProcessorTime.TotalMilliseconds - $a) / 5
+    "MES gardien : au repos $repos ms de processeur en 10 s, $([math]::Round($texte, 1)) ms par texte, $([math]::Round($img)) ms par image 4K, $([math]::Round($g.PrivateMemorySize64 / 1MB, 1)) Mo"
+    Vrai ($repos -lt 100) 'il travaille au repos'
+}
+Essai 'Win + V' {
+    Ouvrir; Clic 90 180; Clic 90 506; Clic 928 75; Start-Sleep 1; Clic 904 277; Start-Sleep 1; Photo 'pp-winv'; Touche 0x0D; Start-Sleep 1
+    $r = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced').DisabledHotkeys
+    Vrai ($r -eq 'V' -and (Regle hist_key) -eq '8,86') "registre : $r, réglage : $(Regle hist_key)"; Photo 'pp-winv2'
+    Get-Process zonshot*, explorer | Stop-Process -Force; Start-Sleep 6; if (-not (Get-Process explorer -ErrorAction SilentlyContinue)) { Start-Process explorer }; Start-Sleep 6
+    Start-Process $exe -ArgumentList '--autostart'; Start-Sleep 3; Combi 0x5B, 0x56; Start-Sleep 4; Photo 'pp-winv3'
+    Vrai ((Fenetre) -ne [IntPtr]::Zero -and [W.T]::IsWindowVisible((Fenetre))) 'Win + V n''ouvre pas Zonshot'
+    Ouvrir; Clic 928 75; Start-Sleep 1; Clic 924 277; Start-Sleep 1
+    $r = (Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Explorer\Advanced').DisabledHotkeys
+    Vrai (-not $r) "pas rendu : $r"
+}
+
 '=== YouTube, depuis la page'
 $yt = Join-Path ([Environment]::GetFolderPath('MyVideos')) 'YouTube'
 Essai 'telecharger de YouTube' {

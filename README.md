@@ -27,7 +27,7 @@ Windows 10 ou 11, 64 bits. La version est écrite dans le nom du fichier. Prends
 
 ## Sommaire
 
-[Ce que fait le logiciel](#ce-que-fait-le-logiciel), [Installer](#installer), [Capturer](#capturer-une-image), [GIF](#filmer-un-gif), [Vidéo et replay](#vidéo-et-replay), [YouTube](#youtube), [Galerie](#galerie), [Apparence](#apparence), [Statistiques](#statistiques), [Éditeur](#éditeur), [Liens](#liens), [Formats](#formats-dimage), [Raccourcis](#raccourcis), [Questions](#questions), [Compiler](#compiler)
+[Ce que fait le logiciel](#ce-que-fait-le-logiciel), [Installer](#installer), [Capturer](#capturer-une-image), [GIF](#filmer-un-gif), [Vidéo et replay](#vidéo-et-replay), [YouTube](#youtube), [Presse-papiers](#presse-papiers), [Galerie](#galerie), [Apparence](#apparence), [Statistiques](#statistiques), [Éditeur](#éditeur), [Liens](#liens), [Formats](#formats-dimage), [Raccourcis](#raccourcis), [Questions](#questions), [Compiler](#compiler)
 
 ## Ce que fait le logiciel
 
@@ -116,6 +116,14 @@ Le moteur tourne dans son propre programme, `Zonshot-video.exe`, et se ferme dè
 Dans le menu, YouTube est juste au-dessus de Corbeille. Colle le lien d'une vidéo ou d'un short, choisis vidéo et son, vidéo sans son ou audio MP3, puis 720p, 1080p ou la meilleure qualité. Le fichier arrive dans `Vidéos\YouTube`.
 
 C'est gratuit et sans compte. Le travail est fait par [yt-dlp](https://github.com/yt-dlp/yt-dlp), [QuickJS](https://github.com/quickjs-ng/quickjs) et [ffmpeg](https://ffmpeg.org), trois logiciels libres que Zonshot télécharge au premier usage, environ 120 Mo. YouTube demande parfois une pause après beaucoup de téléchargements : réessaie quelques minutes plus tard. Ne télécharge que tes vidéos, ou celles que tu as le droit de garder.
+
+## Presse-papiers
+
+Zonshot garde ce que tu copies avec Ctrl + C, textes et images, jusqu'à 500 éléments. Win + Alt + V ouvre l'historique de n'importe où : tape un mot, appuie sur Entrée, puis colle avec Ctrl + V. Tu peux épingler, supprimer, vider, mettre en pause une heure, ou tout couper.
+
+Win + V appartient à Windows. Dans Presse-papiers, Réglages, un bouton demande à Windows de le lâcher, et un autre le lui rend.
+
+Tout reste dans `%LOCALAPPDATA%\Zonshot\Presse-papiers`, chiffré avec ta session Windows. Rien ne part sur Internet. Les copies d'un gestionnaire de mots de passe, ou marquées privées par leur application, ne sont jamais gardées. Zonshot ignore aussi ce qui ressemble à un mot de passe, une carte bancaire, un IBAN ou une clé : c'est une estimation, elle peut se tromper.
 
 ## Galerie
 
@@ -206,6 +214,7 @@ Le bouton "Convertir" crée une copie dans un autre format. L'original ne change
 | Ctrl + F8 | filmer une zone en GIF, puis terminer |
 | Ctrl + F9 | enregistrer l'écran en vidéo, puis terminer |
 | Ctrl + F10 | garder les dernières secondes du replay |
+| Win + Alt + V | ouvrir l'historique du presse-papiers |
 | Échap | annuler, fermer |
 | Ctrl + F | chercher dans la galerie |
 | Flèches, Entrée | se déplacer, ouvrir |

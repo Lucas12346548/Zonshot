@@ -1,5 +1,12 @@
 # Changements
 
+## Version 1.28.0
+1. Nouveau menu Presse-papiers. Zonshot garde les textes et les images que tu copies avec Ctrl + C, même réduit, jusqu'à 500 éléments, et les retrouve après un redémarrage.
+2. Recherche, aperçu, date, recopie en un clic, épingles, suppression, bouton Vider et effacement automatique au choix.
+3. Win + Alt + V ouvre l'historique de n'importe où. Tape un mot, Entrée, et c'est recopié. Le raccourci se change, et Win + V est possible depuis Réglages.
+4. Tout reste sur ton PC, chiffré avec ta session Windows. Les copies des gestionnaires de mots de passe ne sont jamais gardées, et Zonshot ignore ce qui ressemble à un mot de passe, une carte ou un IBAN.
+5. Bouton Pause 1 h, et un réglage pour couper l'historique.
+
 ## Version 1.27.0
 1. Nouveau menu YouTube, juste au-dessus de Corbeille. Colle le lien d'une vidéo ou d'un short, choisis vidéo et son, vidéo sans son ou audio MP3, en 720p, 1080p ou dans la meilleure qualité.
 2. Le fichier va dans Vidéos, YouTube. De là, tu peux le lire ou l'ouvrir dans le monteur.

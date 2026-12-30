@@ -30,7 +30,7 @@ const KNOWN: [(&str, Format); 11] = [
 ];
 
 /// Au-delà, l'image ne tiendrait pas en mémoire.
-const MAX_PIXELS: u64 = 300_000_000;
+pub const MAX_PIXELS: u64 = 300_000_000;
 
 impl Format {
     pub const ALL: [Format; 6] = [Png, Webp, Jpg, Tiff, Bmp, Gif];
@@ -191,7 +191,11 @@ pub fn decode_thumb(path: &Path, max: (u32, u32)) -> windows::core::Result<Pixel
     if crate::clips::is_video(path) {
         return crate::clips::thumb(path, max);
     }
-    let p = decode_file(path, Some(max), true)?;
+    let p = if path.extension().is_some_and(|e| e == crate::presse::EXT) {
+        crate::presse::thumb(path, Some(max)).ok_or(windows::core::Error::from(windows::Win32::Foundation::E_FAIL))?
+    } else {
+        decode_file(path, Some(max), true)?
+    };
     let (w, h) = (p.w.min(max.0), p.h.min(max.1));
     if (w, h) == (p.w, p.h) {
         return Ok(p);

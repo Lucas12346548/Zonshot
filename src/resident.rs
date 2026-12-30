@@ -4,12 +4,13 @@ use crate::format;
 use crate::imaging::{self, Pixels};
 use crate::link::*;
 use crate::sys::{self, Hotkey};
-use crate::{clipboard, moteur, store, tray, update, video};
+use crate::{clipboard, moteur, presse, store, tray, update, video};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::time::Instant;
 use windows::core::w;
 use windows::Win32::Foundation::*;
+use windows::Win32::System::DataExchange::{AddClipboardFormatListener, RemoveClipboardFormatListener};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
@@ -28,14 +29,20 @@ const GIF_ID: i32 = 2;
 const REC_ID: i32 = 3;
 const CLIP_ID: i32 = 4;
 const READ_ID: i32 = 5;
+const HIST_ADDED: u32 = WM_APP + 47;
+const HIST_ID: i32 = 6;
+/// Petite attente après une copie : certaines applications écrivent en plusieurs fois.
+const HIST_TIMER: usize = 0x5A50;
 
 struct Core {
     hwnd: HWND,
     cfg: Config,
     /// Raccourcis demandés à Windows : capture, GIF, vidéo, clip.
-    reg: [Option<Hotkey>; 5],
-    ok: [bool; 5],
+    reg: [Option<Hotkey>; 6],
+    ok: [bool; 6],
     video: Video,
+    /// Windows nous prévient des copies.
+    hist: bool,
     /// Un film est en cours, ou sa zone est en train d'être choisie.
     filming: bool,
     paused: bool,
@@ -107,9 +114,10 @@ pub unsafe fn run(auto: bool) -> windows::core::Result<()> {
         *c.borrow_mut() = Some(Core {
             hwnd,
             cfg,
-            reg: [None; 5],
-            ok: [true; 5],
+            reg: [None; 6],
+            ok: [true; 6],
             video: Video::default(),
+            hist: false,
             filming: false,
             paused: false,
             suspended: false,
@@ -131,6 +139,8 @@ pub unsafe fn run(auto: bool) -> windows::core::Result<()> {
     if !sync()[0] {
         notify("badkey", true);
     }
+    hist_sync();
+    hist_tidy();
     video_sync();
     if !hidden {
         open("show");
@@ -151,14 +161,14 @@ fn tip() -> String {
 }
 
 /// Aligne les raccourcis globaux et l'icône sur les réglages. Renvoie `false` pour un raccourci déjà pris.
-fn sync() -> [bool; 5] {
-    let Some((h, want, have, ok, film)) = with(|c| (c.hwnd, if c.paused || c.suspended { [None; 5] } else { c.cfg.keys() }, c.reg, c.ok, c.video.film.is_some())) else { return [true; 5] };
+fn sync() -> [bool; 6] {
+    let Some((h, want, have, ok, film)) = with(|c| (c.hwnd, if c.paused || c.suspended { [None; 6] } else { c.cfg.keys() }, c.reg, c.ok, c.video.film.is_some())) else { return [true; 6] };
     tray::add(h, &tip(), film);
-    if want == have && ok == [true; 5] {
+    if want == have && ok == [true; 6] {
         return ok;
     }
-    let mut ok = [true; 5];
-    let ids = [HOTKEY_ID, GIF_ID, REC_ID, CLIP_ID, READ_ID];
+    let mut ok = [true; 6];
+    let ids = [HOTKEY_ID, GIF_ID, REC_ID, CLIP_ID, READ_ID, HIST_ID];
     unsafe {
         // Tous libérés d'abord : deux raccourcis peuvent avoir été échangés.
         for id in ids {
@@ -167,6 +177,11 @@ fn sync() -> [bool; 5] {
         for (i, id) in ids.into_iter().enumerate() {
             if let Some(k) = want[i] {
                 ok[i] = RegisterHotKey(Some(h), id, HOT_KEY_MODIFIERS(k.mods) | MOD_NOREPEAT, k.vk).is_ok();
+                // Windows garde Win + V pour lui jusqu'à la prochaine session : un raccourci voisin en attendant.
+                if !ok[i] && id == HIST_ID && k == presse::WIN_V {
+                    let s = presse::SPARE;
+                    let _ = RegisterHotKey(Some(h), id, HOT_KEY_MODIFIERS(s.mods) | MOD_NOREPEAT, s.vk);
+                }
             }
         }
     }
@@ -175,6 +190,41 @@ fn sync() -> [bool; 5] {
         c.ok = ok;
     });
     ok
+}
+
+/// Demande à Windows de prévenir à chaque copie, ou d'arrêter. Aucune surveillance en boucle.
+fn hist_sync() {
+    let Some((h, want, have)) = with(|c| (c.hwnd, c.cfg.hist, std::mem::replace(&mut c.hist, c.cfg.hist))) else { return };
+    unsafe {
+        if want && !have {
+            let _ = AddClipboardFormatListener(h);
+        } else if have && !want {
+            let _ = RemoveClipboardFormatListener(h);
+        }
+    }
+}
+
+/// Lit la copie dans un fil à part, qui s'arrête aussitôt : les raccourcis et les jeux ne l'attendent pas.
+fn hist_take() {
+    let Some((me, max, days, secret)) = with(|c| (c.hwnd.0 as isize, c.cfg.hist_max, c.cfg.hist_days, c.cfg.hist_secret)) else { return };
+    std::thread::spawn(move || {
+        sys::background_thread();
+        if presse::take(&presse::Store::mine(), max, days, secret) {
+            unsafe {
+                let _ = PostMessageW(Some(HWND(me as *mut _)), HIST_ADDED, WPARAM(0), LPARAM(0));
+            }
+        }
+    });
+}
+
+/// Retire ce qui est trop vieux, au lancement puis une fois par jour.
+fn hist_tidy() {
+    if let Some((max, days)) = with(|c| (c.cfg.hist_max, c.cfg.hist_days)) {
+        std::thread::spawn(move || {
+            sys::background_thread();
+            presse::Store::mine().tidy(max, days);
+        });
+    }
 }
 
 /// Transmet un ordre à l'interface, en la lançant si besoin.
@@ -772,6 +822,20 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             WM_HOTKEY if wp.0 as i32 == REC_ID => record(),
             WM_HOTKEY if wp.0 as i32 == CLIP_ID => clip(),
             WM_HOTKEY if wp.0 as i32 == READ_ID => crate::ocr::run(),
+            WM_HOTKEY if wp.0 as i32 == HIST_ID => open("clipboard"),
+            WM_CLIPBOARDUPDATE => {
+                if with(|c| c.cfg.hist && c.cfg.hist_pause <= sys::now_unix()) == Some(true) {
+                    SetTimer(Some(h), HIST_TIMER, 120, None);
+                }
+            }
+            WM_TIMER if wp.0 == HIST_TIMER => {
+                let _ = KillTimer(Some(h), HIST_TIMER);
+                hist_take();
+            }
+            HIST_ADDED => {
+                whisper("presse");
+                sys::trim_memory();
+            }
             CORE_VIDEO => match wp.0 {
                 0 => record(),
                 1 => clip(),
@@ -800,6 +864,7 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     c.cfg = Config::load();
                     c.video.fails = 0;
                 });
+                hist_sync();
                 video_sync();
             }
             CORE_SUSPEND => {
@@ -826,6 +891,7 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                         c.cfg = Config::load();
                     }
                 });
+                hist_sync();
                 let bits = sync().iter().enumerate().fold(KEYS, |n, (i, ok)| n | (!ok as usize) << i);
                 video_sync();
                 return LRESULT(bits as isize);
@@ -851,6 +917,7 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             WM_TIMER if wp.0 == UPDATE_TIMER => {
                 SetTimer(Some(h), UPDATE_TIMER, 24 * 3600 * 1000, None);
                 check_update(false);
+                hist_tidy();
             }
             WM_TIMER if wp.0 == VIDEO_TIMER => video_sync(),
             SHOT_READY => {

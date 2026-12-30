@@ -462,6 +462,40 @@ fn drop_settings() {
     let _ = std::fs::remove_dir(d);
 }
 
+/// Rend Win + V à Windows, seulement si c'est Zonshot qui l'a pris.
+fn give_win_v_back() {
+    let ours = w!("Software\\Zonshot");
+    let keys = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced");
+    if read_str(HKEY_CURRENT_USER, ours, w!("WinV")).is_none() {
+        return;
+    }
+    let left: String = read_str(HKEY_CURRENT_USER, keys, w!("DisabledHotkeys")).unwrap_or_default().chars().filter(|c| !c.eq_ignore_ascii_case(&'V')).collect();
+    unsafe {
+        if let Some(k) = open_key(HKEY_CURRENT_USER, keys) {
+            if left.is_empty() {
+                let _ = RegDeleteValueW(k, w!("DisabledHotkeys"));
+            } else {
+                set_str(k, w!("DisabledHotkeys"), &left);
+            }
+            let _ = RegCloseKey(k);
+        }
+        let _ = RegDeleteKeyExW(HKEY_CURRENT_USER, ours, KEY_WOW64_64KEY.0, None);
+    }
+}
+
+/// Historique du presse-papiers : seulement les fichiers que Zonshot fabrique.
+fn drop_history() {
+    let Some(d) = known(&FOLDERID_LocalAppData).map(|d| d.join("Zonshot").join("Presse-papiers")) else { return };
+    for e in std::fs::read_dir(&d).into_iter().flatten().flatten() {
+        let n = e.file_name().to_string_lossy().into_owned();
+        if n.ends_with(".zpp") || n.starts_with("liste.") {
+            let _ = std::fs::remove_file(e.path());
+        }
+    }
+    let _ = std::fs::remove_dir(&d);
+    let _ = std::fs::remove_dir(d.parent().unwrap());
+}
+
 pub fn uninstall(dir: &Path, settings: bool, step: impl Fn(f32, &'static str)) -> Res<()> {
     step(0.1, "Fermeture de Zonshot");
     close_running()?;
@@ -477,6 +511,7 @@ pub fn uninstall(dir: &Path, settings: bool, step: impl Fn(f32, &'static str)) -
             let _ = RegCloseKey(k);
         }
     }
+    give_win_v_back();
     // Le moteur vidéo est retiré dans tous les cas : 53 Mo qui ne servent à rien sans Zonshot.
     if let Some(d) = known(&FOLDERID_LocalAppData) {
         let _ = std::fs::remove_dir_all(d.join("Zonshot").join("Moteur video"));
@@ -484,6 +519,7 @@ pub fn uninstall(dir: &Path, settings: bool, step: impl Fn(f32, &'static str)) -
     }
     if settings {
         drop_settings();
+        drop_history();
     }
     step(1.0, "Terminé");
     Ok(())

@@ -37,6 +37,10 @@ pub enum Msg {
     Ping([bool; 3]),
     /// Téléchargement YouTube.
     Tube(crate::youtube::News),
+    /// Historique du presse-papiers : numéro d'ordre et liste.
+    Presse(u64, Vec<crate::presse::Item>),
+    /// Élément prêt à repartir dans le presse-papiers. `None` : il ne se lit plus.
+    PresseBack(u64, Option<crate::clipboard::Back>),
     /// Moteur, écrans, micros et vidéos du dossier.
     Video(Box<crate::clips::Info>),
     /// Une ligne du téléchargement du moteur (voir `moteur::run_install`).

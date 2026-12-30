@@ -28,6 +28,14 @@ pub struct Config {
     pub gif_key: Hotkey,
     /// Lecture de texte à l'écran (OCR).
     pub read_key: Hotkey,
+    /// Historique du presse-papiers.
+    pub hist: bool,
+    pub hist_key: Hotkey,
+    pub hist_secret: bool,
+    pub hist_max: u32,
+    pub hist_days: u32,
+    /// En pause jusqu'à cette date.
+    pub hist_pause: i64,
     /// Visualiseur de frappe pendant l'enregistrement : 0 = éteint, sinon numéro de disposition + 1.
     pub keyviz: u8,
     /// Coin de l'affichage : 0 haut-gauche, 1 haut-droite, 2 bas-gauche, 3 bas-droite.
@@ -309,6 +317,12 @@ impl Default for Config {
             notify: Notify::All,
             gif_key: Hotkey { mods: 2, vk: 0x77 },
             read_key: Hotkey { mods: 0, vk: 0x78 },
+            hist: true,
+            hist_key: crate::presse::SPARE,
+            hist_secret: true,
+            hist_max: 500,
+            hist_days: 0,
+            hist_pause: 0,
             keyviz: 0,
             keyviz_corner: 3,
             keyviz_mouse: true,
@@ -381,6 +395,19 @@ impl Config {
                         }
                     }
                 }
+                "hist" => c.hist = b,
+                "hist_key" => {
+                    if let Some((Ok(mods), Ok(vk))) = v.split_once(',').map(|(m, k)| (m.parse(), k.parse())) {
+                        let h = Hotkey { mods, vk };
+                        if h.usable() {
+                            c.hist_key = h;
+                        }
+                    }
+                }
+                "hist_secret" => c.hist_secret = b,
+                "hist_max" => c.hist_max = v.parse().ok().filter(|n| crate::presse::MAXES.contains(n)).unwrap_or(500),
+                "hist_days" => c.hist_days = v.parse().ok().filter(|n| crate::presse::DAYS.contains(n)).unwrap_or(0),
+                "hist_pause" => c.hist_pause = v.parse().unwrap_or(0),
                 "keyviz" => c.keyviz = v.parse().ok().filter(|n| *n <= 10).unwrap_or(0),
                 "keyviz_corner" => c.keyviz_corner = v.parse().ok().filter(|n| *n <= 3).unwrap_or(3),
                 "keyviz_mouse" => c.keyviz_mouse = v != "0",
@@ -432,13 +459,16 @@ impl Config {
             self.format.ext(), self.quality, self.notify as u8, self.host,
             self.gif_key.mods, self.gif_key.vk, self.read_key.mods, self.read_key.vk, self.keyviz, self.keyviz_corner, self.keyviz_mouse as u8, self.film_sound, b(self.film_card), self.gif_fps, self.gif_max,
             self.theme, self.accent, self.custom, self.corners, b(self.anims), b(self.welcomed), self.notes_seen, b(self.cloud_auto), b(self.cloud_auto_od), b(self.cloud_auto_db), b(self.cloud_link_clip)
+        ) + &format!(
+            "hist={}\nhist_key={},{}\nhist_secret={}\nhist_max={}\nhist_days={}\nhist_pause={}\n",
+            b(self.hist), self.hist_key.mods, self.hist_key.vk, b(self.hist_secret), self.hist_max, self.hist_days, self.hist_pause
         ) + &self.video.write()
     }
 
     /// Raccourcis demandés à Windows : capture, GIF, vidéo, clip. Les deux derniers n'existent qu'avec la vidéo.
-    pub fn keys(&self) -> [Option<Hotkey>; 5] {
+    pub fn keys(&self) -> [Option<Hotkey>; 6] {
         let v = |k: Hotkey| self.video.on.then_some(k);
-        [Some(self.hotkey), Some(self.gif_key), v(self.video.rec_key), v(self.video.clip_key), Some(self.read_key)]
+        [Some(self.hotkey), Some(self.gif_key), v(self.video.rec_key), v(self.video.clip_key), Some(self.read_key), self.hist.then_some(self.hist_key)]
     }
 
     pub fn key_mut(&mut self, i: usize) -> &mut Hotkey {
@@ -447,7 +477,8 @@ impl Config {
             1 => &mut self.gif_key,
             2 => &mut self.video.rec_key,
             3 => &mut self.video.clip_key,
-            _ => &mut self.read_key,
+            4 => &mut self.read_key,
+            _ => &mut self.hist_key,
         }
     }
 

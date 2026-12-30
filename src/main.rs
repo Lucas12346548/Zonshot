@@ -34,6 +34,7 @@ mod obs;
 mod pages;
 mod link;
 mod panels;
+mod presse;
 mod mpv;
 mod player;
 mod wallpaper;
@@ -531,6 +532,26 @@ fn order(s: &str) {
             show(Some(Page::Gallery));
         }
         "settings" => show(Some(Page::Settings)),
+        "clipboard" => {
+            let h = main_hwnd();
+            let away = unsafe { !IsWindowVisible(h).as_bool() || IsIconic(h).as_bool() || GetForegroundWindow() != h };
+            with(|a| {
+                a.presse.open();
+                a.ui.focus = 0;
+            });
+            presse::reload();
+            show(Some(Page::Presse));
+            with(|a| {
+                a.presse.quick = away;
+                a.ui.focus = ui::id("pp-search");
+            });
+        }
+        // Une copie vient d'être gardée.
+        "presse" => {
+            if with(|a| a.page == Page::Presse) == Some(true) {
+                presse::reload();
+            }
+        }
         "stats" => show(Some(Page::Stats)),
         "videos" => {
             // Aussi quand la page est déjà ouverte : la liste a pu changer.
@@ -676,11 +697,11 @@ fn after() {
     // Le raccourci est suspendu pendant qu'on en choisit un autre, puis le gardien relit les réglages.
     let said = link::ask_core(link::CORE_PAUSE, want.is_none() as usize);
     // Sans réponse, le gardien est occupé : on ne l'accuse pas d'un raccourci déjà pris.
-    let bad = if said & link::KEYS != 0 && want.is_some() { said & 31 } else { 0 };
+    let bad = if said & link::KEYS != 0 && want.is_some() { said & 63 } else { 0 };
     let ok = bad & 1 == 0;
     let first = with(|a| {
         a.registered = want;
-        a.key_ok = [0, 1, 2, 3, 4].map(|i| bad >> i & 1 == 0);
+        a.key_ok = [0, 1, 2, 3, 4, 5].map(|i| bad >> i & 1 == 0);
         !std::mem::replace(&mut a.asked, true)
     });
     if !ok && want.is_some() && first == Some(false) {
@@ -964,6 +985,41 @@ fn exec(c: Cmd) {
         }
         Cmd::Update(install) => update_core(install),
         Cmd::Video(d) => video(d),
+        Cmd::PresseBack(id) => {
+            let Some(it) = with(|a| a.presse.items.iter().find(|i| i.id == id).cloned()).flatten() else { return };
+            worker::heavy(move || worker::post(Msg::PresseBack(id, presse::Store::mine().open(&it))));
+        }
+        Cmd::PressePin(id) => {
+            let full = with(|a| {
+                let n = a.presse.items.iter().filter(|i| i.pin).count();
+                let on = a.presse.items.iter().any(|i| i.id == id && i.pin);
+                !on && n * 2 >= a.cfg.hist_max as usize
+            });
+            if full == Some(true) {
+                toast(Toast::new("presse", Kind::Warn, "Trop d'éléments épinglés", "La moitié de l'historique est déjà épinglée. Enlève une épingle d'abord."));
+            } else {
+                presse::work(move |s| s.pin(id));
+            }
+        }
+        Cmd::PresseDrop(id) => presse::work(move |s| s.remove(id)),
+        Cmd::PresseClear => presse::work(|s| s.clear()),
+        Cmd::PresseTidy => {
+            let Some((max, days)) = with(|a| (a.cfg.hist_max, a.cfg.hist_days)) else { return };
+            presse::work(move |s| {
+                s.tidy(max, days);
+                s.load()
+            });
+        }
+        Cmd::WinV(on) => {
+            if !presse::free_win_v(on) {
+                toast(Toast::new("presse", Kind::Error, "Windows a refusé", "Ce réglage est protégé sur ce PC."));
+                return;
+            }
+            with(|a| a.cfg.hist_key = if on { presse::WIN_V } else { presse::SPARE });
+            exec(Cmd::Save);
+            let s = if on { "Ferme ta session Windows et rouvre-la : Win + V ouvrira Zonshot." } else { "Win + V revient à Windows à ta prochaine session." };
+            toast(Toast::new("presse", Kind::Ok, "C'est noté", s));
+        }
         Cmd::Minimize => unsafe {
             let _ = ShowWindow(h, SW_MINIMIZE);
         },
@@ -2113,6 +2169,28 @@ fn work(m: Msg) {
                 exec(Cmd::DropboxSend(path, true));
             }
         }
+        Msg::Presse(no, v) => {
+            with(|a| a.presse.hear(no, v));
+            repaint(false);
+        }
+        Msg::PresseBack(id, b) => match b {
+            Some(b) if clipboard::give_back(h, &b) => {
+                let quick = with(|a| {
+                    a.presse.told(id);
+                    std::mem::take(&mut a.presse.quick)
+                });
+                if quick == Some(true) {
+                    exec(Cmd::Minimize);
+                    toast(Toast::new("presse", Kind::Ok, "Copié", "Colle avec Ctrl + V."));
+                }
+                repaint(false);
+            }
+            Some(_) => clipboard_busy(),
+            None => {
+                toast(Toast::new("presse", Kind::Error, "Élément illisible", "Son fichier a été effacé ou abîmé."));
+                presse::reload();
+            }
+        },
         Msg::Tube(n) => {
             let end = matches!(n, youtube::News::End(_));
             if let Some(f) = with(|a| a.tube.hear(n)).flatten() {
@@ -2231,7 +2309,7 @@ fn record_key(vk: u32) {
             let me = a.rec_key;
             // Aussi les raccourcis de la vidéo quand elle est coupée : elle peut être remise plus tard.
             let v = &a.cfg.video;
-            if [a.cfg.hotkey, a.cfg.gif_key, v.rec_key, v.clip_key, a.cfg.read_key].iter().enumerate().any(|(i, o)| i != me && *o == k) {
+            if [a.cfg.hotkey, a.cfg.gif_key, v.rec_key, v.clip_key, a.cfg.read_key, a.cfg.hist_key].iter().enumerate().any(|(i, o)| i != me && *o == k) {
                 return true;
             }
             *a.cfg.key_mut(me) = k;

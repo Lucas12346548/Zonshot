@@ -123,6 +123,34 @@ pub fn set_autostart(on: bool) -> bool {
     }
 }
 
+/// Un texte du registre de l'utilisateur.
+pub fn reg_text(key: PCWSTR, name: PCWSTR) -> Option<String> {
+    unsafe {
+        let (mut b, mut n) = ([0u16; 512], 1024u32);
+        (RegGetValueW(HKEY_CURRENT_USER, key, name, RRF_RT_REG_SZ, None, Some(b.as_mut_ptr() as *mut _), Some(&mut n)) == ERROR_SUCCESS)
+            .then(|| String::from_utf16_lossy(&b[..(n as usize / 2).saturating_sub(1)]))
+    }
+}
+
+/// Écrit ce texte, ou l'enlève.
+pub fn set_reg_text(key: PCWSTR, name: PCWSTR, v: Option<&str>) -> bool {
+    unsafe {
+        let mut k = HKEY::default();
+        if RegCreateKeyW(HKEY_CURRENT_USER, key, &mut k) != ERROR_SUCCESS {
+            return false;
+        }
+        let r = match v {
+            Some(v) => {
+                let v = wide(v);
+                RegSetValueExW(k, name, None, REG_SZ, Some(std::slice::from_raw_parts(v.as_ptr() as *const u8, v.len() * 2)))
+            }
+            None => RegDeleteValueW(k, name),
+        };
+        let _ = RegCloseKey(k);
+        r == ERROR_SUCCESS || v.is_none() && r == ERROR_FILE_NOT_FOUND
+    }
+}
+
 /// Le fil courant laisse passer les autres programmes.
 pub fn background_thread() {
     use windows::Win32::System::Threading::*;
