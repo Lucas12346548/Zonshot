@@ -16,6 +16,7 @@ mod cloud;
 mod ocr;
 mod keyviz;
 mod convert;
+mod monteur;
 mod ffmpeg;
 mod shellmenu;
 mod drive;

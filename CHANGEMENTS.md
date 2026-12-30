@@ -1,5 +1,10 @@
 # Changements
 
+## Version 1.20.0
+1. Base du mini monteur vidéo. Le moteur sait couper un passage, recadrer en plusieurs formats (short 9:16, carré, portrait, paysage) et séparer la piste son dans un fichier à part.
+2. La coupe sans recadrage se fait en copie de flux, donc instantanée et sans perte. Le recadrage prend l'encodage matériel du GPU si présent (NVIDIA NVENC, AMD AMF, Intel QSV), sinon le processeur, pour garder le débit d'images élevé.
+3. Tout passe par ffmpeg. Moteur prouvé de bout en bout sur un vrai Windows à chaque version. L'interface du monteur (aperçu, poignées de coupe, boutons) arrive ensuite.
+
 ## Version 1.19.0
 1. Nouveau: visualiseur de frappe pendant l'enregistrement, dans le style Medal. Un petit clavier compact et une souris s'affichent dans un coin du clip, et les touches s'allument quand tu les presses. Les clics et la molette de la souris aussi.
 2. Dix dispositions de clavier au choix, les plus connues d'abord (QWERTY, AZERTY, QWERTZ, Dvorak, Colemak...), et la langue de ton clavier Windows affichée en haut.

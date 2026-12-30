@@ -46,7 +46,7 @@ fn consent() -> bool {
     unsafe { MessageBoxW(None, t, w!("Zonshot"), MB_YESNO | MB_ICONQUESTION) == IDYES }
 }
 
-fn install() -> Result<(), String> {
+pub(crate) fn install() -> Result<(), String> {
     let zip = fetch().ok_or("Le téléchargement de ffmpeg a échoué. Vérifie ta connexion, puis réessaie.")?;
     let exe = extract(&zip, "bin/ffmpeg.exe")?;
     let base = dir();
