@@ -57,6 +57,20 @@ impl Fmt {
             Fmt::Landscape => "paysage",
         }
     }
+
+    /// Suffixe du fichier monté. Contient toujours « montage » : la galerie
+    /// reconnaît la vidéo montée et affiche le badge rouge.
+    fn montage_suffix(self) -> String {
+        match self {
+            Fmt::Original => "montage".into(),
+            _ => format!("montage {}", self.suffix()),
+        }
+    }
+}
+
+/// Une vidéo montée se reconnaît à « montage » dans son nom.
+pub fn is_montage(path: &Path) -> bool {
+    path.file_stem().and_then(|s| s.to_str()).map(|s| s.to_lowercase().contains("montage")).unwrap_or(false)
 }
 
 // ----------------------------------------------------------------- encodage
@@ -147,6 +161,76 @@ pub fn export_args(input: &Path, start: Option<f64>, end: Option<f64>, fmt: Fmt,
     a
 }
 
+/// Arguments ffmpeg pour garder plusieurs morceaux et les recoller, au format
+/// voulu. Un seul morceau sans recadrage : copie de flux, instantanée. Sinon
+/// trim plus concat en une passe, recadrage et encodage GPU si présent.
+pub fn export_segments_args(input: &Path, keep: &[(f64, f64)], fmt: Fmt, enc: &str, audio: bool, out: &Path) -> Vec<String> {
+    // Un seul passage contigu sans recadrage : copie de flux, zéro processeur.
+    if keep.len() == 1 && fmt == Fmt::Original {
+        return export_args(input, Some(keep[0].0), Some(keep[0].1), fmt, enc, out);
+    }
+    let mut a: Vec<String> = ["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i"].iter().map(|s| s.to_string()).collect();
+    a.push(input.to_string_lossy().into_owned());
+
+    let n = keep.len();
+    let mut parts: Vec<String> = Vec::new();
+    for (i, (s, e)) in keep.iter().enumerate() {
+        parts.push(format!("[0:v]trim=start={}:end={},setpts=PTS-STARTPTS[v{i}]", t(*s), t(*e)));
+        if audio {
+            parts.push(format!("[0:a]atrim=start={}:end={},asetpts=PTS-STARTPTS[a{i}]", t(*s), t(*e)));
+        }
+    }
+    let mut cat = String::new();
+    for i in 0..n {
+        cat += &format!("[v{i}]");
+        if audio {
+            cat += &format!("[a{i}]");
+        }
+    }
+    cat += &format!("concat=n={n}:v=1:a={}[vc]", audio as u8);
+    if audio {
+        cat += "[ac]";
+    }
+    parts.push(cat);
+
+    let vlabel = match fmt.filter() {
+        Some(vf) => {
+            parts.push(format!("[vc]{vf}[vout]"));
+            "[vout]"
+        }
+        None => "[vc]",
+    };
+    a.push("-filter_complex".into());
+    a.push(parts.join(";"));
+    a.push("-map".into());
+    a.push(vlabel.into());
+    if audio {
+        a.push("-map".into());
+        a.push("[ac]".into());
+    }
+    a.extend(enc_args(enc));
+    a.extend(["-pix_fmt", "yuv420p"].iter().map(|s| s.to_string()));
+    if audio {
+        a.extend(["-c:a", "aac"].iter().map(|s| s.to_string()));
+    }
+    a.push("-movflags".into());
+    a.push("+faststart".into());
+    a.push(out.to_string_lossy().into_owned());
+    a
+}
+
+/// Vrai si le fichier a une piste son. ffmpeg décrit les flux sur sa sortie
+/// d'erreur ; pas besoin de ffprobe.
+fn has_audio(ff: &Path, input: &Path) -> bool {
+    use std::os::windows::process::CommandExt;
+    std::process::Command::new(ff)
+        .args(["-hide_banner", "-i", &input.to_string_lossy()])
+        .creation_flags(0x0800_0000)
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stderr).contains("Audio:"))
+        .unwrap_or(false)
+}
+
 pub fn mute_args(input: &Path, out: &Path) -> Vec<String> {
     vec![
         "-hide_banner".into(), "-loglevel".into(), "error".into(), "-nostdin".into(), "-y".into(),
@@ -201,6 +285,21 @@ pub fn cut(ff: &Path, input: &Path, start: Option<f64>, end: Option<f64>, fmt: F
     let ext = if fmt == Fmt::Original { ext_of(input) } else { "mp4".into() };
     let out = out_path(input, fmt.suffix(), &ext);
     run(ff, &export_args(input, start, end, fmt, encoder(ff), &out)).then_some(out)
+}
+
+/// Monte : garde les morceaux `keep` (dans l'ordre), recolle, recadre au
+/// format voulu et écrit à côté de la source, jamais par-dessus. Le nom porte
+/// « montage » et garde le préfixe de la source, donc un clip reste un clip.
+/// Rend le fichier produit.
+pub fn make(ff: &Path, input: &Path, keep: &[(f64, f64)], fmt: Fmt) -> Option<PathBuf> {
+    if keep.is_empty() {
+        return None;
+    }
+    let copie = keep.len() == 1 && fmt == Fmt::Original;
+    let ext = if copie { ext_of(input) } else { "mp4".into() };
+    let out = out_path(input, &fmt.montage_suffix(), &ext);
+    let audio = has_audio(ff, input);
+    run(ff, &export_segments_args(input, keep, fmt, encoder(ff), audio, &out)).then_some(out)
 }
 
 /// Sépare : écrit la vidéo sans son et le son à part. Rend les deux chemins.
@@ -261,6 +360,57 @@ mod tests {
     }
 
     #[test]
+    fn un_seul_morceau_original_copie() {
+        // Un passage, format d'origine : copie de flux, pas de filtre.
+        let a = export_segments_args(Path::new("in.mp4"), &[(2.0, 5.0)], Fmt::Original, "libx264", true, Path::new("out.mp4"));
+        assert!(a.windows(2).any(|w| w[0] == "-c" && w[1] == "copy"));
+        assert!(!a.iter().any(|s| s == "-filter_complex"));
+    }
+
+    #[test]
+    fn plusieurs_morceaux_concat() {
+        // Deux morceaux gardés : trim plus concat en une passe.
+        let a = export_segments_args(Path::new("in.mp4"), &[(0.0, 2.0), (5.0, 7.0)], Fmt::Original, "libx264", true, Path::new("out.mp4"));
+        let fc = a.iter().position(|s| s == "-filter_complex").map(|i| &a[i + 1]).expect("filter_complex");
+        assert_eq!(fc.matches("[0:v]trim=start").count(), 2);
+        assert_eq!(fc.matches("[0:a]atrim=start").count(), 2);
+        assert!(fc.contains("concat=n=2:v=1:a=1"));
+        assert!(a.windows(2).any(|w| w[0] == "-movflags" && w[1] == "+faststart"));
+        assert!(a.iter().any(|s| s == "libx264")); // recollage = ré-encodage
+    }
+
+    #[test]
+    fn morceaux_recadres() {
+        // Morceaux recollés et recadrés en short vertical.
+        let a = export_segments_args(Path::new("in.mp4"), &[(0.0, 2.0), (5.0, 7.0)], Fmt::Short, "libx264", true, Path::new("out.mp4"));
+        let fc = a.iter().position(|s| s == "-filter_complex").map(|i| &a[i + 1]).unwrap();
+        assert!(fc.contains("concat=n=2:v=1:a=1[vc][ac]"));
+        assert!(fc.contains("crop=1080:1920[vout]"));
+        assert!(a.windows(2).any(|w| w[0] == "-map" && w[1] == "[vout]"));
+        assert!(a.windows(2).any(|w| w[0] == "-pix_fmt" && w[1] == "yuv420p"));
+    }
+
+    #[test]
+    fn sans_son() {
+        // Vidéo muette : pas d'atrim, concat sans audio, pas d'encodeur son.
+        let a = export_segments_args(Path::new("in.mp4"), &[(0.0, 2.0), (5.0, 7.0)], Fmt::Short, "libx264", false, Path::new("out.mp4"));
+        let fc = a.iter().position(|s| s == "-filter_complex").map(|i| &a[i + 1]).unwrap();
+        assert!(!fc.contains("atrim"));
+        assert!(fc.contains("concat=n=2:v=1:a=0[vc]"));
+        assert!(!fc.contains("[ac]"));
+        assert!(!a.iter().any(|s| s == "aac"));
+    }
+
+    #[test]
+    fn badge_montage() {
+        assert!(is_montage(Path::new("C:/v/Zonshot_clip_12 montage short.mp4")));
+        assert!(!is_montage(Path::new("C:/v/Zonshot_clip_12.mp4")));
+        // Le préfixe de la source est gardé : un clip monté reste un clip.
+        assert_eq!(Fmt::Short.montage_suffix(), "montage short");
+        assert_eq!(Fmt::Original.montage_suffix(), "montage");
+    }
+
+    #[test]
     fn noms() {
         let d = std::env::temp_dir().join(format!("zmo{}", std::process::id()));
         let _ = std::fs::create_dir_all(&d);
@@ -298,6 +448,16 @@ mod tests {
         let (v, a) = split(&ff, &src).expect("séparation");
         assert!(std::fs::metadata(&v).unwrap().len() > 0);
         assert!(std::fs::metadata(&a).unwrap().len() > 0);
+
+        // Montage réel : garder deux morceaux, les recoller et recadrer en short.
+        let monte = make(&ff, &src, &[(0.0, 1.0), (2.0, 3.0)], Fmt::Short).expect("montage");
+        assert!(is_montage(&monte), "nom montage");
+        let info = std::process::Command::new(&ff).args(["-i", monte.to_str().unwrap()]).output().unwrap();
+        let err = String::from_utf8_lossy(&info.stderr);
+        assert!(err.contains("1080x1920"), "résolution montage");
+        // Deux morceaux d'une seconde : environ deux secondes au total.
+        let dur = err.split("Duration:").nth(1).and_then(|s| s.split(',').next()).unwrap_or("").trim().to_string();
+        assert!(dur.starts_with("00:00:0"), "durée montée: {dur}");
 
         let _ = std::fs::remove_dir_all(&d);
     }

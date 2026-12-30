@@ -2,6 +2,7 @@
 use crate::app::{App, Cmd, Page, PAD};
 use crate::config::{CUSTOM_PRESET, FPS, HEIGHTS, PRESETS, SECS};
 use crate::gfx::*;
+use crate::monteur;
 use crate::moteur;
 use crate::panels::{Dialog, Of};
 use crate::screens::{self, Screen};
@@ -107,7 +108,7 @@ pub fn span(s: u32) -> String {
 }
 
 /// Durée écrite dans un fichier MP4, sans lire les images.
-fn duration(p: &Path) -> Option<u32> {
+pub(crate) fn duration(p: &Path) -> Option<u32> {
     let mut f = std::fs::File::open(p).ok()?;
     let len = f.metadata().ok()?.len();
     let (mut at, mut end) = (0u64, len);
@@ -536,36 +537,53 @@ impl App {
             p.text(if c.replay { "Clip" } else { "Vidéo" }, tag, 11.5, 600, Al::M, white());
             let name = c.shot.name.rsplit_once('.').map_or(c.shot.name.as_str(), |n| n.0);
             p.text(name, r(b.x + 14.0, b.bottom() - 51.0, b.w - 28.0, 22.0), 13.5, 600, Al::L, fg());
-            p.text(&format!("{}, {}", sys::pretty_date(c.shot.created), sys::pretty_size(c.shot.size)), r(b.x + 14.0, b.bottom() - 30.0, b.w - 50.0, 18.0), 12.0, 400, Al::L, soft());
+            let monte = monteur::is_montage(&c.shot.path);
+            let date_w = if monte { b.w - 128.0 } else { b.w - 50.0 };
+            p.text(&format!("{}, {}", sys::pretty_date(c.shot.created), sys::pretty_size(c.shot.size)), r(b.x + 14.0, b.bottom() - 30.0, date_w.max(60.0), 18.0), 12.0, 400, Al::L, soft());
+            // Badge rouge : cette vidéo est un montage.
+            if monte {
+                let bw = 62.0;
+                let mb = r(b.right() - 14.0 - bw - if online { 20.0 } else { 0.0 }, b.bottom() - 31.0, bw, 18.0);
+                p.fill(mb, 5.0, danger());
+                p.text("Montage", mb, 10.5, 700, Al::M, white());
+            }
             if online {
                 p.icon(Ic::Link, (b.right() - 22.0, b.bottom() - 21.0), 15.0, accent());
             }
             self.progress(ui, p, &c.shot.path, t, 9.0);
         });
         if hv > 0.05 {
-            let k = r(b.right() - 14.0 - 4.0 * 32.0, b.y + 14.0, 4.0 * 32.0, 32.0);
-            let mut run = None;
+            let k = r(b.right() - 14.0 - 5.0 * 32.0, b.y + 14.0, 5.0 * 32.0, 32.0);
+            let mut act: Option<u8> = None;
             p.with(hv, |p| {
                 p.fill(k, 8.0, pop());
-                for (j, (ic, act)) in [(Ic::Link, Do::Refresh), (Ic::Copy, Do::CopyFile(c.shot.path.clone())), (Ic::Folder, Do::Refresh), (Ic::Trash, Do::Trash(c.shot.path.clone()))].into_iter().enumerate() {
-                    if ui.icon_button(p, sub(me, 10 + j as u64), r(k.x + j as f32 * 32.0, k.y, 32.0, 32.0), ic, match j {
-                        0 if online => accent(),
-                        3 => danger(),
+                // Clap : ouvre le monteur. Puis lien, copie, dossier, corbeille.
+                for (j, ic) in [Ic::Clapper, Ic::Link, Ic::Copy, Ic::Folder, Ic::Trash].into_iter().enumerate() {
+                    let col = match j {
+                        0 => accent(),
+                        1 if online => accent(),
+                        4 => danger(),
                         _ => soft(),
-                    }, false) {
-                        run = Some((j, act));
+                    };
+                    if ui.icon_button(p, sub(me, 10 + j as u64), r(k.x + j as f32 * 32.0, k.y, 32.0, 32.0), ic, col, false) {
+                        act = Some(j as u8);
                     }
                 }
             });
-            match run {
-                Some((0, _)) => self.link_action(c.shot.path.clone()),
-                Some((2, _)) => self.cmds.push(Cmd::Reveal(c.shot.path.clone())),
-                Some((_, act)) => self.video_do(act),
-                None => {}
+            match act {
+                Some(0) => self.open_studio(c.shot.path.clone(), c.secs as f64),
+                Some(1) => self.link_action(c.shot.path.clone()),
+                Some(2) => self.video_do(Do::CopyFile(c.shot.path.clone())),
+                Some(3) => self.cmds.push(Cmd::Reveal(c.shot.path.clone())),
+                Some(4) => self.video_do(Do::Trash(c.shot.path.clone())),
+                _ => {}
             }
         }
         if q.clicked {
             self.video_do(Do::Play(c.shot.path.clone()));
+        }
+        if q.right {
+            self.open_menu(ui.mouse, crate::panels::Of::Clip(c.shot.path.clone()));
         }
     }
 

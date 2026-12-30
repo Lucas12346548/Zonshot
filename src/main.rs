@@ -19,6 +19,7 @@ mod convert;
 mod monteur;
 mod ffmpeg;
 mod shellmenu;
+mod studio;
 mod drive;
 mod onedrive;
 mod dropbox;
@@ -843,6 +844,13 @@ fn exec(c: Cmd) {
             }
         }
         Cmd::Trash(p) => trash(p),
+        Cmd::Play(p) => video(clips::Do::Play(p)),
+        Cmd::CopyFile(p) => video(clips::Do::CopyFile(p)),
+        Cmd::Montage(p) => {
+            let d = clips::duration(&p).unwrap_or(0) as f64;
+            with(|a| a.open_studio(p, d));
+            repaint(false);
+        }
         Cmd::Restore(p) => restore(p),
         Cmd::Purge(p) => {
             let r = with(|a| a.lib.purge(&p));

@@ -854,6 +854,22 @@ impl<'a> P<'a> {
                 poly(&[(20.0, 15.5), (15.5, 15.5), (15.5, 20.0)]);
                 poly(&[(4.0, 15.5), (8.5, 15.5), (8.5, 20.0)]);
             }
+            Ic::Clapper => {
+                // Le bas : l'ardoise. Le haut : la claquette avec ses rayures droites.
+                bx(3.5, 8.8, 17.0, 11.2, 2.0);
+                bx(3.5, 4.6, 17.0, 3.8, 1.0);
+                for x in [8.0, 12.5, 17.0] {
+                    poly(&[(x, 4.6), (x - 2.6, 8.4)]);
+                }
+            }
+            Ic::Scissors => {
+                // Deux anneaux en bas, deux lames croisées qui montent.
+                ring(8.6, 17.4, 2.3);
+                ring(15.4, 17.4, 2.3);
+                poly(&[(10.3, 15.8), (18.6, 5.2)]);
+                poly(&[(13.7, 15.8), (5.4, 5.2)]);
+                self.circle(p(12.0, 11.0), 0.9 * k, None, c);
+            }
             Ic::Up => {
                 poly(&[(12.0, 15.5), (12.0, 4.5)]);
                 poly(&[(7.2, 9.2), (12.0, 4.4), (16.8, 9.2)]);
@@ -1097,6 +1113,8 @@ pub enum Ic {
     Mute,
     Expand,
     Collapse,
+    Clapper,
+    Scissors,
 }
 
 pub fn as_rt<T: Interface>(t: &T) -> Result<ID2D1RenderTarget> {

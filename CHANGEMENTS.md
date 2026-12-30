@@ -1,5 +1,11 @@
 # Changements
 
+## Version 1.21.0
+1. Mini monteur vidéo. Dans la galerie Vidéos, l'icône clap sur une vidéo ouvre le monteur. Tu coupes à la tête de lecture avec le ciseau, tu choisis un morceau et tu le supprimes, flèches annuler et rétablir. Aperçu par le lecteur intégré, timeline à segments.
+2. Recadrage en plusieurs formats : original, 16:9, 1:1, 4:5, 9:16. Bouton pour séparer le son. Encodage GPU si présent, optimisé pour les petits PC.
+3. Le montage se range au même endroit que la vidéo d'origine, clip ou vidéo, avec un badge Montage rouge dans la galerie.
+4. Clic droit sur une vidéo : lire, monter, copier, transférer vers Google Drive, OneDrive et Dropbox, créer un lien, supprimer.
+
 ## Version 1.20.1
 1. Moteur de montage optimisé pour les petits PC. La coupe sans recadrage reste en copie de flux, zéro charge processeur et instantanée. Le recadrage sort en yuv420p, lu partout même sur vieux lecteurs, et prend le GPU si présent.
 2. Les fichiers exportés démarrent tout de suite à la lecture (index placé au début).

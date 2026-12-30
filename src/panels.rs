@@ -11,6 +11,7 @@ use std::time::Instant;
 #[derive(Clone, PartialEq)]
 pub enum Of {
     Shot(PathBuf),
+    Clip(PathBuf),
     Col(u32),
     Sort,
     SaveImage,
@@ -204,6 +205,34 @@ impl App {
                     if m.cols.contains(&id) {
                         v.push(it(Ic::Close, "Retirer de la collection", Do::Leave(p.clone(), id)));
                     }
+                }
+                v.push(None);
+                v.push(red("Supprimer", c(Cmd::Trash(p.clone()))));
+                v
+            }
+            Of::Clip(p) => {
+                let c = |c: Cmd| Do::Cmd(c);
+                let mut v = vec![
+                    it(Ic::Play, "Lire la vidéo", c(Cmd::Play(p.clone()))),
+                    it(Ic::Clapper, "Monter la vidéo", c(Cmd::Montage(p.clone()))),
+                    it(Ic::Copy, "Copier le fichier", c(Cmd::CopyFile(p.clone()))),
+                    it(Ic::Path, "Copier le chemin", c(Cmd::CopyPath(p.clone()))),
+                    it(Ic::Folder, "Ouvrir le dossier", c(Cmd::Reveal(p.clone()))),
+                    None,
+                ];
+                if crate::drive::is_connected() {
+                    v.push(it(Ic::Link, "Transférer vers Google Drive", c(Cmd::DriveSend(p.clone(), false))));
+                }
+                if crate::onedrive::is_connected() {
+                    v.push(it(Ic::Link, "Transférer vers OneDrive", c(Cmd::OneDriveSend(p.clone(), false))));
+                }
+                if crate::dropbox::is_connected() {
+                    v.push(it(Ic::Link, "Transférer vers Dropbox", c(Cmd::DropboxSend(p.clone(), false))));
+                }
+                if self.uploads.contains_key(p) {
+                    v.push(it(Ic::Link, "Envoi en cours", Do::Nothing));
+                } else {
+                    v.push(it(Ic::Link, "Créer un lien", Do::Link(p.clone())));
                 }
                 v.push(None);
                 v.push(red("Supprimer", c(Cmd::Trash(p.clone()))));

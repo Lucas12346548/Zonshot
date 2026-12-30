@@ -35,6 +35,9 @@ pub enum Cmd {
     CopyPath(PathBuf),
     Reveal(PathBuf),
     OpenWith(PathBuf),
+    Play(PathBuf),
+    Montage(PathBuf),
+    CopyFile(PathBuf),
     MakeLink(PathBuf),
     /// Met en ligne des images déposées, collées ou choisies.
     Send(Vec<PathBuf>),
@@ -234,6 +237,7 @@ pub struct App {
     pub(crate) counts: (usize, usize, HashMap<u32, usize>),
     pub scan_no: u64,
     pub editor: Option<Editor>,
+    pub montage: Option<crate::studio::Studio>,
     pub(crate) name: Input,
     pub(crate) name_err: &'static str,
     last_size: (u32, u32),
@@ -374,6 +378,7 @@ impl App {
             counts: Default::default(),
             scan_no: 0,
             editor: None,
+            montage: None,
             name: Input::default(),
             name_err: "",
             last_size: (0, 0),
@@ -656,6 +661,9 @@ impl App {
         if let Some(e) = &mut self.editor {
             e.drop_target();
         }
+        if let Some(s) = &mut self.montage {
+            s.drop_player();
+        }
         self.recording = false;
         self.drag = None;
         self.sends.retain(|s| s.done.is_none());
@@ -715,6 +723,9 @@ impl App {
         }
         if let Some(e) = &mut self.editor {
             e.drop_target();
+        }
+        if let Some(s) = &mut self.montage {
+            s.drop_player();
         }
         self.gfx = None;
     }
@@ -899,7 +910,10 @@ impl App {
         self.refresh_vis();
         self.shortcuts(ui);
         // L'éditeur occupe toute la fenêtre : inutile de dessiner ce qu'il cache.
-        if self.player.is_some() {
+        if self.montage.is_some() {
+            // Le monteur couvre tout.
+            self.studio(ui, p, w, h);
+        } else if self.player.is_some() {
             // Le lecteur couvre tout : la page derrière n'est pas dessinée pour rien.
             self.player_view(ui, p, w, h);
         } else if self.mpv_get.is_some() {
@@ -2887,7 +2901,7 @@ impl App {
     }
 
     pub fn overlay_open(&self) -> bool {
-        self.menu.is_some() || self.dialog.is_some() || self.viewer.is_some() || self.editor.is_some() || self.welcome.is_some() || self.player.is_some() || self.mpv_get.is_some()
+        self.menu.is_some() || self.dialog.is_some() || self.viewer.is_some() || self.editor.is_some() || self.welcome.is_some() || self.player.is_some() || self.mpv_get.is_some() || self.montage.is_some()
     }
 
     /// Un texte est en cours de saisie, dans un champ ou dans l'éditeur.
