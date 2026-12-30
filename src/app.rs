@@ -905,8 +905,8 @@ impl App {
     fn draw(&mut self, ui: &mut Ui, p: &mut P, g: &Gfx) {
         let (w, h) = self.dips();
         let area = r(SIDE_W, 0.0, w - SIDE_W, h);
-        let t = ui.since(self.page_t0, 0.0, 260.0);
-        let oy = (1.0 - t) * 26.0 * self.page_dir;
+        let t = ui.since(self.page_t0, 0.0, 210.0);
+        let oy = (1.0 - t) * 16.0 * self.page_dir;
         self.refresh_vis();
         self.shortcuts(ui);
         // L'éditeur occupe toute la fenêtre : inutile de dessiner ce qu'il cache.
@@ -1918,7 +1918,7 @@ impl App {
         }
         const RH: f32 = 66.0;
         let jpg = self.cfg.format == Format::Jpg;
-        let groups: [(&str, usize); 10] = [
+        let groups: [(&str, usize); 9] = [
             ("Capture", 5),
             ("GIF", 3),
             ("Enregistrement", 3 + jpg as usize),
@@ -1928,7 +1928,6 @@ impl App {
             ("Démarrage", 3),
             ("Stockage Cloud", 7),
             ("Windows", 1),
-            ("Visualiseur de frappe", 3),
         ];
         let content: f32 = groups.iter().map(|g| 40.0 + g.1 as f32 * RH + 26.0).sum::<f32>() + 10.0;
         ui.set_clip(Some(view));
@@ -2265,27 +2264,6 @@ impl App {
                 }
             }
 
-            // Visualiseur de frappe
-            let g = open(p, 9);
-            let bw = 180.0;
-            let kv = self.cfg.keyviz as usize;
-            let label = if kv == 0 { "Désactivé".to_string() } else { crate::keyviz::LAYOUTS[(kv - 1).min(9)].0.to_string() };
-            row(p, g, "Visualiseur de frappe", "Affiche un clavier et une souris dans un coin du clip, les touches s'allument quand tu les presses. Clique pour choisir la disposition.", bw, soft());
-            if ui.button(p, id("kv"), r(rx - bw, g + 14.0, bw, 38.0), None, &label, Btn::Plain) {
-                self.cfg.keyviz = ((self.cfg.keyviz as usize + 1) % 11) as u8;
-                self.cmds.push(Cmd::Save);
-            }
-            let corners = ["Haut gauche", "Haut droite", "Bas gauche", "Bas droite"];
-            row(p, g + RH, "Coin de l'écran", "Où poser l'affichage dans la zone filmée.", bw, soft());
-            if ui.button(p, id("kvc"), r(rx - bw, g + RH + 14.0, bw, 38.0), None, corners[(self.cfg.keyviz_corner as usize).min(3)], Btn::Plain) {
-                self.cfg.keyviz_corner = (self.cfg.keyviz_corner + 1) % 4;
-                self.cmds.push(Cmd::Save);
-            }
-            row(p, g + 2.0 * RH, "Montrer la souris", "Ajoute une souris à côté du clavier.", 44.0, soft());
-            if ui.toggle(p, id("kvm"), rx - 44.0, g + 2.0 * RH + 21.0, self.cfg.keyviz_mouse) {
-                self.cfg.keyviz_mouse ^= true;
-                self.cmds.push(Cmd::Save);
-            }
         });
         ui.set_clip(None);
     }
@@ -2709,6 +2687,25 @@ impl App {
             let ry = b.y + 8.0 + i as f32 * 31.0;
             p.text(k, r(x + 20.0, ry, 170.0, 31.0), 13.5, 600, Al::L, fg());
             p.text(t, r(x + 200.0, ry, b.w - 220.0, 31.0), 13.5, 400, Al::L, soft());
+        }
+        // Quoi de neuf : les notes de la version en cours, à droite des raccourcis.
+        let nx = b.right() + 20.0;
+        let nw = a.w - PAD - nx;
+        if nw > 240.0 {
+            let (ver, lignes) = crate::update::notes();
+            let nb = r(nx, y + 38.0, nw.min(420.0), b.h);
+            p.fill(nb, 14.0, card());
+            p.stroke(nb, 14.0, 1.0, hair());
+            p.text(&format!("Nouveautés · {ver}"), r(nb.x + 18.0, nb.y + 14.0, nb.w - 36.0, 24.0), 15.0, 700, Al::L, fg());
+            let mut ly = nb.y + 46.0;
+            for l in lignes.iter().take(8) {
+                if ly > nb.bottom() - 18.0 {
+                    break;
+                }
+                p.circle((nb.x + 22.0, ly + 8.0), 2.5, None, accent());
+                let h = p.para(l, nb.x + 32.0, ly, nb.w - 50.0, 12.8, soft());
+                ly += h.max(18.0) + 8.0;
+            }
         }
         if ui.button(p, id("dir"), r(x, b.bottom() + 20.0, 220.0, 40.0), Some(Ic::Folder), "Dossier des captures", Btn::Plain) {
             self.cmds.push(Cmd::Reveal(self.cfg.dir.clone()));

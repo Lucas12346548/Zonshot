@@ -507,8 +507,8 @@ impl App {
     fn clip_card(&mut self, ui: &mut Ui, p: &mut P, c: &Clip, b: R, i: usize) {
         let me = sub(id("clip"), id(&c.shot.path.to_string_lossy()));
         let online = self.links.live_at(&c.shot.path, c.shot.size, c.mtime).is_some();
-        let e = ui.since(self.page_t0, 40.0 + (i.min(9)) as f32 * 35.0, 320.0);
-        let b = b.dy((1.0 - e) * 14.0);
+        let e = ui.since(self.page_t0, 40.0 + (i.min(9)) as f32 * 28.0, 260.0);
+        let b = b.dy((1.0 - e) * 11.0);
         let q = ui.zone(b, me, true);
         // Sur un de ses boutons, la souris reste sur la carte : sinon ils clignotent.
         let over = b.has(ui.mouse) && ui.hot != 0 && !self.overlay_open() && self.page_area().has(ui.mouse);
@@ -610,7 +610,7 @@ impl App {
             (Ic::Bolt, "Rien en réserve", "Le moteur tourne à part et se ferme dès qu'il ne filme plus.".to_string()),
         ];
         for (i, (ic, t, d)) in rows.into_iter().enumerate() {
-            let e = ui.since(self.page_t0, 90.0 + i as f32 * 70.0, 340.0);
+            let e = ui.since(self.page_t0, 60.0 + i as f32 * 45.0, 260.0);
             let y = b.y + 122.0 + i as f32 * 58.0 + (1.0 - e) * 12.0;
             p.with(e, |p| {
                 let c = r(x, y, 42.0, 42.0);
@@ -668,13 +668,14 @@ impl App {
         let bad = !self.video.info.as_ref().is_some_and(|i| i.runtime);
         let free = self.dialog.is_none() && self.menu.is_none();
         // Titre et hauteur de chaque groupe.
-        let groups: [(&str, f32); 6] = [
+        let groups: [(&str, f32); 7] = [
             ("Qualité", 124.0 + if custom { 3.0 * RH } else { 0.0 }),
             ("Écran", 2.0 * RH),
             ("Son", (2.0 + v.desk as u8 as f32 + 3.0 * v.mic as u8 as f32 + (v.mic && v.desk) as u8 as f32) * RH),
             ("Replay", if v.replay { 3.0 * RH } else { RH }),
             ("Raccourcis et dossier", 3.0 * RH),
             ("Moteur", (2.0 + bad as u8 as f32) * RH),
+            ("Visualiseur de frappe", 3.0 * RH),
         ];
         let content: f32 = groups.iter().map(|g| 40.0 + g.1 + 26.0).sum::<f32>() + 10.0;
         ui.set_clip(Some(view));
@@ -922,6 +923,29 @@ impl App {
                 self.cfg.video.on = false;
                 save = true;
             }
+
+            // Visualiseur de frappe : clavier et souris dans un coin du clip.
+            let g = open(p, 6);
+            let bw = 180.0;
+            let kv = self.cfg.keyviz as usize;
+            let lay = if kv == 0 { "Désactivé".to_string() } else { crate::keyviz::LAYOUTS[(kv - 1).min(9)].0.to_string() };
+            row(p, g, true, "Visualiseur de frappe", "Un clavier et une souris dans un coin du clip, les touches s'allument quand tu les presses. Clique pour choisir la disposition.", bw, soft());
+            if ui.button(p, id("kv"), r(rx - bw, g + 14.0, bw, 38.0), None, &lay, Btn::Plain) {
+                self.cfg.keyviz = ((self.cfg.keyviz as usize + 1) % 11) as u8;
+                save = true;
+            }
+            let corners = ["Haut gauche", "Haut droite", "Bas gauche", "Bas droite"];
+            row(p, g + RH, false, "Coin de l'écran", "Où poser l'affichage dans la zone filmée.", bw, soft());
+            if ui.button(p, id("kvc"), r(rx - bw, g + RH + 14.0, bw, 38.0), None, corners[(self.cfg.keyviz_corner as usize).min(3)], Btn::Plain) {
+                self.cfg.keyviz_corner = (self.cfg.keyviz_corner + 1) % 4;
+                save = true;
+            }
+            row(p, g + 2.0 * RH, false, "Montrer la souris", "Ajoute une souris à côté du clavier.", 44.0, soft());
+            if ui.toggle(p, id("kvm"), rx - 44.0, g + 2.0 * RH + 21.0, self.cfg.keyviz_mouse) {
+                self.cfg.keyviz_mouse ^= true;
+                save = true;
+            }
+
             if save {
                 self.cmds.push(Cmd::Save);
             }

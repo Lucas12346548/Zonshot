@@ -219,6 +219,24 @@ pub fn export_segments_args(input: &Path, keep: &[(f64, f64)], fmt: Fmt, enc: &s
     a
 }
 
+/// Arguments pour extraire une image à l'instant `t`, réduite en largeur.
+/// Recherche rapide avant l'entrée, une seule image.
+pub fn frame_args(input: &Path, at: f64, maxw: u32, out: &Path) -> Vec<String> {
+    vec![
+        "-hide_banner".into(), "-loglevel".into(), "error".into(), "-nostdin".into(), "-y".into(),
+        "-ss".into(), t(at), "-i".into(), input.to_string_lossy().into_owned(),
+        "-frames:v".into(), "1".into(),
+        "-vf".into(), format!("scale={maxw}:-2:flags=fast_bilinear"),
+        "-q:v".into(), "4".into(),
+        out.to_string_lossy().into_owned(),
+    ]
+}
+
+/// Extrait l'image à l'instant `at`. Rend le fichier produit.
+pub fn grab(ff: &Path, input: &Path, at: f64, maxw: u32, out: &Path) -> bool {
+    run(ff, &frame_args(input, at, maxw, out))
+}
+
 /// Vrai si le fichier a une piste son. ffmpeg décrit les flux sur sa sortie
 /// d'erreur ; pas besoin de ffprobe.
 fn has_audio(ff: &Path, input: &Path) -> bool {
@@ -402,6 +420,14 @@ mod tests {
     }
 
     #[test]
+    fn image_apercu() {
+        let a = frame_args(Path::new("in.mp4"), 4.0, 480, Path::new("f.jpg"));
+        assert!(a.windows(2).any(|w| w[0] == "-ss" && w[1] == "4.000"));
+        assert!(a.windows(2).any(|w| w[0] == "-frames:v" && w[1] == "1"));
+        assert!(a.iter().any(|s| s.contains("scale=480:-2")));
+    }
+
+    #[test]
     fn badge_montage() {
         assert!(is_montage(Path::new("C:/v/Zonshot_clip_12 montage short.mp4")));
         assert!(!is_montage(Path::new("C:/v/Zonshot_clip_12.mp4")));
@@ -458,6 +484,11 @@ mod tests {
         // Deux morceaux d'une seconde : environ deux secondes au total.
         let dur = err.split("Duration:").nth(1).and_then(|s| s.split(',').next()).unwrap_or("").trim().to_string();
         assert!(dur.starts_with("00:00:0"), "durée montée: {dur}");
+
+        // Image d'aperçu extraite à la tête de lecture.
+        let fr = d.join("f.jpg");
+        assert!(grab(&ff, &src, 1.5, 480, &fr), "extraction image");
+        assert!(std::fs::metadata(&fr).unwrap().len() > 0);
 
         let _ = std::fs::remove_dir_all(&d);
     }

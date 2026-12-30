@@ -232,9 +232,44 @@ pub fn run_install() -> i32 {
     if started { 0 } else { 4 }
 }
 
+/// Les notes de la dernière version, lues dans CHANGEMENTS.md intégré à l'exe.
+/// Rend la version et ses lignes, le numéro « 1. » retiré.
+pub fn notes() -> (&'static str, Vec<String>) {
+    const MD: &str = include_str!("../CHANGEMENTS.md");
+    let mut version = "";
+    let mut lines = Vec::new();
+    let mut inside = false;
+    for l in MD.lines() {
+        let t = l.trim();
+        if let Some(v) = t.strip_prefix("## Version ") {
+            if inside {
+                break; // on s'arrête à la version suivante
+            }
+            version = v.trim();
+            inside = true;
+        } else if inside && !t.is_empty() {
+            let item = match t.split_once(". ") {
+                Some((n, rest)) if n.chars().all(|c| c.is_ascii_digit()) => rest,
+                _ => t,
+            };
+            lines.push(item.to_string());
+        }
+    }
+    (version, lines)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notes_collent_a_la_version() {
+        let (v, lignes) = notes();
+        // Garde-fou : chaque version publiée doit avoir sa section de notes.
+        assert_eq!(v, env!("CARGO_PKG_VERSION"), "ajoute la section de cette version dans CHANGEMENTS.md");
+        assert!(!lignes.is_empty(), "la version n'a aucune note");
+        assert!(!lignes[0].starts_with("1. "), "le numéro n'a pas été retiré");
+    }
 
     #[test]
     fn versions() {

@@ -173,7 +173,8 @@ impl Ui {
             a.0 = target;
         } else if a.0 != target {
             // Lissage exponentiel : simple, se pose vite, une seule condition d'arrêt. Léger pour le CPU.
-            let k = 1.0 - (-dt * 1000.0 * 4.0 / ms).exp();
+            // Facteur relevé : l'arrivée est plus vive, moins molle.
+            let k = 1.0 - (-dt * 1000.0 * 5.5 / ms).exp();
             a.0 += (target - a.0) * k;
             // Un quart de pixel ne se voit pas : inutile de dessiner encore vingt images pour lui.
             if (a.0 - target).abs() < if target.abs() > 8.0 { 0.25 } else { 0.004 } {
@@ -209,7 +210,9 @@ impl Ui {
         if t < 1.0 {
             self.moving = true;
         }
-        1.0 - (1.0 - t).powi(3)
+        // Sortie en douceur, un peu plus marquée qu'un cube : départ franc, fin posée.
+        let u = 1.0 - t;
+        1.0 - u * u * u * (1.0 - 0.18 * t)
     }
 
     pub fn key(&self, vk: u32, mods: u32) -> bool {

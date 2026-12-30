@@ -1,5 +1,12 @@
 # Changements
 
+## Version 1.22.0
+1. Menu Zonshot du clic droit réparé : le sous-menu s'ouvrait vide, il affiche maintenant les formats. Il apparait aussi dans les explorateurs comme RustyFiles.
+2. Lecteur de texte : on sélectionne comme du texte, du début à la fin en suivant les lignes. Plus de cadre autour de chaque bout, surlignage bleu de la sélection.
+3. Les réglages du visualiseur de frappe sont dans le menu des réglages vidéo, plus dans Paramètres.
+4. Les notes de chaque version sont visibles dans l'appli, page À propos.
+5. Animations plus vives et plus nettes.
+
 ## Version 1.21.0
 1. Mini monteur vidéo. Dans la galerie Vidéos, l'icône clap sur une vidéo ouvre le monteur. Tu coupes à la tête de lecture avec le ciseau, tu choisis un morceau et tu le supprimes, flèches annuler et rétablir. Aperçu par le lecteur intégré, timeline à segments.
 2. Recadrage en plusieurs formats : original, 16:9, 1:1, 4:5, 9:16. Bouton pour séparer le son. Encodage GPU si présent, optimisé pour les petits PC.

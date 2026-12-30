@@ -8,25 +8,35 @@ use windows::Win32::System::Registry::*;
 
 const TYPES: [(&str, Kind); 3] = [("image", Kind::Image), ("video", Kind::Video), ("audio", Kind::Audio)];
 
-fn base(t: &str) -> String {
+/// La clé de l'entrée « Zonshot » dans le menu clic droit d'un type de fichier.
+fn parent(t: &str) -> String {
     format!("Software\\Classes\\SystemFileAssociations\\{t}\\shell\\Zonshot")
 }
 
+/// La boutique de commandes qui remplit le sous-menu. Sous Software\Classes,
+/// donc visible via HKEY_CLASSES_ROOT, ce que pointe ExtendedSubCommandsKey.
+fn store(t: &str) -> String {
+    format!("Software\\Classes\\Zonshot.Conv.{t}")
+}
+
 /// Installe le menu pour l'exécutable donné. Nettoie d'abord l'ancien.
+///
+/// Sous-menu par ExtendedSubCommandsKey : l'entrée pointe vers une boutique de
+/// commandes séparée. C'est la façon fiable d'avoir un sous-menu en cascade
+/// sans droits admin ; le vieux « SubCommands vide » donnait un sous-menu vide,
+/// y compris dans les explorateurs tiers qui lisent le menu classique.
 pub fn install(exe: &std::path::Path) -> Result<(), String> {
     let _ = uninstall();
     let exe = exe.to_string_lossy().into_owned();
     for (t, k) in TYPES {
-        let b = base(t);
-        let top = create(&b).ok_or("registre")?;
-        set(top, None, &format!("Zonshot ({t})"));
+        let top = create(&parent(t)).ok_or("registre")?;
         set(top, Some("MUIVerb"), "Zonshot");
-        set(top, Some("SubCommands"), ""); // vide : le sous-menu vient de la clé shell dessous
+        set(top, Some("ExtendedSubCommandsKey"), &format!("Zonshot.Conv.{t}"));
         close(top);
         for (i, ext) in targets(k).iter().enumerate() {
-            let verb = format!("{b}\\shell\\{i:02}{ext}");
+            let verb = format!("{}\\shell\\{i:02}{ext}", store(t));
             let v = create(&verb).ok_or("registre")?;
-            set(v, None, &ext.to_uppercase());
+            set(v, Some("MUIVerb"), &ext.to_uppercase());
             close(v);
             let c = create(&format!("{verb}\\command")).ok_or("registre")?;
             set(c, None, &format!("\"{exe}\" --convertir {ext} \"%1\""));
@@ -36,12 +46,14 @@ pub fn install(exe: &std::path::Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Retire entièrement le menu.
+/// Retire entièrement le menu et sa boutique de commandes.
 pub fn uninstall() -> Result<(), String> {
     for (t, _) in TYPES {
-        let path = HSTRING::from(base(t));
-        unsafe {
-            let _ = RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(path.as_ptr()));
+        for path in [parent(t), store(t)] {
+            let p = HSTRING::from(path);
+            unsafe {
+                let _ = RegDeleteTreeW(HKEY_CURRENT_USER, PCWSTR(p.as_ptr()));
+            }
         }
     }
     Ok(())
@@ -49,7 +61,7 @@ pub fn uninstall() -> Result<(), String> {
 
 /// Le menu est-il installé (au moins la clé image) ?
 pub fn installed() -> bool {
-    let path = HSTRING::from(base("image"));
+    let path = HSTRING::from(parent("image"));
     unsafe {
         let mut k = HKEY::default();
         if RegOpenKeyExW(HKEY_CURRENT_USER, PCWSTR(path.as_ptr()), Some(0), KEY_READ, &mut k).is_ok() {
@@ -88,8 +100,51 @@ fn close(key: HKEY) {
     }
 }
 
+/// Lit une valeur chaîne du registre (HKCU). Pour les tests.
+#[cfg(test)]
+fn read(path: &str, name: Option<&str>) -> Option<String> {
+    let p = HSTRING::from(path);
+    let n = name.map(HSTRING::from);
+    let np = n.as_ref().map(|h| PCWSTR(h.as_ptr())).unwrap_or(PCWSTR::null());
+    let mut buf = [0u16; 512];
+    let mut len = (buf.len() * 2) as u32;
+    unsafe {
+        let r = RegGetValueW(HKEY_CURRENT_USER, PCWSTR(p.as_ptr()), np, RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut len));
+        if r.is_err() {
+            return None;
+        }
+    }
+    let chars = (len as usize / 2).saturating_sub(1);
+    Some(String::from_utf16_lossy(&buf[..chars]))
+}
+
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    // Déterministe, tourne aussi sous Wine : installe le menu, relit le
+    // registre et vérifie l'entrée, le pointeur de sous-menu et une commande.
+    #[test]
+    fn structure_registre() {
+        let exe = std::path::Path::new("C:\\Zonshot\\zonshot.exe");
+        install(exe).expect("install");
+        // L'entrée pointe vers sa boutique de commandes.
+        assert_eq!(read(&parent("image"), Some("MUIVerb")).as_deref(), Some("Zonshot"));
+        assert_eq!(read(&parent("image"), Some("ExtendedSubCommandsKey")).as_deref(), Some("Zonshot.Conv.image"));
+        // La première commande image convertit vers PNG, sans fenêtre.
+        let cmd = read(&format!("{}\\shell\\00png\\command", store("image")), None).unwrap_or_default();
+        assert!(cmd.contains("--convertir png"), "commande: {cmd}");
+        assert!(cmd.contains("%1"));
+        // La vidéo a aussi sa boutique.
+        assert_eq!(read(&parent("video"), Some("ExtendedSubCommandsKey")).as_deref(), Some("Zonshot.Conv.video"));
+        assert!(installed());
+        // Nettoyage complet : plus rien après désinstallation.
+        uninstall().expect("uninstall");
+        assert!(read(&parent("image"), Some("MUIVerb")).is_none());
+        assert!(read(&format!("{}\\shell\\00png\\command", store("image")), None).is_none());
+        assert!(!installed());
+    }
+
     // Vrai test du shell : seulement sur le Windows de la CI. On installe le
     // menu, puis on demande à Windows de construire le menu clic droit d'un
     // vrai fichier image et on vérifie que l'entrée Zonshot y est. C'est le

@@ -65,7 +65,6 @@ struct Ov {
     drag: bool,
     a: (i32, i32),
     b: (i32, i32),
-    sel: R,
     text: String,
     acts: Vec<Act>,
     bar: R,
@@ -137,7 +136,6 @@ unsafe fn inner() -> Option<()> {
         drag: false,
         a: (0, 0),
         b: (0, 0),
-        sel: (0, 0, 0, 0),
         text: String::new(),
         acts: Vec::new(),
         bar: (0, 0, 0, 0),
@@ -321,19 +319,49 @@ fn norm(a: (i32, i32), b: (i32, i32)) -> R {
     (a.0.min(b.0), a.1.min(b.1), a.0.max(b.0), a.1.max(b.1))
 }
 
-fn hits(a: R, b: R) -> bool {
-    a.0 < b.2 && b.0 < a.2 && a.1 < b.3 && b.1 < a.3
-}
-
 fn inside(r: R, x: i32, y: i32) -> bool {
     x >= r.0 && x < r.2 && y >= r.1 && y < r.3
 }
 
-/// Le texte des lignes touchées par la sélection, de haut en bas.
-fn pick_text(lines: &[Line], sel: R) -> String {
-    let mut v: Vec<&Line> = lines.iter().filter(|l| hits(l.r, sel)).collect();
-    v.sort_by_key(|l| (l.r.1, l.r.0));
-    v.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n")
+/// Index de la ligne la plus proche d'un point : celle qui le contient, sinon
+/// la plus proche par distance au rectangle.
+fn line_at(lines: &[Line], x: i32, y: i32) -> Option<usize> {
+    if let Some(i) = lines.iter().position(|l| inside(l.r, x, y)) {
+        return Some(i);
+    }
+    let dist = |r: R| {
+        let dx = (r.0 - x).max(0).max(x - r.2) as i64;
+        let dy = (r.1 - y).max(0).max(y - r.3) as i64;
+        dx * dx + dy * dy
+    };
+    (0..lines.len()).min_by_key(|&i| dist(lines[i].r))
+}
+
+/// Les lignes sélectionnées, de l'ancre `a` au point `b`, en ordre de lecture.
+/// Les lignes sont déjà triées, donc l'intervalle d'indices suffit. Comme pour
+/// une sélection de texte, tout ce qui est entre les deux bouts est pris.
+fn sel_range(lines: &[Line], a: (i32, i32), b: (i32, i32)) -> Option<(usize, usize)> {
+    let i = line_at(lines, a.0, a.1)?;
+    let j = line_at(lines, b.0, b.1)?;
+    Some((i.min(j), i.max(j)))
+}
+
+/// Le texte des lignes sélectionnées, dans l'ordre.
+fn pick_text(lines: &[Line], a: (i32, i32), b: (i32, i32)) -> String {
+    match sel_range(lines, a, b) {
+        Some((s, e)) => lines[s..=e].iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n"),
+        None => String::new(),
+    }
+}
+
+/// Le cadre qui entoure les lignes sélectionnées, pour poser la barre d'actions.
+fn sel_bounds(lines: &[Line], a: (i32, i32), b: (i32, i32)) -> Option<R> {
+    let (s, e) = sel_range(lines, a, b)?;
+    let mut r = lines[s].r;
+    for l in &lines[s..=e] {
+        r = (r.0.min(l.r.0), r.1.min(l.r.1), r.2.max(l.r.2), r.3.max(l.r.3));
+    }
+    Some(r)
 }
 
 /// La cible web d'une action sur un texte.
@@ -368,7 +396,8 @@ fn lo(lp: LPARAM) -> (i32, i32) {
 impl Ov {
     /// Prépare la barre d'actions sous la sélection (ou au-dessus si pas de place).
     unsafe fn build_menu(&mut self, hwnd: HWND) {
-        self.text = pick_text(&self.lines, self.sel);
+        self.text = pick_text(&self.lines, self.a, self.b);
+        let sel = sel_bounds(&self.lines, self.a, self.b).unwrap_or_else(|| norm(self.a, self.b));
         if self.text.trim().is_empty() {
             self.menu = false;
             let _ = InvalidateRect(Some(hwnd), None, true);
@@ -396,12 +425,12 @@ impl Ov {
         SelectObject(dc, old);
         ReleaseDC(Some(hwnd), dc);
 
-        let cx = ((self.sel.0 + self.sel.2) / 2).clamp(total / 2 + 4, self.w - total / 2 - 4);
+        let cx = ((sel.0 + sel.2) / 2).clamp(total / 2 + 4, self.w - total / 2 - 4);
         let mut bx = cx - total / 2;
-        let by = if self.sel.1 - bh - 10 >= 0 {
-            self.sel.1 - bh - 10
+        let by = if sel.1 - bh - 10 >= 0 {
+            sel.1 - bh - 10
         } else {
-            (self.sel.3 + 10).min(self.h - bh - 4)
+            (sel.3 + 10).min(self.h - bh - 4)
         };
         self.bar = (bx, by, bx + total, by + bh);
         self.btns.clear();
@@ -480,16 +509,22 @@ impl Ov {
         // Fond déjà décoré (cadres, liens, QR) : simple recopie.
         let _ = BitBlt(hdc, 0, 0, self.w, self.h, Some(self.dib.dc), 0, 0, SRCCOPY);
 
-        // Rectangle de sélection, seul élément redessiné pendant le glissement.
+        // Surlignage de la sélection : chaque ligne prise, de l'ancre au point
+        // courant, en bleu translucide. Comme quand on sélectionne du texte.
         if self.drag || self.menu {
-            let sel = if self.menu { self.sel } else { norm(self.a, self.b) };
-            let pen = CreatePen(PS_SOLID, 2, COLORREF(0x00FF_8000));
-            let oldp = SelectObject(hdc, pen.into());
-            let oldb = SelectObject(hdc, GetStockObject(NULL_BRUSH));
-            let _ = Rectangle(hdc, sel.0, sel.1, sel.2, sel.3);
-            SelectObject(hdc, oldb);
-            SelectObject(hdc, oldp);
-            let _ = DeleteObject(pen.into());
+            if let Some((s, e)) = sel_range(&self.lines, self.a, self.b) {
+                let src = CreateCompatibleDC(Some(hdc));
+                let bmp = CreateCompatibleBitmap(hdc, 1, 1);
+                let old = SelectObject(src, bmp.into());
+                SetPixel(src, 0, 0, COLORREF(0x00E0_8A3A)); // bleu sélection (BGR)
+                let bf = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, BlendFlags: 0, SourceConstantAlpha: 104, AlphaFormat: 0 };
+                for l in &self.lines[s..=e] {
+                    let _ = AlphaBlend(hdc, l.r.0 - 2, l.r.1 - 1, (l.r.2 - l.r.0) + 4, (l.r.3 - l.r.1) + 2, src, 0, 0, 1, 1, bf);
+                }
+                SelectObject(src, old);
+                let _ = DeleteObject(bmp.into());
+                let _ = DeleteDC(src);
+            }
         }
 
         // Barre d'actions.
@@ -553,20 +588,17 @@ impl Ov {
 /// Grave une fois pour toutes les cadres des lignes, les soulignés bleus des
 /// liens et les cadres verts des QR dans l'image de fond.
 unsafe fn decorate(d: &Dib, lines: &[Line], qrs: &[Qr]) {
-    let gray = CreatePen(PS_SOLID, 1, COLORREF(0x00A0_A0A0));
+    // Pas de cadre autour de chaque ligne : on sélectionne comme du texte. On
+    // souligne seulement les liens en bleu et on encadre les QR en vert.
     let blue = CreatePen(PS_SOLID, 2, COLORREF(0x00E0_7A14));
     let green = CreatePen(PS_SOLID, 3, COLORREF(0x0000_C800));
     let oldb = SelectObject(d.dc, GetStockObject(NULL_BRUSH));
-    let oldp = SelectObject(d.dc, gray.into());
+    let oldp = SelectObject(d.dc, blue.into());
     for l in lines {
         if l.link {
-            SelectObject(d.dc, blue.into());
             let _ = MoveToEx(d.dc, l.r.0, l.r.3, None);
             let _ = LineTo(d.dc, l.r.2, l.r.3);
-        } else {
-            SelectObject(d.dc, gray.into());
         }
-        let _ = Rectangle(d.dc, l.r.0 - 1, l.r.1 - 1, l.r.2 + 1, l.r.3 + 1);
     }
     SelectObject(d.dc, green.into());
     for q in qrs {
@@ -574,7 +606,6 @@ unsafe fn decorate(d: &Dib, lines: &[Line], qrs: &[Qr]) {
     }
     SelectObject(d.dc, oldp);
     SelectObject(d.dc, oldb);
-    let _ = DeleteObject(gray.into());
     let _ = DeleteObject(blue.into());
     let _ = DeleteObject(green.into());
 }
@@ -653,8 +684,8 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                         o.drag = false;
                         let _ = ReleaseCapture();
                         o.b = lo(lp);
-                        o.sel = norm(o.a, o.b);
-                        if o.sel.2 - o.sel.0 > 4 && o.sel.3 - o.sel.1 > 4 {
+                        // Un vrai glissement, pas un simple clic.
+                        if (o.b.0 - o.a.0).abs() > 4 || (o.b.1 - o.a.1).abs() > 4 {
                             o.build_menu(h);
                         }
                     }
@@ -703,6 +734,40 @@ mod tests {
         Line { r, text: t.into(), link: is_url(t) || is_mail(t) }
     }
 
+    // Trois lignes empilées, déjà en ordre de lecture.
+    fn trois() -> Vec<Line> {
+        vec![
+            line((10, 10, 110, 30), "première"),
+            line((10, 40, 110, 60), "deuxième"),
+            line((10, 70, 110, 90), "troisième"),
+        ]
+    }
+
+    #[test]
+    fn selection_suit_le_texte() {
+        let l = trois();
+        // De la 1re ligne à la 3e : tout est pris, dans l'ordre.
+        assert_eq!(pick_text(&l, (50, 20), (50, 80)), "première\ndeuxième\ntroisième");
+        // Même sélection à l'envers (bas vers haut) : même résultat.
+        assert_eq!(pick_text(&l, (50, 80), (50, 20)), "première\ndeuxième\ntroisième");
+        // Deux premières lignes seulement.
+        assert_eq!(pick_text(&l, (50, 15), (50, 45)), "première\ndeuxième");
+    }
+
+    #[test]
+    fn point_hors_ligne_prend_la_plus_proche() {
+        let l = trois();
+        // Un point loin au-dessus choisit quand même la ligne la plus proche.
+        assert_eq!(line_at(&l, 50, -100), Some(0));
+        assert_eq!(line_at(&l, 50, 1000), Some(2));
+    }
+
+    #[test]
+    fn cadre_de_la_selection() {
+        let l = trois();
+        assert_eq!(sel_bounds(&l, (50, 20), (50, 80)), Some((10, 10, 110, 90)));
+    }
+
     #[test]
     fn liens_et_mails() {
         assert!(is_url("https://example.com"));
@@ -729,24 +794,6 @@ mod tests {
     }
 
     #[test]
-    fn selection_ordonnee() {
-        let lines = vec![
-            line((0, 40, 100, 60), "deux"),
-            line((0, 0, 100, 20), "un"),
-            line((200, 0, 300, 20), "loin"),
-        ];
-        // Sélection qui couvre les deux premières lignes, pas la lointaine.
-        let s = pick_text(&lines, (-5, -5, 150, 80));
-        assert_eq!(s, "un\ndeux");
-    }
-
-    #[test]
-    fn hors_selection() {
-        let lines = vec![line((0, 0, 50, 20), "x")];
-        assert_eq!(pick_text(&lines, (100, 100, 200, 200)), "");
-    }
-
-    #[test]
     fn encodage_accents() {
         // Le texte français doit être encodé octet par octet en UTF-8.
         assert_eq!(enc("café"), "caf%C3%A9");
@@ -770,13 +817,16 @@ mod tests {
 
     #[test]
     fn trois_colonnes_ordre() {
-        let lines = vec![
+        // Comme en vrai, les lignes arrivent triées en ordre de lecture (par y
+        // puis x). Sur la même rangée : a, b, c.
+        let mut lines = vec![
             line((300, 0, 400, 20), "c"),
             line((0, 0, 100, 20), "a"),
             line((150, 0, 250, 20), "b"),
         ];
-        // Même ligne (même y), tri par x : a, b, c.
-        assert_eq!(pick_text(&lines, (-10, -10, 500, 50)), "a\nb\nc");
+        lines.sort_by_key(|l| (l.r.1, l.r.0));
+        // Du bout gauche au bout droit : tout est pris, dans l'ordre.
+        assert_eq!(pick_text(&lines, (10, 10), (350, 10)), "a\nb\nc");
     }
 
     #[test]
