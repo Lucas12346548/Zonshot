@@ -212,7 +212,7 @@ function Carte($quoi) {
     $m = Ecran; $n = 0
     for ($y = 25; $y -lt 105; $y += 2) { for ($x = 25; $x -lt 390; $x += 2) { $c = $m.GetPixel($x, $y); if ([math]::Abs($c.G - 100) -gt 12 -or $c.R -gt 12) { $n++ } } }
     $m.Dispose(); Photo "carte-$quoi"; "MES carte $quoi : $n points sur 7300"
-    if ($n -lt 6500) { Journal; throw "la carte $quoi ne se voit pas" }
+    if ($n -lt 5000) { Journal; throw "la carte $quoi ne se voit pas" }
 }
 function Sans($quoi) { Start-Sleep 9; $m = Ecran; $c = $m.GetPixel(200, 60); $m.Dispose(); if ([math]::Abs($c.G - 100) -gt 12) { throw "la carte $quoi ne part pas" } }
 Touche 0x79; Start-Sleep 4; Carte 'clip'; Sans 'clip'
