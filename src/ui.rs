@@ -416,6 +416,8 @@ pub struct Input {
     pub at: usize, // position en caractères
     pub all: bool,
     pub multi: bool,
+    /// Accepte un texte long, comme une adresse.
+    pub long: bool,
 }
 
 impl Input {
@@ -450,7 +452,7 @@ impl Input {
             self.at = 0;
             self.all = false;
         }
-        let (multi, max) = (self.multi, if self.multi { 2000 } else { 80 });
+        let (multi, max) = (self.multi, if self.multi { 2000 } else if self.long { 600 } else { 80 });
         for c in s.chars().filter(|c| !c.is_control() || multi && *c == '\n') {
             if self.text.chars().count() < max {
                 let b = self.byte(self.at);

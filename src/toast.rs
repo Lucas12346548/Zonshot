@@ -110,6 +110,8 @@ pub struct Toasts {
     /// Fenêtre du haut à gauche, pour la vidéo.
     film: Option<Box<Toasts>>,
     left: bool,
+    /// Écran choisi pour la vidéo, vide pour suivre le jeu.
+    pub screen: String,
 }
 
 impl Toasts {
@@ -132,22 +134,33 @@ impl Toasts {
     }
 
     pub fn new(hwnd: HWND) -> Toasts {
-        Toasts { hwnd, items: Vec::new(), canvas: None, last: Instant::now(), held: false, round: 1.4, still: false, colors: None, film: None, left: false, corner: POINT::default() }
+        Toasts { hwnd, items: Vec::new(), canvas: None, last: Instant::now(), held: false, round: 1.4, still: false, colors: None, film: None, left: false, corner: POINT::default(), screen: String::new() }
     }
 
-    /// La carte vidéo va sur l'écran où l'on est en train de jouer ou de travailler.
+    /// La carte vidéo va sur l'écran choisi dans les réglages, sinon sur celui où l'on joue.
     fn place(&mut self) {
         unsafe {
             let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-            if GetMonitorInfoW(MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY), &mut mi).as_bool() {
+            if GetMonitorInfoW(self.monitor(), &mut mi).as_bool() {
                 self.corner = POINT { x: mi.rcWork.left, y: mi.rcWork.top };
             }
         }
     }
 
+    unsafe fn monitor(&self) -> HMONITOR {
+        if !self.screen.is_empty() {
+            // Débranché : la carte revient sur l'écran où l'on joue, plutôt que de disparaître.
+            if let Some(s) = crate::screens::screens().into_iter().find(|s| s.id == self.screen) {
+                return MonitorFromPoint(POINT { x: s.at.0, y: s.at.1 }, MONITOR_DEFAULTTOPRIMARY);
+            }
+        }
+        MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY)
+    }
+
     pub fn push(&mut self, t: Toast) {
         if let Some(f) = self.film.as_mut() {
             (f.round, f.still) = (self.round, self.still);
+            f.screen.clone_from(&self.screen);
             if t.film.is_some() {
                 f.held = false;
                 f.place();
@@ -532,6 +545,22 @@ pub const CLASS: windows::core::PCWSTR = w!("ZonshotToast");
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn ecran_de_la_carte() {
+        let mut t = Toasts::new(HWND::default());
+        for s in crate::screens::screens() {
+            t.screen = s.id.clone();
+            t.place();
+            let (x, y) = (t.corner.x - s.at.0, t.corner.y - s.at.1);
+            assert!(x >= 0 && y >= 0 && x < s.size.0 as i32 && y < s.size.1 as i32, "la carte sort de {}", s.name);
+        }
+        // Écran débranché : elle se place quand même.
+        t.screen = "un écran parti".into();
+        t.corner = POINT { x: -9999, y: -9999 };
+        t.place();
+        assert_ne!(t.corner.x, -9999);
+    }
 
     fn film(f: Film) -> Toast {
         let px = (0..184 * 128).flat_map(|i: u32| [(i % 184) as u8, 90, (i / 184) as u8 * 2, 255]).collect::<Vec<u8>>();

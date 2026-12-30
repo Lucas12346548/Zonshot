@@ -39,6 +39,8 @@ pub struct Config {
     pub film_sound: u8,
     /// Carte en haut à gauche. Elle ne dépend pas des autres notifications.
     pub film_card: bool,
+    /// Écran de la carte : vide pour celui où l'on joue, sinon son identifiant.
+    pub film_screen: String,
     pub gif_fps: u32,
     /// Plus grand côté du GIF, 0 pour la taille réelle.
     pub gif_max: u32,
@@ -314,6 +316,7 @@ impl Default for Config {
             keyviz_mouse: true,
             film_sound: 1,
             film_card: true,
+            film_screen: String::new(),
             gif_fps: 15,
             gif_max: 800,
             theme: 0,
@@ -386,6 +389,7 @@ impl Config {
                 "keyviz_mouse" => c.keyviz_mouse = v != "0",
                 "film_sound" => c.film_sound = v.parse().ok().filter(|n| *n <= crate::son::NAMES.len() as u8).unwrap_or(1),
                 "film_card" => c.film_card = v != "0",
+                "film_screen" => c.film_screen = v.into(),
                 "gif_fps" => c.gif_fps = v.parse().ok().filter(|n| GIF_FPS.contains(n)).unwrap_or(15),
                 "gif_max" => c.gif_max = v.parse().ok().filter(|n| GIF_MAX.contains(n)).unwrap_or(800),
                 "theme" => c.theme = v.parse().ok().filter(|i| *i < look::THEMES.len()).unwrap_or(0),
@@ -425,12 +429,12 @@ impl Config {
     pub fn serialize(&self) -> String {
         let b = |x: bool| x as u8;
         format!(
-            "hotkey={},{}\ndim={}\nloupe={}\nguides={}\ndir={}\nautosave={}\nautocopy={}\nautostart={}\nstart_min={}\nclose_tray={}\nfallback={}\nlink_ok={}\nlist_view={}\nsort={}\nformat={}\nquality={}\nnotify={}\nhost={}\ngif_key={},{}\nread_key={},{}\nkeyviz={}\nkeyviz_corner={}\nkeyviz_mouse={}\nfilm_sound={}\nfilm_card={}\ngif_fps={}\ngif_max={}\ntheme={}\naccent={}\ncustom={:06X}\ncorners={}\nanims={}\nwelcomed={}\nnotes_seen={}\ncloud_auto={}\ncloud_auto_od={}\ncloud_auto_db={}\ncloud_link_clip={}\n",
+            "hotkey={},{}\ndim={}\nloupe={}\nguides={}\ndir={}\nautosave={}\nautocopy={}\nautostart={}\nstart_min={}\nclose_tray={}\nfallback={}\nlink_ok={}\nlist_view={}\nsort={}\nformat={}\nquality={}\nnotify={}\nhost={}\ngif_key={},{}\nread_key={},{}\nkeyviz={}\nkeyviz_corner={}\nkeyviz_mouse={}\nfilm_sound={}\nfilm_card={}\nfilm_screen={}\ngif_fps={}\ngif_max={}\ntheme={}\naccent={}\ncustom={:06X}\ncorners={}\nanims={}\nwelcomed={}\nnotes_seen={}\ncloud_auto={}\ncloud_auto_od={}\ncloud_auto_db={}\ncloud_link_clip={}\n",
             self.hotkey.mods, self.hotkey.vk, self.dim, b(self.loupe), b(self.guides), self.dir.display(),
             b(self.autosave), b(self.autocopy), b(self.autostart), b(self.start_min), b(self.close_tray),
             b(self.fallback), b(self.link_ok), b(self.list_view), self.sort as u8,
             self.format.ext(), self.quality, self.notify as u8, self.host,
-            self.gif_key.mods, self.gif_key.vk, self.read_key.mods, self.read_key.vk, self.keyviz, self.keyviz_corner, self.keyviz_mouse as u8, self.film_sound, b(self.film_card), self.gif_fps, self.gif_max,
+            self.gif_key.mods, self.gif_key.vk, self.read_key.mods, self.read_key.vk, self.keyviz, self.keyviz_corner, self.keyviz_mouse as u8, self.film_sound, b(self.film_card), self.film_screen, self.gif_fps, self.gif_max,
             self.theme, self.accent, self.custom, self.corners, b(self.anims), b(self.welcomed), self.notes_seen, b(self.cloud_auto), b(self.cloud_auto_od), b(self.cloud_auto_db), b(self.cloud_link_clip)
         ) + &self.video.write()
     }

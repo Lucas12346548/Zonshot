@@ -65,10 +65,17 @@ jobs:
           url=$(grep -oP 'ASSET: &str = "\K[^"]+' src/mpv.rs)
           mkdir moteur && curl -fL "https://github.com$url" -o moteur/libmpv-2.dll
           echo "$sha  moteur/libmpv-2.dll" | sha256sum -c
+      - name: Récupérer ExifTool
+        # Logiciel libre (licence de Perl), repris du site officiel sans modification, avec ses licences.
+        # Zonshot le télécharge au premier affichage des informations d'un fichier.
+        continue-on-error: true
+        run: |
+          curl -fL "https://sourceforge.net/projects/exiftool/files/exiftool-13.72_64.zip/download" -o moteur/exiftool-13.72_64.zip
+          echo "fdc7da1f6e26cac7bffbc3caf25dd75edb6d08c00054ea497036de585f2a9b77  moteur/exiftool-13.72_64.zip" | sha256sum -c || { rm moteur/exiftool-13.72_64.zip; exit 1; }
       - uses: actions/upload-artifact@v4
         with:
           name: libmpv
-          path: moteur/libmpv-2.dll
+          path: moteur
           if-no-files-found: error
 
   tests:
@@ -186,6 +193,9 @@ jobs:
           extra=()
           if [ -f moteur/libmpv-2.dll ]; then
             extra+=("moteur/libmpv-2.dll#Moteur du lecteur video (telecharge au premier lancement)")
+          fi
+          if [ -f moteur/exiftool-13.72_64.zip ]; then
+            extra+=("moteur/exiftool-13.72_64.zip#ExifTool, logiciel libre (telecharge au besoin)")
           fi
           gh release create "v$version" --target "$GITHUB_SHA" --title "Zonshot $version" --notes-file notes.md \
             "sortie/Zonshot-$version-Installateur.exe" \

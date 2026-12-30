@@ -679,7 +679,7 @@ impl App {
             ("Raccourcis et dossier", 3.0 * RH),
             ("Moteur", (2.0 + bad as u8 as f32) * RH),
             ("Visualiseur de frappe", 3.0 * RH),
-            ("Confirmation", 2.0 * RH),
+            ("Notification", 3.0 * RH),
         ];
         let content: f32 = groups.iter().map(|g| 40.0 + g.1 + 26.0).sum::<f32>() + 10.0;
         ui.set_clip(Some(view));
@@ -962,6 +962,18 @@ impl App {
                 save = true;
             }
             row(p, g + RH, false, "Son", "Clique pour l'écouter.", 400.0, soft());
+            let list = self.video.info.as_ref().map(|i| i.screens.as_slice()).unwrap_or(&[]);
+            let (name, d) = match list.iter().find(|s| s.id == self.cfg.film_screen) {
+                Some(s) => (s.name.clone(), "Toujours sur cet écran, où que tu joues."),
+                None if self.cfg.film_screen.is_empty() || list.is_empty() => ("Où je joue".into(), "Elle suit l'écran du jeu ou du programme ouvert devant."),
+                None => ("Où je joue".into(), "L'écran choisi est débranché. Elle suit ton jeu en attendant."),
+            };
+            let bw = (p.width(&name, 14.0, 600) + 62.0).clamp(130.0, 300.0);
+            row(p, g + 2.0 * RH, false, "Écran de la notification", d, bw, soft());
+            let b = r(rx - bw, g + 2.0 * RH + 14.0, bw, 38.0);
+            if ui.button(p, id("v-card-screen"), b, Some(Ic::Down), &name, Btn::Plain) {
+                self.open_menu((b.x, b.bottom() + 4.0), Of::CardScreen);
+            }
             let mut names = vec!["Aucun"];
             names.extend(crate::son::NAMES);
             if let Some(i) = ui.segment(p, id("v-ding"), r(rx - 400.0, g + RH + 14.0, 400.0, 38.0), &names, self.cfg.film_sound as usize) {

@@ -68,6 +68,8 @@ pub enum Cmd {
     DropboxDisconnect,
     /// Envoie une capture vers Dropbox. Le bool : envoi automatique.
     DropboxSend(PathBuf, bool),
+    /// Montre la carte de la vidéo sur l'écran choisi.
+    TryCard,
     /// Pose l'image en fond d'écran. None : tous les écrans ; Some(id) : un écran précis.
     Wallpaper(PathBuf, Option<String>),
     Trash(PathBuf),
@@ -107,12 +109,13 @@ pub enum Page {
     Stats = 8,
     Look = 9,
     Videos = 10,
+    Tube = 11,
 }
 
 impl Page {
     /// Place dans le menu, pour que les pages glissent dans le bon sens.
     fn rank(self) -> u8 {
-        [Page::Home, Page::Gallery, Page::Links, Page::Videos, Page::Stats, Page::Look, Page::Settings, Page::Guide, Page::About]
+        [Page::Home, Page::Gallery, Page::Links, Page::Videos, Page::Stats, Page::Tube, Page::Look, Page::Settings, Page::Guide, Page::About]
             .iter()
             .position(|p| *p == self)
             .unwrap_or(0) as u8
@@ -242,6 +245,7 @@ pub struct App {
     pub scan_no: u64,
     pub editor: Option<Editor>,
     pub montage: Option<crate::studio::Studio>,
+    pub tube: crate::youtube::Tube,
     pub(crate) name: Input,
     pub(crate) name_err: &'static str,
     last_size: (u32, u32),
@@ -384,6 +388,7 @@ impl App {
             scan_no: 0,
             editor: None,
             montage: None,
+            tube: Default::default(),
             name: Input::default(),
             name_err: "",
             last_size: (0, 0),
@@ -461,6 +466,7 @@ impl App {
         self.morph = None;
         self.set_still();
         self.toasts.round = ROUND[self.cfg.corners];
+        self.toasts.screen.clone_from(&self.cfg.film_screen);
     }
 
     /// Animations réduites : choix de l'utilisateur ou réglage de Windows.
@@ -946,6 +952,7 @@ impl App {
                 Page::Guide => self.guide(ui, p, area, oy),
                 Page::Links => self.links_page(ui, p, area, oy),
                 Page::Stats => self.stats_page(ui, p, area, oy),
+                Page::Tube => self.tube_page(ui, p, area, oy),
                 Page::Look => self.look_page(ui, p, area, oy),
                 Page::Videos => self.videos_page(ui, p, area, oy),
             });
@@ -1093,6 +1100,7 @@ impl App {
             self.page == Page::Links,
             self.page == Page::Videos,
             self.page == Page::Stats,
+            self.page == Page::Tube,
             gal(View::Bin),
             self.page == Page::Look,
             self.page == Page::Settings,
@@ -1107,6 +1115,7 @@ impl App {
             (Ic::Link, "Liens", self.links.len()),
             (Ic::Film, "Vidéos", 0),
             (Ic::Chart, "Statistiques", 0),
+            (Ic::Tube, "YouTube", 0),
             (Ic::Trash, "Corbeille", self.bin.len()),
             (Ic::Palette, "Apparence", 0),
             (Ic::Sliders, "Paramètres", 0),
@@ -1116,11 +1125,11 @@ impl App {
         // Une petite fenêtre resserre les lignes plutôt que de cacher les collections.
         let rh = if h < 640.0 { 30.0 } else if h < 720.0 { 34.0 } else { 38.0 };
         let top = y + 56.0;
-        let low = panel.bottom() - 8.0 - 4.0 * rh;
+        let low = panel.bottom() - 8.0 - 5.0 * rh;
         let at = |i: usize| match i {
             0..=6 => r(x, top + i as f32 * rh, w, rh - 3.0),
-            7..=9 => r(x, low + (i - 7) as f32 * rh, w, rh - 3.0),
-            _ => r(x + (i - 10) as f32 * (w * 0.45), low + 3.0 * rh, if i == 10 { w * 0.45 - 2.0 } else { w * 0.55 }, rh - 3.0),
+            7..=10 => r(x, low + (i - 7) as f32 * rh, w, rh - 3.0),
+            _ => r(x + (i - 11) as f32 * (w * 0.45), low + 4.0 * rh, if i == 11 { w * 0.45 - 2.0 } else { w * 0.55 }, rh - 3.0),
         };
         let head = top + 7.0 * rh + 6.0;
         let zone = r(panel.x, head + 32.0, panel.w, low - 8.0 - head - 32.0);
@@ -1148,7 +1157,11 @@ impl App {
                 p.circle((b.right() - 18.0, b.mid().1), 4.5, None, rgb(0xFF3B4E));
             }
             // Notes de version pas encore vues.
-            if i == 11 && self.cfg.notes_seen != env!("CARGO_PKG_VERSION") {
+            if i == 7 && self.tube.busy() {
+                let b = at(i);
+                p.circle((b.right() - 18.0, b.mid().1), 4.5, None, accent());
+            }
+            if i == 12 && self.cfg.notes_seen != env!("CARGO_PKG_VERSION") {
                 let b = at(i);
                 p.circle((b.right() - 9.0, b.y + 9.0), 3.5, None, accent());
             }
@@ -1168,10 +1181,11 @@ impl App {
                     }
                     5 => self.set_page(Page::Videos),
                     6 => self.set_page(Page::Stats),
-                    7 => self.set_view(View::Bin),
-                    8 => self.set_page(Page::Look),
-                    9 => self.set_page(Page::Settings),
-                    10 => self.set_page(Page::Guide),
+                    7 => self.set_page(Page::Tube),
+                    8 => self.set_view(View::Bin),
+                    9 => self.set_page(Page::Look),
+                    10 => self.set_page(Page::Settings),
+                    11 => self.set_page(Page::Guide),
                     _ => self.set_page(Page::About),
                 }
             }
