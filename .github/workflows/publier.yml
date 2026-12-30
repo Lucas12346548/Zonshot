@@ -51,29 +51,20 @@ jobs:
           if-no-files-found: error
 
   libmpv:
-    # Récupère libmpv-2.dll (le moteur du lecteur vidéo) et le joint à la release.
-    # Zonshot le télécharge au premier lancement du lecteur. Si cette étape rate, la
-    # release sort sans, et Zonshot se replie sur le lecteur de Windows : aucune régression.
+    # Le lecteur vidéo, repris de la version où il a été essayé, empreinte vérifiée. Les versions 1.25 et
+    # plus anciennes de Zonshot le cherchent dans la dernière release : il y reste donc joint.
     runs-on: ubuntu-24.04
     continue-on-error: true
     permissions:
       contents: read
     steps:
+      - uses: actions/checkout@v4
       - name: Récupérer libmpv
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
-          sudo apt-get update && sudo apt-get install -y p7zip-full
-          # Dernière build de développement de mpv pour Windows 64 bits (elle contient libmpv-2.dll).
-          url=$(gh api repos/zhongfly/mpv-winbuild/releases/latest --jq '.assets[].browser_download_url' \
-            | grep -E 'mpv-dev-x86_64-[0-9].*\.7z$' | head -1)
-          echo "Source libmpv : $url"
-          curl -fL "$url" -o mpv-dev.7z
-          7z x mpv-dev.7z -ompv >/dev/null
-          f=$(find mpv -name 'libmpv-2.dll' | head -1)
-          test -n "$f"
-          mkdir moteur && cp "$f" moteur/libmpv-2.dll
-          ls -la moteur
+          sha=$(grep -oP 'ASSET_SHA: &str = "\K[0-9a-f]{64}' src/mpv.rs)
+          url=$(grep -oP 'ASSET: &str = "\K[^"]+' src/mpv.rs)
+          mkdir moteur && curl -fL "https://github.com$url" -o moteur/libmpv-2.dll
+          echo "$sha  moteur/libmpv-2.dll" | sha256sum -c
       - uses: actions/upload-artifact@v4
         with:
           name: libmpv

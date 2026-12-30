@@ -4,6 +4,10 @@ fn main() {
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
+    // Les bibliothèques demandées au démarrage viennent de Windows, jamais du dossier du programme.
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+    }
     let mut res = winresource::WindowsResource::new();
     res.set_icon_with_id("assets/zonshot.ico", "1")
         .set_manifest_file("assets/zonshot.manifest")

@@ -213,6 +213,8 @@ fn toast(t: Toast) {
 
 fn main() {
     unsafe {
+        // Le menu clic droit lance Zonshot depuis le dossier ouvert : aucune bibliothèque ne doit venir de là.
+        let _ = windows::Win32::System::LibraryLoader::SetDllDirectoryW(w!(""));
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let has = |a: &str| std::env::args().any(|x| x == a);
         // Recherche et téléchargement d'une mise à jour, sans fenêtre.

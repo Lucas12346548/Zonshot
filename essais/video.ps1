@@ -112,9 +112,15 @@ function Ecran {
     [System.Drawing.Graphics]::FromImage($m).CopyFromScreen(0, 0, 0, 0, $m.Size); $m
 }
 function Visualiseur($f, $quoi, $a) {
-    $o = Join-Path $PWD 'touches.png'; Remove-Item $o -ErrorAction SilentlyContinue
-    & $ff -v error -y -ss $a -i $f.FullName -frames:v 1 $o
-    $i = [System.Drawing.Bitmap]::FromFile($o); $v = Bleus $i; $i.Dispose()
+    # Le départ de l'enregistrement varie : on garde l'image où les touches sont les plus allumées.
+    $o = Join-Path $PWD 'touches.png'; $v = 0
+    foreach ($t in 0..($a * 2)) {
+        $q = Join-Path $PWD 'essai-touches.png'; Remove-Item $q -ErrorAction SilentlyContinue
+        & $ff -v error -y -ss ($t / 2) -i $f.FullName -frames:v 1 $q
+        if (-not (Test-Path $q)) { continue }
+        $i = [System.Drawing.Bitmap]::FromFile($q); $n = Bleus $i; $i.Dispose()
+        if ($n -ge $v) { $v = $n; Copy-Item $q $o -Force }
+    }
     "MES $quoi : $v points bleus dans la vidéo, $script:vu à l'écran"
     if ($Images) { Envoyer $o "touches-$quoi" 900 }
     if ($v -lt 100) { Journal; throw "$quoi : le visualiseur n'est pas dans la vidéo" }
@@ -142,12 +148,12 @@ Start-Sleep 3
 # Touches W et Maj tenues : elles s'allument dans la vidéo, et rien ne paraît à l'écran.
 [W.U]::keybd_event(0x57, 0x11, 0, [UIntPtr]::Zero); [W.U]::keybd_event(0x10, 0x2A, 0, [UIntPtr]::Zero); Start-Sleep 2
 $m = Ecran; $vu = Bleus $m; $m.Dispose(); Photo '3-film'
-Start-Sleep 2; [W.U]::keybd_event(0x57, 0x11, 2, [UIntPtr]::Zero); [W.U]::keybd_event(0x10, 0x2A, 2, [UIntPtr]::Zero)
+Start-Sleep 4; [W.U]::keybd_event(0x57, 0x11, 2, [UIntPtr]::Zero); [W.U]::keybd_event(0x10, 0x2A, 2, [UIntPtr]::Zero)
 Mesure 'enregistrement Léger'
 Touche 0x78; Attendre 'fermeture du moteur' 15 { -not (Moteur) }
 Start-Sleep 2; Photo '4-fini'
 $f = Dernier 'Zonshot_2*.mp4'; if (-not $f) { Journal; throw 'aucune vidéo' }
-Lire $f | Format-List | Out-String; Visualiseur $f 'film' 5; Web $f
+Lire $f | Format-List | Out-String; Visualiseur $f 'film' 8; Web $f
 Journal
 Quitter
 

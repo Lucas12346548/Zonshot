@@ -568,7 +568,9 @@ impl App {
         }
         while let Some((k, w)) = s.waves.as_ref().and_then(|r| r.try_recv().ok()) {
             if let Some(l) = s.lanes.get_mut(k) {
-                l.wave = w;
+                // À l'échelle de la piste : une voix basse se voit aussi.
+                let top = w.iter().copied().max().unwrap_or(0).max(20) as u32;
+                l.wave = w.iter().map(|v| (*v as u32 * 118 / top).min(128) as u8).collect();
             }
         }
         ui.moving |= s.waves.is_some() && s.lanes.last().is_some_and(|l| l.wave.is_empty()) && s.t0.elapsed().as_secs() < 600 && crate::ffmpeg::ready();
@@ -986,7 +988,7 @@ fn studio_msg(p: &mut P, s: &mut Studio, w: f32, h: f32) {
     let b = r(230.0, h - 36.0, (w - 460.0).max(60.0), 22.0);
     if let Some(j) = &s.job {
         let n = j.done.load(Relaxed);
-        let t = if n == FETCH { "Premier usage : téléchargement de ffmpeg, 45 Mo".to_string() } else { format!("En cours, {n} %") };
+        let t = if n == FETCH { "Premier usage : téléchargement de ffmpeg, 90 Mo".to_string() } else { format!("En cours, {n} %") };
         p.text(&t, b, 13.0, 600, Al::M, accent());
         let bar = r(b.x, b.bottom() + 3.0, b.w, 4.0);
         p.fill(bar, 2.0, well());
@@ -1144,6 +1146,51 @@ mod tests {
         assert!(!s.graph().contains("between"));
         assert_eq!(lanes_of(1)[0].track, 0);
         assert_eq!(lanes_of(9).len(), 4);
+    }
+
+    /// Vingt mille gestes au hasard : jamais de plantage, jamais de montage impossible.
+    #[test]
+    fn gestes_au_hasard() {
+        let mut s = st();
+        s.lanes = lanes_of(3);
+        let mut n = 0x1234_5678u32;
+        let mut rnd = |m: usize| {
+            n ^= n << 13;
+            n ^= n >> 17;
+            n ^= n << 5;
+            n as usize % m
+        };
+        for step in 0..20_000 {
+            s.pos = rnd(1000) as f64 / 100.0 * s.total() / 10.0;
+            s.sel = rnd(s.clips.len());
+            s.row = rnd(3);
+            match rnd(8) {
+                0 | 1 if s.clips.len() < 40 => s.cut_here(),
+                2 => s.delete_sel(),
+                3 => s.undo(),
+                4 => s.redo(),
+                5 => {
+                    s.snap();
+                    let (i, c) = (s.sel, s.clips[s.sel]);
+                    s.trim(i, rnd(2) == 0, c, rnd(2000) as f64 / 100.0 - 10.0);
+                    s.apply(s.start(i));
+                }
+                6 => {
+                    s.snap();
+                    let j = s.slot(s.sel, rnd(1000) as f64 / 100.0);
+                    let c = s.clips.remove(s.sel);
+                    s.clips.insert(j, c);
+                    s.apply(s.start(j));
+                }
+                _ => s.seek(rnd(1200) as f64 / 100.0),
+            }
+            assert!(!s.clips.is_empty() && s.sel < s.clips.len(), "geste {step}");
+            assert!(s.clips.iter().all(|c| c.a >= 0.0 && c.b <= s.dur + 1e-9 && c.len() >= MIN - 1e-6), "geste {step} : {:?}", s.clips);
+            assert!(s.pos >= 0.0 && s.pos <= s.total() + 1e-9 && s.undo.len() <= 100);
+            assert!(s.ranges().iter().all(|r| r.1 > r.0));
+            assert_eq!(s.parts().0.len(), s.parts().1[0].gain.len());
+            assert!(!s.graph().contains("-0.") && !s.graph().contains("NaN"));
+        }
     }
 
     #[test]

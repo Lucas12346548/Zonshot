@@ -8,7 +8,6 @@
 //! à déclarer une fois dans la console Dropbox (Redirect URIs : http://localhost:52847).
 #![allow(dead_code)]
 
-use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -16,7 +15,7 @@ use std::time::{Duration, Instant};
 
 static LIVE: Mutex<Option<Live>> = Mutex::new(None);
 use windows::core::{w, PCWSTR};
-use crate::cloud::{b64url, dpapi, esc, json_num, json_str, pkce, random, unescape};
+use crate::cloud::{b64url, dpapi, esc, json_num, json_str, pkce, random};
 
 // Clé d'application Dropbox (publique : elle identifie l'appli, ce n'est pas un secret).
 const APP_KEY: &str = "w8kjqww59be1xdn";
@@ -198,37 +197,7 @@ fn do_connect() -> R<Live> {
 }
 
 fn wait_code(listener: &TcpListener, state: &str) -> R<String> {
-    listener.set_nonblocking(true).ok();
-    let deadline = Instant::now() + Duration::from_secs(180);
-    while Instant::now() < deadline {
-        match listener.accept() {
-            Ok((mut stream, _)) => {
-                let mut buf = [0u8; 4096];
-                let n = stream.read(&mut buf).unwrap_or(0);
-                let line = String::from_utf8_lossy(&buf[..n]);
-                let got = line.lines().next().unwrap_or("");
-                let page = "<html><body style='font-family:sans-serif;text-align:center;margin-top:80px'><h2>Zonshot</h2><p>C'est bon, tu peux fermer cet onglet et revenir à Zonshot.</p></body></html>";
-                let _ = stream.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}", page.len()).as_bytes());
-                if let Some(q) = got.split_whitespace().nth(1).and_then(|p| p.split_once('?')).map(|x| x.1) {
-                    let pairs: std::collections::HashMap<_, _> = q.split('&').filter_map(|kv| kv.split_once('=')).collect();
-                    if let Some(err) = pairs.get("error") {
-                        return Err(Err_::Auth(unescape(err)));
-                    }
-                    if pairs.get("state").copied() != Some(state) {
-                        continue;
-                    }
-                    if let Some(code) = pairs.get("code") {
-                        return Ok(unescape(code));
-                    }
-                }
-            }
-            Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                std::thread::sleep(Duration::from_millis(120));
-            }
-            Err(_) => return Err(Err_::Net),
-        }
-    }
-    Err(Err_::Cancel)
+    crate::cloud::wait_code(listener, state).map_err(|e| e.map_or(Err_::Cancel, Err_::Auth))
 }
 
 

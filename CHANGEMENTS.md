@@ -1,5 +1,16 @@
 # Changements
 
+## Version 1.26.0
+1. La carte en haut à gauche s'affiche toujours, sur le bureau comme devant un jeu, même si tu as coupé les autres notifications. Elle a son propre bouton : Réglages vidéo, Confirmation.
+2. Nouveaux sons de confirmation : Doux, Cristal, Bulle ou Grave. Clique pour les écouter.
+3. Monteur : Séparer le son montre les pistes sous la vidéo, Bureau et Micro, avec la forme du son. Règle le volume de chaque piste, coupe le son d'une piste, ou seulement d'un morceau avec la poubelle.
+4. Enregistrement en 1440p et en 4K.
+5. Visualiseur de frappe redessiné : touches en relief, lettres nettes, les deux boutons du pouce de la souris. Le nom de la langue a disparu.
+6. Sécurité : le lecteur vidéo et ffmpeg sont refusés si leur empreinte n'est pas la bonne. Zonshot ne charge plus aucune bibliothèque posée à côté de lui.
+7. Sécurité : un site web ne peut plus annuler ou faire planter une connexion à Google Drive, OneDrive ou Dropbox.
+8. Connexion aux clouds : elle ne reste plus bloquée quand le navigateur ouvre une connexion d'avance.
+9. Monteur : appuyer sur Suppr en tenant un morceau à la souris ne ferme plus Zonshot.
+
 ## Version 1.25.0
 1. Nouveau : une carte animée en haut à gauche quand un enregistrement démarre, quand un clip est gardé et quand une vidéo est enregistrée. Elle ne se voit jamais dans la vidéo.
 2. Nouveau : un son de confirmation pour les clips et les vidéos, aussi en jeu plein écran. Il se coupe dans les réglages de la vidéo, Raccourcis et dossier.

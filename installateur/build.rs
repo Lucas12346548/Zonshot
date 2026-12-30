@@ -19,6 +19,10 @@ fn main() {
         .unwrap_or_else(|_| panic!("{} est introuvable. Lance d'abord : cargo build --release", exe.display()));
     let inside = out.join("payload.exe");
     std::fs::write(&inside, data).unwrap();
+    // Les bibliothèques demandées au démarrage viennent de Windows, jamais du dossier du programme.
+    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
+        println!("cargo:rustc-link-arg-bins=/DEPENDENTLOADFLAG:0x800");
+    }
     if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("windows") {
         let mut res = winresource::WindowsResource::new();
         res.set_icon_with_id("../assets/zonshot.ico", "1")
