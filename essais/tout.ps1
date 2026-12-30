@@ -86,7 +86,7 @@ python fab.py $dir
 Start-Process $exe; Start-Sleep 6; Ouvrir
 
 '=== pages'
-$pages = [ordered]@{ accueil = 146; galerie = 180; favoris = 214; epinglees = 248; liens = 282; videos = 316; statistiques = 350; corbeille = 574; apparence = 608; parametres = 642 }
+$pages = [ordered]@{ accueil = 146; galerie = 180; favoris = 214; epinglees = 248; liens = 282; videos = 316; statistiques = 350; youtube = 540; corbeille = 574; apparence = 608; parametres = 642 }
 foreach ($p in $pages.GetEnumerator()) { Essai "page $($p.Key)" { Ouvrir; Clic 90 $p.Value; Start-Sleep 1; Photo "p-$($p.Key)" } }
 Essai 'page guide' { Clic 75 676; Start-Sleep 1; Photo 'p-guide' }
 Essai 'page a propos' { Clic 175 676; Start-Sleep 1; Photo 'p-apropos' }
@@ -172,6 +172,18 @@ Essai 'fenetre agrandie' { Clic 941 23; Start-Sleep 1; Photo 'r-agrandie'; Vrai 
 Essai 'menu horloge' {
     $c = [W.T]::FindWindowW('ZonshotMain', [NullString]::Value); Vrai ($c -ne [IntPtr]::Zero) 'pas de gardien'
     Souris 700 400; [void][W.T]::PostMessageW($c, 0x8002, [IntPtr]::Zero, [IntPtr]0x205); Start-Sleep 2; Photo 'h-menu'; Touche 0x1B
+}
+
+'=== YouTube, depuis la page'
+$yt = Join-Path ([Environment]::GetFolderPath('MyVideos')) 'YouTube'
+Essai 'telecharger de YouTube' {
+    Ouvrir; Clic 90 540; [System.Windows.Forms.Clipboard]::SetText('https://www.youtube.com/watch?v=jNQXAC9IVRw&list=PL1'); Start-Sleep 1
+    Clic 950 160; Start-Sleep 1; Photo 'y-lien'; Clic 900 290; Start-Sleep 3; Photo 'y-en-cours'
+    $fin = (Get-Date).AddSeconds(150)
+    while (-not (Get-ChildItem $yt -Filter *.mp4 -ErrorAction SilentlyContinue) -and (Get-Process yt-dlp -ErrorAction SilentlyContinue) -and (Get-Date) -lt $fin) { Start-Sleep 1 }
+    Start-Sleep 4; Photo 'y-fini'
+    $f = Get-ChildItem $yt -Filter *.mp4 -ErrorAction SilentlyContinue
+    "MES YouTube : $(if ($f) { $f.Name + ', ' + $f.Length + ' octets' } else { 'aucun fichier, voir la photo : YouTube bloque souvent ces serveurs' })"
 }
 
 '=== convertisseur du clic droit'

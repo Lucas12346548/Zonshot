@@ -35,6 +35,8 @@ pub enum Msg {
     Uploaded(PathBuf, Sent, Result<crate::host::Uploaded, String>),
     LinkState(PathBuf, String, bool),
     Ping([bool; 3]),
+    /// Téléchargement YouTube.
+    Tube(crate::youtube::News),
     /// Moteur, écrans, micros et vidéos du dossier.
     Video(Box<crate::clips::Info>),
     /// Une ligne du téléchargement du moteur (voir `moteur::run_install`).

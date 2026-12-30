@@ -48,6 +48,7 @@ mod ui;
 mod update;
 mod video;
 mod worker;
+mod youtube;
 
 /// Tests seulement : compte la mémoire réellement réservée par Zonshot, pour repérer une fuite.
 #[cfg(feature = "e2e")]
@@ -2110,6 +2111,19 @@ fn work(m: Msg) {
             }
             if with(|a| a.cfg.cloud_auto_db) == Some(true) && dropbox::is_connected() {
                 exec(Cmd::DropboxSend(path, true));
+            }
+        }
+        Msg::Tube(n) => {
+            let end = matches!(n, youtube::News::End(_));
+            if let Some(f) = with(|a| a.tube.hear(n)).flatten() {
+                let mut t = Toast::new("youtube", Kind::Ok, "Téléchargement terminé", &f.file_name().unwrap_or_default().to_string_lossy());
+                t.open = Some(Act::Open(f.clone()));
+                t.buttons = vec![("Dossier", Act::Reveal(f))];
+                t.secs = 7.0;
+                toast(t);
+            }
+            if end || with(|a| a.page == Page::Tube) == Some(true) {
+                repaint(false);
             }
         }
         Msg::Ping(v) => {

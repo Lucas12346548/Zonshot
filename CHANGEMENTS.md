@@ -1,5 +1,10 @@
 # Changements
 
+## Version 1.27.0
+1. Nouveau menu YouTube, juste au-dessus de Corbeille. Colle le lien d'une vidéo ou d'un short, choisis vidéo et son, vidéo sans son ou audio MP3, en 720p, 1080p ou dans la meilleure qualité.
+2. Le fichier va dans Vidéos, YouTube. De là, tu peux le lire ou l'ouvrir dans le monteur.
+3. Gratuit : le travail est fait par yt-dlp, un logiciel libre. Zonshot le télécharge au premier usage, vérifie son empreinte et le tient à jour tout seul.
+
 ## Version 1.26.0
 1. La carte en haut à gauche s'affiche toujours, sur le bureau comme devant un jeu, même si tu as coupé les autres notifications. Elle a son propre bouton : Réglages vidéo, Confirmation.
 2. Nouveaux sons de confirmation : Doux, Cristal, Bulle ou Grave. Clique pour les écouter.

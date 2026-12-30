@@ -173,7 +173,7 @@ impl Drop for Handle {
 }
 
 /// HTTPS, certificats vérifiés par Windows, redirections suivies.
-fn fetch(path: &str, limit: usize) -> Option<Vec<u8>> {
+pub(crate) fn fetch(path: &str, limit: usize) -> Option<Vec<u8>> {
     // Comme pour les liens : sur un Windows allégé sans proxy automatique, on refait en connexion directe.
     fetch_via(WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, path, limit).or_else(|| fetch_via(WINHTTP_ACCESS_TYPE_NO_PROXY, path, limit))
 }
