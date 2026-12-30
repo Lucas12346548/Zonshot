@@ -20,6 +20,19 @@ const FORMATS: [(Fmt, &str); 5] = [
     (Fmt::Short, "9:16"),
 ];
 
+/// Le rectangle au format voulu, centré et au plus grand dans `outer`. Sans
+/// format (Original), on remplit tout `outer`.
+fn fit(outer: R, aspect: Option<(u32, u32)>) -> R {
+    match aspect {
+        None => outer,
+        Some((aw, ah)) => {
+            let ar = aw as f32 / ah as f32;
+            let (w, h) = if ar > outer.w / outer.h { (outer.w, outer.w / ar) } else { (outer.h * ar, outer.h) };
+            r(outer.x + (outer.w - w) / 2.0, outer.y + (outer.h - h) / 2.0, w, h)
+        }
+    }
+}
+
 enum Done {
     Ok(String),
     Err(String),
@@ -246,14 +259,17 @@ impl App {
         let foot = 214.0;
         let pv = r(0.0, top, w, (h - top - foot).max(0.0));
 
+        // L'aperçu prend la forme du format choisi : on voit tout de suite
+        // l'effet d'un bouton de format.
+        let frame = fit(pv.grow(-10.0), s.fmt.size());
+        let px_rect = |b: R| RECT { left: (b.x * k) as i32, top: (b.y * k) as i32, right: ((b.x + b.w) * k) as i32, bottom: ((b.y + b.h) * k) as i32 };
         // Aperçu : mpv dessine dans une fenêtre fille placée sur la zone d'aperçu.
         if !s.tried && crate::mpv::on_disk() {
             s.tried = true;
-            let area = RECT { left: (pv.x * k) as i32, top: (pv.y * k) as i32, right: ((pv.x + pv.w) * k) as i32, bottom: ((pv.y + pv.h) * k) as i32 };
-            s.player = Player::open(self.hwnd, &s.src, area);
+            s.player = Player::open(self.hwnd, &s.src, px_rect(frame));
         }
         if let Some(pl) = &s.player {
-            pl.place(RECT { left: (pv.x * k) as i32, top: (pv.y * k) as i32, right: ((pv.x + pv.w) * k) as i32, bottom: ((pv.y + pv.h) * k) as i32 });
+            pl.place(px_rect(frame));
             let st = pl.state();
             if st.dur > 0.1 {
                 s.dur = st.dur;
@@ -280,6 +296,16 @@ impl App {
             p.fill(r(0.0, 0.0, w, h), 0.0, bg());
             // Fond de l'aperçu, sous la fenêtre mpv (visible si pas de lecteur).
             p.fill(pv, 0.0, rgb(0x05070d));
+            // Cadre au format choisi, avec ses dimensions, dans le coin de
+            // l'aperçu (hors de la fenêtre mpv). Change à chaque format.
+            if let Some((fw, fh)) = s.fmt.size() {
+                p.stroke(frame, 6.0, 2.0, accent());
+                let tag = format!("{} · {fw} × {fh}", s.fmt.label());
+                let tw = p.width(&tag, 12.5, 700) + 22.0;
+                let tb = r(pv.x + 12.0, pv.y + 12.0, tw, 26.0);
+                p.fill(tb, 7.0, accent());
+                p.text(&tag, tb, 12.5, 700, Al::M, white());
+            }
             if s.player.is_none() {
                 p.gray_text(true);
                 p.text("Aperçu indisponible. Installe le lecteur vidéo depuis l'onglet Vidéos.", r(pv.x, pv.mid().1 - 14.0, pv.w, 28.0), 15.0, 600, Al::M, soft());

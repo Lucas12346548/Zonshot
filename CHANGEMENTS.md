@@ -1,5 +1,8 @@
 # Changements
 
+## Version 1.24.0
+1. Monteur : l'aperçu prend maintenant la forme du format choisi (16:9, 1:1, 4:5, 9:16) et affiche ses dimensions. On voit tout de suite l'effet du bouton de format.
+
 ## Version 1.23.0
 1. Visualiseur de frappe réparé. Il n'apparaissait que pendant les GIF. Maintenant il s'affiche aussi pendant l'enregistrement vidéo et le replay, dans le coin choisi, et il est bien filmé.
 
