@@ -194,6 +194,32 @@ Attendre 'arrêt après le plein écran' 75 { -not (Moteur) }; 'plein écran fer
 Mesure 'repos, vidéo activée'
 Quitter
 
+'=== 5b. La carte en haut à gauche, devant un programme en plein écran, notifications coupées'
+# Sans cette variable, la carte est invisible pour toute capture : c'est voulu.
+$env:ZONSHOT_PHOTO = '1'
+Regler "video_on=1`nvideo_replay=1`nvideo_games=0`nnotify=2`nvideo_preset=4"
+Lancer '--autostart'; Attendre 'replay' 25 { Moteur }; Start-Sleep 5
+$w = Start-Process powershell -PassThru -ArgumentList '-NoProfile', '-Command', "Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object System.Windows.Forms.Form; `$f.FormBorderStyle = 'None'; `$f.WindowState = 'Maximized'; `$f.TopMost = `$true; `$f.BackColor = 'DarkGreen'; [void]`$f.ShowDialog()"
+Start-Sleep 5
+function Carte($quoi) {
+    # Points qui ne sont plus le vert du faux jeu, dans le coin haut gauche.
+    $m = Ecran; $n = 0
+    for ($y = 25; $y -lt 105; $y += 2) { for ($x = 25; $x -lt 390; $x += 2) { $c = $m.GetPixel($x, $y); if ([math]::Abs($c.G - 100) -gt 12 -or $c.R -gt 12) { $n++ } } }
+    $m.Dispose(); Photo "carte-$quoi"; "MES carte $quoi : $n points sur 7300"
+    if ($n -lt 6500) { Journal; throw "la carte $quoi ne se voit pas" }
+}
+function Sans($quoi) { Start-Sleep 9; $m = Ecran; $c = $m.GetPixel(200, 60); $m.Dispose(); if ([math]::Abs($c.G - 100) -gt 12) { throw "la carte $quoi ne part pas" } }
+Touche 0x79; Start-Sleep 4; Carte 'clip'; Sans 'clip'
+Touche 0x78; Start-Sleep 2; Carte 'debut'; Sans 'debut'; Touche 0x78; Start-Sleep 5; Carte 'video'
+Stop-Process $w -Force
+$l = Lire (Dernier 'Zonshot_2*.mp4'); $l | Format-List | Out-String
+if ($l.Taille -notmatch 'x1440$') { throw "1440p demandé, $($l.Taille) obtenu" }
+Quitter; $env:ZONSHOT_PHOTO = $null
+Regler "video_on=1`nvideo_preset=5"; Lancer; Touche 0x78; Attendre 'départ 4K' 25 { Moteur }; Start-Sleep 8; Touche 0x78; Attendre 'fin 4K' 30 { -not (Moteur) }; Start-Sleep 2
+$l = Lire (Dernier 'Zonshot_2*.mp4'); $l | Format-List | Out-String
+if ($l.Taille -notmatch 'x2160$') { throw "4K demandée, $($l.Taille) obtenu" }
+Quitter
+
 '=== 6. Moteur coupé pour être supprimé'
 Regler "video_on=1`nvideo_replay=1`nvideo_games=0"
 Lancer '--autostart'; Attendre 'replay' 25 { Moteur }; Start-Sleep 3

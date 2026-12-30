@@ -118,7 +118,7 @@ jobs:
         run: ./essais/processeur.ps1
       - name: Filmer l'écran avec le moteur d'OBS
         shell: pwsh
-        run: ./essais/video.ps1
+        run: ./essais/video.ps1 -Images
 
   tout:
     # Chaque page et chaque fonction, à la souris et au clavier.
@@ -135,7 +135,7 @@ jobs:
           path: sortie
       - name: Essayer toutes les fonctions
         shell: pwsh
-        run: ./essais/tout.ps1
+        run: ./essais/tout.ps1 -Images
 
   monteur:
     needs: compiler
@@ -151,7 +151,7 @@ jobs:
           path: sortie
       - name: Monter une vidéo à la souris
         shell: pwsh
-        run: ./essais/monteur.ps1
+        run: ./essais/monteur.ps1 -Images
 
   publier:
     needs: [compiler, tests, essai, tout, monteur, libmpv]

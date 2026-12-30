@@ -182,13 +182,15 @@ fn toast(t: Toast) {
     let open = unsafe { IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() };
     let note = with(|a| {
         let ok = match a.cfg.notify {
+            _ if t.film.is_some() => a.cfg.film_card,
             Notify::All => true,
             Notify::Errors => matches!(t.kind, Kind::Warn | Kind::Error),
             Notify::Off => false,
         };
         if ok {
             // Une notification ne doit pas se retrouver dans la vidéo.
-            if a.cfg.video.on {
+            // `ZONSHOT_PHOTO` : l'essai automatique doit pouvoir la photographier.
+            if a.cfg.video.on && std::env::var_os("ZONSHOT_PHOTO").is_none() {
                 unsafe {
                     for h in a.toasts.windows() {
                         let _ = SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE);

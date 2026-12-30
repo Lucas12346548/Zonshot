@@ -117,7 +117,6 @@ impl Mpv {
                 ("input-vo-keyboard", "no"),
                 ("force-window", "yes"),
                 ("keep-open", "yes"),
-                ("force-window", "yes"),
                 ("terminal", "no"),
                 ("ytdl", "no"),
                 // Cache réduit : lecture de fichiers locaux, la mémoire reste basse.
@@ -156,6 +155,14 @@ impl Mpv {
             unsafe { (self.f.mpv_set_property)(self.h, n.as_ptr(), FORMAT_FLAG, &mut v as *mut _ as *mut c_void) };
         }
     }
+    fn get_int(&self, name: &str) -> i64 {
+        let Ok(n) = CString::new(name) else { return 0 };
+        let mut v = 0i64;
+        // SAFETY : mpv écrit un entier de 64 bits dans `v`.
+        let ok = unsafe { (self.f.mpv_get_property)(self.h, n.as_ptr(), FORMAT_INT64, &mut v as *mut _ as *mut c_void) };
+        if ok < 0 { 0 } else { v }
+    }
+
     fn get_f64(&self, name: &str) -> Option<f64> {
         let n = CString::new(name).ok()?;
         let mut v: f64 = 0.0;
@@ -183,6 +190,19 @@ impl Mpv {
     pub fn load_at(&self, url: &str, at: f64) {
         self.set_str("start", &format!("{at:.3}"));
         self.cmd(&format!("loadfile \"{}\"", url.replace('\\', "\\\\").replace('"', "\\\"")));
+    }
+    /// Nombre de pistes son du fichier ouvert.
+    pub fn sounds(&self) -> usize {
+        let n = self.get_int("track-list/count").clamp(0, 64);
+        // Seule une piste son a un nombre de canaux.
+        (0..n).filter(|i| self.get_int(&format!("track-list/{i}/demux-channel-count")) > 0).count()
+    }
+    /// Mélange de pistes son. Vide : la première piste, comme d'habitude.
+    pub fn mix(&self, graph: &str) {
+        self.set_str("lavfi-complex", graph);
+        if graph.is_empty() {
+            self.set_str("aid", "1");
+        }
     }
     pub fn pause(&self, on: bool) {
         self.set_flag("pause", on);

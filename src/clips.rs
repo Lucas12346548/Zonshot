@@ -665,17 +665,21 @@ impl App {
         const RH: f32 = 66.0;
         let v = self.cfg.video.clone();
         let custom = v.preset == CUSTOM_PRESET;
+        let screen_h = self.video_screen().size.1;
+        // Une vidéo plus grande que l'écran : à dire, elle ne montre pas plus de détails.
+        let grown = v.plan().0 > screen_h.max(1080);
         let bad = !self.video.info.as_ref().is_some_and(|i| i.runtime);
         let free = self.dialog.is_none() && self.menu.is_none();
         // Titre et hauteur de chaque groupe.
-        let groups: [(&str, f32); 7] = [
-            ("Qualité", 124.0 + if custom { 3.0 * RH } else { 0.0 }),
+        let groups: [(&str, f32); 8] = [
+            ("Qualité", 226.0 + if grown { 26.0 } else { 0.0 } + if custom { 3.0 * RH } else { 0.0 }),
             ("Écran", 2.0 * RH),
             ("Son", (2.0 + v.desk as u8 as f32 + 3.0 * v.mic as u8 as f32 + (v.mic && v.desk) as u8 as f32) * RH),
             ("Replay", if v.replay { 3.0 * RH } else { RH }),
-            ("Raccourcis et dossier", 4.0 * RH),
+            ("Raccourcis et dossier", 3.0 * RH),
             ("Moteur", (2.0 + bad as u8 as f32) * RH),
             ("Visualiseur de frappe", 3.0 * RH),
+            ("Confirmation", 2.0 * RH),
         ];
         let content: f32 = groups.iter().map(|g| 40.0 + g.1 + 26.0).sum::<f32>() + 10.0;
         ui.set_clip(Some(view));
@@ -704,12 +708,12 @@ impl App {
 
             // Qualité
             let g = open(p, 0);
-            let tw = (w - 40.0 - 3.0 * 10.0) / 4.0;
-            for i in 0..4 {
+            let tw = (w - 40.0 - 2.0 * 10.0) / 3.0;
+            for (n, i) in crate::config::PRESET_ORDER.into_iter().enumerate() {
                 let one = crate::config::Video { preset: i, ..v.clone() };
                 let (_, fps, _) = one.plan();
                 let me = sub(id("v-preset"), i as u64);
-                let c = r(x + 20.0 + i as f32 * (tw + 10.0), g + 16.0, tw, 92.0);
+                let c = r(x + 20.0 + (n % 3) as f32 * (tw + 10.0), g + 16.0 + (n / 3) as f32 * 102.0, tw, 92.0);
                 let q = ui.zone(c, me, true);
                 let on = ui.anim(sub(me, 1), (v.preset == i) as u8 as f32, 200.0);
                 let hv = ui.anim(sub(me, 2), q.hover as u8 as f32, 130.0);
@@ -717,7 +721,7 @@ impl App {
                 p.with(0.2 * on, |p| p.fill_brand(c, 11.0));
                 p.stroke(c, 11.0, 1.0, hair());
                 p.with(on, |p| p.stroke_brand(c, 11.0, 2.0));
-                p.text(PRESETS.get(i).map_or("Personnalisé", |n| n.0), r(c.x, c.y + 13.0, c.w, 22.0), 14.5, 600, Al::M, fg());
+                p.text(PRESETS[i].0, r(c.x, c.y + 13.0, c.w, 22.0), 14.5, 600, Al::M, fg());
                 p.text(&format!("{}p, {fps} i/s", one.size(scr.size).1), r(c.x, c.y + 37.0, c.w, 20.0), 12.5, 400, Al::M, soft());
                 p.text(&format!("{} Mo/min max.", (one.kbps(scr.size) as f32 * 60.0 / 8000.0).round()), r(c.x, c.y + 58.0, c.w, 18.0), 11.5, 400, Al::M, soft());
                 if ui.focused(me) {
@@ -732,12 +736,16 @@ impl App {
                     save = true;
                 }
             }
+            if grown {
+                let t = format!("Ton écran fait {screen_h}p : l'image est agrandie. Utile pour YouTube, plus lourd pour le PC.");
+                p.text(&t, r(x + 20.0, g + 218.0, w - 40.0, 22.0), 12.5, 400, Al::L, soft());
+            }
             if custom {
-                let g = g + 124.0;
+                let g = g + 226.0 + if grown { 26.0 } else { 0.0 };
                 let vv = &mut self.cfg.video;
-                row(p, g, false, "Définition", "Jamais plus grande que ton écran.", 330.0, soft());
+                row(p, g, false, "Définition", "1440p et 4K demandent une bonne carte graphique.", 400.0, soft());
                 let cur = HEIGHTS.iter().position(|n| *n == v.height).unwrap_or(1);
-                if let Some(i) = ui.segment(p, id("v-h"), r(rx - 330.0, g + 14.0, 330.0, 38.0), &["480p", "720p", "1080p", "1440p", "Écran"], cur) {
+                if let Some(i) = ui.segment(p, id("v-h"), r(rx - 400.0, g + 14.0, 400.0, 38.0), &["480p", "720p", "1080p", "1440p", "4K", "Écran"], cur) {
                     vv.height = HEIGHTS[i];
                     save = true;
                 }
@@ -886,14 +894,6 @@ impl App {
             if ui.button(p, id("v-open"), r(rx - 222.0, y + 14.0, 102.0, 38.0), None, "Ouvrir", Btn::Plain) {
                 self.cmds.push(Cmd::Reveal(v.dir.clone()));
             }
-            row(p, y + RH, false, "Son de confirmation", "Quand un clip ou une vidéo est enregistré.", 44.0, soft());
-            if ui.toggle(p, id("v-ding"), rx - 44.0, y + RH + 21.0, self.cfg.film_sound) {
-                self.cfg.film_sound ^= true;
-                if self.cfg.film_sound {
-                    crate::son::play(true);
-                }
-                save = true;
-            }
 
             // Moteur
             let mut g = open(p, 5);
@@ -951,6 +951,22 @@ impl App {
             row(p, g + 2.0 * RH, false, "Montrer la souris", "Ajoute une souris à côté du clavier.", 44.0, soft());
             if ui.toggle(p, id("kvm"), rx - 44.0, g + 2.0 * RH + 21.0, self.cfg.keyviz_mouse) {
                 self.cfg.keyviz_mouse ^= true;
+                save = true;
+            }
+
+            // Carte et son quand un clip ou une vidéo est enregistré.
+            let g = open(p, 7);
+            row(p, g, true, "Carte en haut à gauche", "Même si les autres notifications sont coupées. Jamais dans la vidéo.", 44.0, soft());
+            if ui.toggle(p, id("v-card"), rx - 44.0, g + 21.0, self.cfg.film_card) {
+                self.cfg.film_card ^= true;
+                save = true;
+            }
+            row(p, g + RH, false, "Son", "Clique pour l'écouter.", 400.0, soft());
+            let mut names = vec!["Aucun"];
+            names.extend(crate::son::NAMES);
+            if let Some(i) = ui.segment(p, id("v-ding"), r(rx - 400.0, g + RH + 14.0, 400.0, 38.0), &names, self.cfg.film_sound as usize) {
+                self.cfg.film_sound = i as u8;
+                crate::son::play(i as u8, true);
                 save = true;
             }
 

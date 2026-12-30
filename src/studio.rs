@@ -51,6 +51,19 @@ struct Clip {
     id: u64,
     a: f64,
     b: f64,
+    /// Pistes son muettes dans ce morceau, un bit par piste.
+    mute: u8,
+}
+
+/// Une piste son montrée sous la vidéo.
+struct Lane {
+    name: String,
+    /// Place parmi les sons du fichier.
+    track: usize,
+    vol: u32,
+    mute: bool,
+    /// Forme du son, `monteur::WAVE` points par seconde. Vide tant qu'elle se calcule.
+    wave: Vec<u8>,
 }
 
 impl Clip {
@@ -67,6 +80,20 @@ fn playlist(src: &std::path::Path, dur: f64, parts: &[(f64, f64)]) -> String {
     }
     let v: Vec<String> = parts.iter().map(|(a, b)| format!("%{}%{f},{a:.3},{:.3}", f.len(), b - a)).collect();
     format!("edl://{}", v.join(";"))
+}
+
+/// Hauteur d'une piste son dans la frise.
+const LANE_H: f32 = 46.0;
+
+/// Les pistes à montrer pour un fichier qui a `n` sons. Un enregistrement Zonshot à pistes séparées
+/// contient le mélange, puis le bureau, puis le micro : le mélange ferait doublon.
+fn lanes_of(n: usize) -> Vec<Lane> {
+    let names: Vec<(usize, String)> = match n {
+        1 => vec![(0, "Son".into())],
+        3 => vec![(1, "Bureau".into()), (2, "Micro".into())],
+        n => (0..n.min(4)).map(|i| (i, format!("Piste {}", i + 1))).collect(),
+    };
+    names.into_iter().map(|(track, name)| Lane { name, track, vol: 100, mute: false, wave: Vec::new() }).collect()
 }
 
 /// Plus petit morceau possible.
@@ -103,6 +130,13 @@ pub struct Studio {
     filled: bool,
     /// Dernier ordre donné au lecteur : l'écran suit sa réponse un instant.
     wake: Instant,
+    /// Pistes son sous la vidéo. Vide : le son reste avec l'image.
+    lanes: Vec<Lane>,
+    waves: Option<Receiver<(usize, Vec<u8>)>>,
+    /// Piste choisie : 0 pour la vidéo, puis les sons.
+    row: usize,
+    /// Mélange déjà donné au lecteur.
+    heard: String,
     clips: Vec<Clip>,
     ids: u64,
     sel: usize,
@@ -132,7 +166,11 @@ impl Studio {
             ended: false,
             filled: false,
             wake: Instant::now(),
-            clips: vec![Clip { id: 0, a: 0.0, b: dur }],
+            lanes: Vec::new(),
+            waves: None,
+            row: 0,
+            heard: String::new(),
+            clips: vec![Clip { id: 0, a: 0.0, b: dur, mute: 0 }],
             ids: 0,
             sel: 0,
             fmt: Fmt::Original,
@@ -165,7 +203,8 @@ impl Studio {
 
     /// Début d'un morceau dans le montage.
     fn start(&self, i: usize) -> f64 {
-        self.clips[..i].iter().map(Clip::len).sum()
+        // Une somme vide vaut -0 : le lecteur la lirait de travers.
+        self.clips[..i].iter().map(Clip::len).sum::<f64>() + 0.0
     }
 
     /// Le morceau joué au temps `t` du montage.
@@ -269,8 +308,81 @@ impl Studio {
         self.sel = i + 1;
     }
 
+    /// Montre les pistes son sous la vidéo, ou les range.
+    fn split_sound(&mut self) {
+        if !self.lanes.is_empty() {
+            self.lanes.clear();
+            (self.row, self.waves) = (0, None);
+            return;
+        }
+        let Some(n) = self.player.as_ref().map(|p| p.state().sounds) else {
+            self.say("Il faut l'aperçu pour séparer le son.", true);
+            return;
+        };
+        if n == 0 {
+            self.say("Cette vidéo n'a pas de son.", true);
+            return;
+        }
+        self.lanes = lanes_of(n);
+        if n == 1 {
+            self.say("Une seule piste ici. Pour avoir le micro à part, active Pistes séparées dans les réglages vidéo.", false);
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        self.waves = Some(rx);
+        let (src, tracks) = (self.src.clone(), self.lanes.iter().map(|l| l.track).collect::<Vec<_>>());
+        crate::worker::spawn(move || {
+            if !crate::ffmpeg::ready() {
+                return;
+            }
+            for (k, t) in tracks.into_iter().enumerate() {
+                if tx.send((k, monteur::wave(&crate::ffmpeg::path(), &src, t))).is_err() {
+                    return;
+                }
+            }
+        });
+    }
+
+    /// Le mélange que le lecteur doit jouer : chaque piste à son volume, muette là où on l'a coupée.
+    fn graph(&self) -> String {
+        if self.lanes.is_empty() {
+            return String::new();
+        }
+        let (mut g, mut all) = (String::new(), String::new());
+        for (k, l) in self.lanes.iter().enumerate() {
+            let vol = if l.mute { 0.0 } else { l.vol as f64 / 100.0 };
+            let off: Vec<String> = (0..self.clips.len())
+                .filter(|&i| self.clips[i].mute >> k & 1 == 1)
+                .map(|i| format!("between(t,{:.3},{:.3})", self.start(i), self.start(i) + self.clips[i].len()))
+                .collect();
+            let v = if off.is_empty() { format!("{vol:.2}") } else { format!("if({},0,{vol:.2})", off.join("+")) };
+            g += &format!("[aid{}]volume='{v}':eval=frame[a{k}];", l.track + 1);
+            all += &format!("[a{k}]");
+        }
+        format!("{g}{all}amix=inputs={}:normalize=0[ao]", self.lanes.len())
+    }
+
+    /// Les passages à exporter, et le volume de chaque piste dans chacun.
+    fn parts(&self) -> (Vec<(f64, f64)>, Vec<monteur::Lane>) {
+        if self.lanes.is_empty() {
+            return (self.ranges(), Vec::new());
+        }
+        let gain = |k: usize, c: &Clip| if self.lanes[k].mute || c.mute >> k & 1 == 1 { 0.0 } else { self.lanes[k].vol as f32 / 100.0 };
+        let lanes = (0..self.lanes.len()).map(|k| monteur::Lane { track: self.lanes[k].track, gain: self.clips.iter().map(|c| gain(k, c)).collect() }).collect();
+        (self.clips.iter().map(|c| (c.a, c.b)).collect(), lanes)
+    }
+
     /// Enlève le morceau choisi. Les suivants viennent boucher le trou.
+    /// Sur une piste son, le morceau devient muet, ou reparle.
     fn delete_sel(&mut self) {
+        if self.row > 0 {
+            self.snap();
+            let bit = 1 << (self.row - 1);
+            self.clips[self.sel].mute ^= bit;
+            let (off, name) = (self.clips[self.sel].mute & bit != 0, &self.lanes[self.row - 1].name);
+            let t = if off { format!("{name} muet dans ce morceau. Recommence pour le remettre.") } else { format!("{name} remis dans ce morceau.") };
+            self.say(&t, false);
+            return;
+        }
         if self.clips.len() < 2 {
             self.say("C'est le seul morceau. Coupe d'abord avec le ciseau.", false);
             return;
@@ -333,7 +445,7 @@ impl Studio {
     }
 }
 
-fn spawn(src: PathBuf, fmt: Option<Fmt>, ranges: Vec<(f64, f64)>) -> Job {
+fn spawn(src: PathBuf, fmt: Option<Fmt>, (ranges, lanes): (Vec<(f64, f64)>, Vec<monteur::Lane>)) -> Job {
     let (tx, rx) = std::sync::mpsc::channel();
     let done = Arc::new(AtomicU32::new(0));
     let d = done.clone();
@@ -347,12 +459,12 @@ fn spawn(src: PathBuf, fmt: Option<Fmt>, ranges: Vec<(f64, f64)>) -> Job {
             let ff = crate::ffmpeg::path();
             Ok(match fmt {
                 Some(f) => {
-                    let p = monteur::make(&ff, &src, &ranges, f, &d)?;
+                    let p = monteur::make(&ff, &src, &ranges, &lanes, f, &d)?;
                     format!("Montage prêt : {}", p.file_name().unwrap_or_default().to_string_lossy())
                 }
                 None => {
                     let n = monteur::split(&ff, &src, &d)?.len() - 1;
-                    format!("Son séparé : une vidéo sans son et {n} fichier{} audio, à côté de l'original.", if n > 1 { "s" } else { "" })
+                    format!("Créés à côté de l'original : la vidéo sans son et {n} fichier{} audio.", if n > 1 { "s" } else { "" })
                 }
             })
         };
@@ -396,7 +508,7 @@ impl App {
         ui.block(r(0.0, 0.0, w, h), id("mo-bg"));
         let k = self.dpi / 96.0;
         let top = 60.0;
-        let foot = 236.0;
+        let foot = 236.0 + s.lanes.len() as f32 * LANE_H;
         let pv = r(0.0, top, w, (h - top - foot).max(0.0));
 
         // L'aperçu prend la forme du format choisi : on voit tout de suite
@@ -414,6 +526,7 @@ impl App {
             s.filled = false;
             // Un montage déjà commencé retrouve ses morceaux.
             s.loaded = vec![(0.0, s.dur)];
+            s.heard.clear();
             if s.ranges() != s.loaded {
                 s.apply(s.pos);
             }
@@ -445,6 +558,20 @@ impl App {
             }
             ui.moving |= st.playing;
         }
+        // Un seul ordre quand la souris lâche le volume, pas un par point.
+        if ui.active == 0 && s.grab.is_none() {
+            let g = s.graph();
+            if let Some(pl) = s.player.as_ref().filter(|_| g != s.heard) {
+                pl.mix(g.clone());
+                s.heard = g;
+            }
+        }
+        while let Some((k, w)) = s.waves.as_ref().and_then(|r| r.try_recv().ok()) {
+            if let Some(l) = s.lanes.get_mut(k) {
+                l.wave = w;
+            }
+        }
+        ui.moving |= s.waves.is_some() && s.lanes.last().is_some_and(|l| l.wave.is_empty()) && s.t0.elapsed().as_secs() < 600 && crate::ffmpeg::ready();
 
         p.with(t, |p| {
             p.fill(r(0.0, 0.0, w, h), 0.0, bg());
@@ -462,7 +589,7 @@ impl App {
             self.studio_island(ui, p, &mut s, w, h, foot);
             self.studio_formats(ui, p, &mut s, w, h, foot);
             self.studio_timeline(ui, p, &mut s, w, h, foot);
-            studio_msg(p, &mut s, w, h, foot);
+            studio_msg(p, &mut s, w, h);
         });
 
         self.studio_keys(ui, &mut s);
@@ -477,12 +604,12 @@ impl App {
         }
         p.icon(Ic::Clapper, (74.0, 30.0), 20.0, accent());
         let name = s.src.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        p.text(&name, r(92.0, 9.0, (w - 92.0 - 344.0 - crate::app::WIN_W).max(120.0), 22.0), 14.0, 600, Al::L, fg());
+        p.text(&name, r(92.0, 9.0, (w - 92.0 - 344.0 - crate::app::WIN_W - if s.lanes.is_empty() { 0.0 } else { 158.0 }).max(120.0), 22.0), 14.0, 600, Al::L, fg());
         let sub = match s.fmt.size() {
             Some((a, b)) => format!("Monteur, {} en {a} × {b}", s.fmt.label()),
             None => "Monteur, format d'origine".into(),
         };
-        p.text(&sub, r(92.0, 30.0, (w - 92.0 - 344.0 - crate::app::WIN_W).max(120.0), 18.0), 12.0, 400, Al::L, soft());
+        p.text(&sub, r(92.0, 30.0, (w - 92.0 - 344.0 - crate::app::WIN_W - if s.lanes.is_empty() { 0.0 } else { 158.0 }).max(120.0), 18.0), 12.0, 400, Al::L, soft());
 
         // Exporter (accent) à droite, Séparer le son (discret) juste avant.
         let busy = s.busy();
@@ -491,18 +618,18 @@ impl App {
         let label = if busy { "En cours" } else { "Exporter" };
         p.with(if busy { 0.5 } else { 1.0 }, |p| {
             if ui.button(p, id("mo-export"), ex, Some(Ic::Down), label, Btn::Main) && !busy {
-                let ranges = s.ranges();
-                if ranges.is_empty() {
-                    s.say("Garde au moins un morceau avant d'exporter.", true);
-                } else {
-                    s.job = Some(spawn(s.src.clone(), Some(s.fmt), ranges));
-                }
+                s.job = Some(spawn(s.src.clone(), Some(s.fmt), s.parts()));
             }
         });
         let sep = r(ex.x - 168.0, 11.0, 160.0, 38.0);
         p.with(if busy { 0.5 } else { 1.0 }, |p| {
-            if ui.button(p, id("mo-sep"), sep, Some(Ic::Sound), "Séparer le son", Btn::Plain) && !busy {
-                s.job = Some(spawn(s.src.clone(), None, Vec::new()));
+            let apart = !s.lanes.is_empty();
+            if ui.button(p, id("mo-sep"), sep, Some(Ic::Sound), if apart { "Ranger les pistes" } else { "Séparer le son" }, Btn::Plain) && !busy {
+                s.split_sound();
+            }
+            // Les pistes en fichiers, pour un autre logiciel.
+            if apart && ui.button(p, id("mo-files"), r(sep.x - 158.0, 11.0, 150.0, 38.0), Some(Ic::Down), "Sons en fichiers", Btn::Plain) && !busy {
+                s.job = Some(spawn(s.src.clone(), None, Default::default()));
             }
         });
     }
@@ -536,9 +663,10 @@ impl App {
         if ui.icon_button(p, id("mo-play"), pb, if s.playing { Ic::Pause } else { Ic::Play }, white(), false) {
             s.play();
         }
-        // Poubelle : enlève le morceau choisi.
-        p.with(if s.clips.len() > 1 { 1.0 } else { 0.35 }, |p| {
-            if ui.icon_button(p, id("mo-del"), slot(3), Ic::Trash, danger(), false) {
+        // Poubelle : enlève le morceau choisi. Sur une piste son, elle le rend muet, ou lui rend sa voix.
+        let quiet = s.row > 0 && s.clips[s.sel].mute >> (s.row - 1) & 1 == 1;
+        p.with(if s.clips.len() > 1 || s.row > 0 { 1.0 } else { 0.35 }, |p| {
+            if ui.icon_button(p, id("mo-del"), slot(3), if quiet { Ic::Sound } else { Ic::Trash }, if quiet { accent() } else { danger() }, false) {
                 s.delete_sel();
             }
         });
@@ -571,8 +699,11 @@ impl App {
 
     fn studio_timeline(&mut self, ui: &mut Ui, p: &mut P, s: &mut Studio, w: f32, h: f32, foot: f32) {
         let mg = 20.0;
-        let ruler = r(mg, h - foot + 120.0, w - mg * 2.0, 24.0);
-        let track = r(mg, ruler.bottom(), ruler.w, 48.0);
+        // Avec des pistes son, leur nom et leur volume prennent la gauche.
+        let head = if s.lanes.is_empty() { 0.0 } else { 164.0 };
+        let ruler = r(mg + head, h - foot + 120.0, w - mg * 2.0 - head, 24.0);
+        let track = r(ruler.x, ruler.bottom(), ruler.w, 48.0);
+        let bottom = track.bottom() + s.lanes.len() as f32 * LANE_H;
         // L'échelle ne bouge pas pendant qu'on tire. Un montage court ne prend que la moitié de la frise.
         if s.grab.is_none() {
             s.span = (s.total() * 2.0).min(s.dur).max(s.total());
@@ -597,12 +728,15 @@ impl App {
             Grab::Clip { i, x: m.0, off: t - s.start(i), moved: false }
         };
 
-        let q = ui.zone(r(ruler.x - 10.0, ruler.y, ruler.w + 20.0, ruler.h + track.h + 6.0), id("mo-track"), false);
+        let q = ui.zone(r(ruler.x - 10.0, ruler.y, ruler.w + 20.0, bottom - ruler.y + 4.0), id("mo-track"), false);
         let mx = ui.mouse.0;
         if q.down {
             let ready = s.wake.elapsed().as_millis() > 90;
             let mut g = s.grab.unwrap_or_else(|| under(s, ui.mouse));
             let first = s.grab.is_none();
+            if first && !matches!(g, Grab::Head) {
+                s.row = (((ui.mouse.1 - track.bottom()) / LANE_H).ceil().max(0.0) as usize).min(s.lanes.len());
+            }
             match &mut g {
                 Grab::Head => {
                     let t = s.inside(t_of(mx));
@@ -689,6 +823,12 @@ impl App {
         }
 
         p.fill(track, 9.0, well());
+        for k in 0..s.lanes.len() {
+            p.fill(lane_box(track, k), 9.0, well());
+        }
+        if head > 0.0 {
+            self.studio_heads(ui, p, s, r(mg, track.y, head - 12.0, track.h));
+        }
         let drag = match s.grab {
             Some(Grab::Clip { i, off, moved: true, .. }) => Some((i, x_of(t_of(mx) - off).max(track.x))),
             _ => None,
@@ -699,7 +839,7 @@ impl App {
             _ => (usize::MAX, 0.0),
         };
         let tight = matches!(s.grab, Some(Grab::Edge { .. }));
-        p.clip(r(track.x - 4.0, track.y - 4.0, track.w + 8.0, track.h + 8.0), |p| {
+        p.clip(r(track.x - 4.0, track.y - 4.0, track.w + 8.0, bottom - track.y + 8.0), |p| {
             let mut order: Vec<usize> = (0..s.clips.len()).collect();
             order.sort_by_key(|&i| (i == s.sel, drag.is_some_and(|d| d.0 == i)));
             for i in order {
@@ -716,7 +856,7 @@ impl App {
                     ui.jump(sub(key, 1), x);
                 }
                 let b = r(x + 1.0, track.y + 2.0 - if held.is_some() { 3.0 } else { 0.0 }, (cw - 2.0).max(2.0), track.h - 4.0);
-                let on = i == s.sel;
+                let on = i == s.sel && s.row == 0;
                 if held.is_some() {
                     p.shadow(b, 8.0, 12.0, 0.5);
                 }
@@ -734,22 +874,50 @@ impl App {
                     let l = if c.len() < 60.0 { format!("{:.1} s", c.len()) } else { crate::clips::clock(c.len().round() as u64) };
                     p.text(&l, b, 12.5, 600, Al::M, white());
                 }
+                for (k, l) in s.lanes.iter().enumerate() {
+                    let q = lane_box(track, k);
+                    let lb = r(b.x, b.y - track.y + q.y - 1.0, b.w, q.h - 2.0);
+                    let off = l.mute || c.mute >> k & 1 == 1;
+                    lane_clip(p, l, c, lb, track, px, LANE_COLORS[k % LANE_COLORS.len()], off, i == s.sel && s.row == k + 1);
+                }
             }
         });
 
         // Tête de lecture.
         let x = x_of(s.pos + if gap_at != usize::MAX { gap } else { 0.0 });
-        p.fill(r(x - 1.0, ruler.y + 8.0, 2.0, track.bottom() + 3.0 - ruler.y - 8.0), 0.0, white());
+        p.fill(r(x - 1.0, ruler.y + 8.0, 2.0, bottom + 3.0 - ruler.y - 8.0), 0.0, white());
         p.fill(r(x - 5.5, ruler.y + 1.0, 11.0, 14.0), 4.0, white());
 
         // Où on en est, et la longueur du montage.
-        let y = track.bottom() + 9.0;
+        let y = bottom + 9.0;
         let clock = |t: f64| crate::clips::clock(t as u64);
         p.text(&format!("{} / {}", clock(s.pos + 0.05), clock(s.total() + 0.5)), r(mg, y, 200.0, 18.0), 12.5, 600, Al::L, fg());
         p.text(&format!("Vidéo d'origine {}", clock(s.dur + 0.5)), r(w - mg - 200.0, y, 200.0, 18.0), 12.5, 400, Al::Rt, soft());
     }
 
+    /// À gauche de la frise : nom, silence et volume de chaque piste.
+    fn studio_heads(&mut self, ui: &mut Ui, p: &mut P, s: &mut Studio, b: R) {
+        p.icon(Ic::Film, (b.x + 15.0, b.mid().1), 18.0, accent());
+        p.text("Vidéo", r(b.x + 38.0, b.y, b.w - 38.0, b.h), 13.0, 600, Al::L, fg());
+        for (k, l) in s.lanes.iter_mut().enumerate() {
+            let q = lane_box(b, k);
+            let me = sub(id("mo-lane"), k as u64);
+            if ui.icon_button(p, sub(me, 1), r(q.x, q.y + 6.0, 30.0, 30.0), if l.mute { Ic::Mute } else { Ic::Sound }, if l.mute { danger() } else { LANE_COLORS[k % LANE_COLORS.len()] }, false) {
+                l.mute ^= true;
+            }
+            p.text(&l.name, r(q.x + 38.0, q.y + 2.0, 70.0, 18.0), 13.0, 600, Al::L, fg());
+            p.text(&format!("{} %", if l.mute { 0 } else { l.vol }), r(q.right() - 50.0, q.y + 2.0, 50.0, 18.0), 11.5, 400, Al::Rt, soft());
+            if let Some(v) = ui.slider(p, sub(me, 2), r(q.x + 38.0, q.y + 21.0, q.w - 38.0, 16.0), l.vol, 0, 200) {
+                (l.vol, l.mute) = (v, false);
+            }
+        }
+    }
+
     fn studio_keys(&mut self, ui: &mut Ui, s: &mut Studio) {
+        // Un morceau tenu à la souris ne doit pas disparaître sous elle.
+        if s.grab.is_some() {
+            return;
+        }
         if ui.key(0x1B, 0) {
             s.leave();
         }
@@ -780,9 +948,42 @@ impl App {
     }
 }
 
+const LANE_COLORS: [C; 4] = [rgb(0x8b5cf6), rgb(0xf59e0b), rgb(0x22c55e), rgb(0x3b82f6)];
+
+/// La bande de la piste son `k`, sous la vidéo.
+fn lane_box(track: R, k: usize) -> R {
+    r(track.x, track.bottom() + 4.0 + k as f32 * LANE_H, track.w, LANE_H - 4.0)
+}
+
+/// Un morceau sur une piste son, avec la forme du son.
+#[allow(clippy::too_many_arguments)]
+fn lane_clip(p: &mut P, l: &Lane, c: Clip, b: R, track: R, px: f32, col: C, off: bool, on: bool) {
+    p.fill(b, 7.0, blend(col, card(), if off { 0.9 } else { 0.72 }));
+    if on {
+        p.stroke(b.grow(-0.5), 7.0, 2.0, col);
+    }
+    if off {
+        if b.w > 50.0 {
+            p.text("Muet", b, 12.0, 600, Al::M, soft());
+        }
+        return;
+    }
+    // Une barre tous les 3 points, seulement dans la partie visible.
+    let per = monteur::WAVE as f32;
+    let (x0, x1) = (b.x.max(track.x) + 5.0, b.right().min(track.right()) - 5.0);
+    let mut x = x0;
+    while x < x1 {
+        let at = |x: f32| ((c.a as f32 + (x - b.x) / px) * per) as usize;
+        let top = l.wave.get(at(x)..(at(x + 3.0) + 1).min(l.wave.len())).and_then(|v| v.iter().max()).copied().unwrap_or(0);
+        let h = (top as f32 / 128.0 * l.vol as f32 / 100.0).min(1.0) * (b.h - 8.0);
+        p.fill(r(x, b.mid().1 - h.max(1.5) / 2.0, 2.0, h.max(1.5)), 1.0, col);
+        x += 3.0;
+    }
+}
+
 /// L'avancement ou le dernier message, sous la frise : la vidéo ne le cache jamais.
-fn studio_msg(p: &mut P, s: &mut Studio, w: f32, h: f32, foot: f32) {
-    let b = r(230.0, h - foot + 200.0, (w - 460.0).max(60.0), 22.0);
+fn studio_msg(p: &mut P, s: &mut Studio, w: f32, h: f32) {
+    let b = r(230.0, h - 36.0, (w - 460.0).max(60.0), 22.0);
     if let Some(j) = &s.job {
         let n = j.done.load(Relaxed);
         let t = if n == FETCH { "Premier usage : téléchargement de ffmpeg, 45 Mo".to_string() } else { format!("En cours, {n} %") };
@@ -918,6 +1119,31 @@ mod tests {
         assert_eq!(playlist(f, 10.0, &[(0.0, 10.0)]), "C:\\Vidéos\\a, b;c.mp4");
         // La longueur du nom est en octets : l'accent en compte deux.
         assert_eq!(playlist(f, 10.0, &[(7.0, 10.0), (0.0, 2.5)]), "edl://%21%C:\\Vidéos\\a, b;c.mp4,7.000,3.000;%21%C:\\Vidéos\\a, b;c.mp4,0.000,2.500");
+    }
+
+    #[test]
+    fn pistes_son() {
+        let mut s = trois();
+        assert_eq!(s.graph(), "");
+        s.lanes = lanes_of(3);
+        assert_eq!(s.lanes.iter().map(|l| (l.track, l.name.as_str())).collect::<Vec<_>>(), [(1, "Bureau"), (2, "Micro")]);
+        // Micro muet dans le deuxième morceau : rien n'est enlevé de la vidéo.
+        (s.row, s.sel) = (2, 1);
+        s.delete_sel();
+        assert_eq!(s.total(), 10.0);
+        s.lanes[0].vol = 50;
+        assert_eq!(s.graph(), "[aid2]volume='0.50':eval=frame[a0];[aid3]volume='if(between(t,3.000,7.000),0,1.00)':eval=frame[a1];[a0][a1]amix=inputs=2:normalize=0[ao]");
+        let (parts, lanes) = s.parts();
+        assert_eq!(parts.len(), 3);
+        assert_eq!((lanes[0].gain.clone(), lanes[1].gain.clone()), (vec![0.5; 3], vec![1.0, 0.0, 1.0]));
+        // Le silence suit son morceau, et s'annule.
+        let c = s.clips.remove(1);
+        s.clips.insert(0, c);
+        assert!(s.graph().contains("between(t,0.000,4.000)"));
+        s.undo();
+        assert!(!s.graph().contains("between"));
+        assert_eq!(lanes_of(1)[0].track, 0);
+        assert_eq!(lanes_of(9).len(), 4);
     }
 
     #[test]

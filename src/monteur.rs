@@ -110,6 +110,13 @@ fn t(s: f64) -> String {
     format!("{:.3}", s.max(0.0))
 }
 
+/// Une piste son du montage : sa place dans le fichier, et son volume dans chaque morceau (1 = normal, 0 = muet).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lane {
+    pub track: usize,
+    pub gain: Vec<f32>,
+}
+
 /// Une copie suffit quand on garde un seul passage qui part du début : une
 /// copie ne sait commencer que sur une image clé, donc ailleurs elle
 /// démarrerait trop tôt.
@@ -119,10 +126,11 @@ fn copies(keep: &[(f64, f64)], fmt: Fmt) -> bool {
 
 /// Arguments ffmpeg pour garder les morceaux `keep`, les recoller et recadrer.
 /// Chaque morceau est ouvert à sa place : ffmpeg ne relit pas toute la vidéo.
-fn export_args(input: &Path, keep: &[(f64, f64)], fmt: Fmt, enc: &str, audio: bool, out: &Path) -> Vec<String> {
+fn export_args(input: &Path, keep: &[(f64, f64)], lanes: &[Lane], fmt: Fmt, enc: &str, audio: bool, out: &Path) -> Vec<String> {
     let src = input.to_string_lossy().into_owned();
     let mut a = strs(&["-hide_banner", "-loglevel", "error", "-nostdin", "-nostats", "-progress", "pipe:1", "-y"]);
-    if copies(keep, fmt) {
+    let copie = copies(keep, fmt) && lanes.is_empty();
+    if copie {
         a.extend(strs(&["-i", &src, "-t", &t(keep[0].1), "-map", "0:v:0", "-map", "0:a?", "-c", "copy"]));
     } else {
         // Les dimensions doivent être paires pour l'encodeur.
@@ -132,7 +140,16 @@ fn export_args(input: &Path, keep: &[(f64, f64)], fmt: Fmt, enc: &str, audio: bo
             a.extend(strs(&["-ss", &t(*s), "-t", &t(e - s), "-i", &src]));
             parts.push(format!("[{i}:v:0]{vf},setsar=1,setpts=PTS-STARTPTS[v{i}]"));
             cat += &format!("[v{i}]");
-            if audio {
+            if !lanes.is_empty() {
+                // Chaque piste à son volume, puis toutes ensemble.
+                let mut mix = String::new();
+                for (k, l) in lanes.iter().enumerate() {
+                    parts.push(format!("[{i}:a:{}]aresample=async=1:first_pts=0,asetpts=PTS-STARTPTS,volume={:.3}[p{i}x{k}]", l.track, l.gain.get(i).copied().unwrap_or(1.0)));
+                    mix += &format!("[p{i}x{k}]");
+                }
+                parts.push(format!("{mix}amix=inputs={}:normalize=0:duration=longest[a{i}]", lanes.len()));
+                cat += &format!("[a{i}]");
+            } else if audio {
                 parts.push(format!("[{i}:a:0]aresample=async=1:first_pts=0,asetpts=PTS-STARTPTS[a{i}]"));
                 cat += &format!("[a{i}]");
             }
@@ -145,7 +162,7 @@ fn export_args(input: &Path, keep: &[(f64, f64)], fmt: Fmt, enc: &str, audio: bo
         a.extend(enc_args(enc));
     }
     // L'index au début : la vidéo démarre tout de suite à la lecture.
-    if copies(keep, fmt) && !matches!(ext_of(input).as_str(), "mp4" | "mov" | "m4v") {
+    if copie && !matches!(ext_of(input).as_str(), "mp4" | "mov" | "m4v") {
         a.push(out.to_string_lossy().into_owned());
         return a;
     }
@@ -215,12 +232,12 @@ fn run(ff: &Path, args: &[String], total: f64, done: &AtomicU32) -> Result<(), S
 /// Monte : garde les morceaux `keep` (dans l'ordre), recolle, recadre au
 /// format voulu et écrit à côté de la source, jamais par-dessus. Le nom porte
 /// « montage » et garde le préfixe de la source, donc un clip reste un clip.
-pub fn make(ff: &Path, input: &Path, keep: &[(f64, f64)], fmt: Fmt, done: &AtomicU32) -> Result<PathBuf, String> {
-    let copie = copies(keep, fmt);
+pub fn make(ff: &Path, input: &Path, keep: &[(f64, f64)], lanes: &[Lane], fmt: Fmt, done: &AtomicU32) -> Result<PathBuf, String> {
+    let copie = copies(keep, fmt) && lanes.is_empty();
     let out = out_path(input, fmt.montage_suffix(), &if copie { ext_of(input) } else { "mp4".into() });
     let audio = !sounds(ff, input).is_empty();
     let total: f64 = keep.iter().map(|(a, b)| b - a).sum();
-    let go = |enc: &str| run(ff, &export_args(input, keep, fmt, enc, audio, &out), total, done);
+    let go = |enc: &str| run(ff, &export_args(input, keep, lanes, fmt, enc, audio, &out), total, done);
     let enc = if copie { "" } else { encoder(ff) };
     let mut r = go(enc);
     // La puce vidéo peut refuser (trop d'enregistrements en même temps) : le processeur finit le travail.
@@ -230,6 +247,31 @@ pub fn make(ff: &Path, input: &Path, keep: &[(f64, f64)], fmt: Fmt, done: &Atomi
     r.map(|_| out.clone()).inspect_err(|_| {
         let _ = std::fs::remove_file(&out);
     })
+}
+
+/// Points de la forme du son par seconde.
+pub const WAVE: usize = 50;
+
+/// La forme du son d'une piste, `WAVE` valeurs de 0 à 128 par seconde.
+pub fn wave(ff: &Path, input: &Path, track: usize) -> Vec<u8> {
+    let p = Command::new(ff)
+        .args(["-v", "error", "-nostdin", "-i"])
+        .arg(input)
+        .args(["-map", &format!("0:a:{track}"), "-ac", "1", "-ar", "8000", "-f", "s8", "-"])
+        .creation_flags(NO_WINDOW)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn();
+    let Ok(mut p) = p else { return Vec::new() };
+    let mut out = Vec::new();
+    let mut r = std::io::BufReader::with_capacity(64 << 10, p.stdout.take().unwrap());
+    let mut b = [0u8; 8000 / WAVE];
+    while r.read_exact(&mut b).is_ok() {
+        out.push(b.iter().map(|v| (*v as i8).unsigned_abs()).max().unwrap_or(0));
+    }
+    let _ = p.wait();
+    out
 }
 
 /// Sépare : la vidéo sans son, et un fichier par piste son. Un enregistrement
@@ -270,7 +312,7 @@ mod tests {
     use super::*;
 
     fn args(keep: &[(f64, f64)], fmt: Fmt, audio: bool) -> Vec<String> {
-        export_args(Path::new("in.mp4"), keep, fmt, "libx264", audio, Path::new("out.mp4"))
+        export_args(Path::new("in.mp4"), keep, &[], fmt, "libx264", audio, Path::new("out.mp4"))
     }
     fn after<'a>(a: &'a [String], k: &str) -> Option<&'a str> {
         a.iter().position(|s| s == k).map(|i| a[i + 1].as_str())
@@ -297,6 +339,19 @@ mod tests {
         let fc = after(&muet, "-filter_complex").unwrap();
         assert!(fc.ends_with("[v0][v1]concat=n=2:v=1:a=0[v]") && !fc.contains(":a:0"));
         assert_eq!(after(&muet, "-c:a"), None);
+    }
+
+    #[test]
+    fn pistes_melangees() {
+        let lanes = [Lane { track: 1, gain: vec![1.0, 0.0] }, Lane { track: 2, gain: vec![0.5, 1.5] }];
+        let a = export_args(Path::new("in.mp4"), &[(0.0, 2.0), (2.0, 4.0)], &lanes, Fmt::Original, "libx264", true, Path::new("out.mp4"));
+        let fc = after(&a, "-filter_complex").unwrap();
+        for want in ["[0:a:1]", "volume=0.500[p0x1]", "volume=0.000[p1x0]", "volume=1.500[p1x1]", "[p1x0][p1x1]amix=inputs=2:normalize=0"] {
+            assert!(fc.contains(want), "{want} absent de {fc}");
+        }
+        // Un volume changé interdit la copie, même depuis le début.
+        let a = export_args(Path::new("in.mp4"), &[(0.0, 5.0)], &lanes, Fmt::Original, "libx264", true, Path::new("out.mp4"));
+        assert_eq!(after(&a, "-c"), None);
     }
 
     #[test]
@@ -367,12 +422,18 @@ mod tests {
             (vec![(1.0, 2.0)], Fmt::Square, 1.0, "1080x1080"),
             (vec![(1.0, 2.0)], Fmt::Portrait, 1.0, "1080x1350"),
         ] {
-            let out = make(&ff, &src, &keep, fmt, &done).unwrap_or_else(|e| panic!("{fmt:?} {keep:?}: {e}"));
+            let out = make(&ff, &src, &keep, &[], fmt, &done).unwrap_or_else(|e| panic!("{fmt:?} {keep:?}: {e}"));
             let i = info(&out);
             assert!(i.contains(size), "{fmt:?}: {i}");
             assert!((secs(&i) - want).abs() < 0.15, "{fmt:?} {keep:?} dure {} au lieu de {want}", secs(&i));
             assert!(i.contains("Audio: aac") && is_montage(&out));
         }
+        // Deux pistes, l'une muette dans le deuxième morceau.
+        let lanes = [Lane { track: 1, gain: vec![1.0, 0.0] }, Lane { track: 2, gain: vec![0.0, 0.0] }];
+        let out = make(&ff, &src, &[(0.0, 2.0), (3.0, 5.0)], &lanes, Fmt::Original, &done).expect("pistes");
+        let w = wave(&ff, &out, 0);
+        assert!(w.len().abs_diff(4 * WAVE) < 8, "{} points", w.len());
+        assert!(w[20..80].iter().all(|v| *v > 8) && w[110..180].iter().all(|v| *v < 3), "{w:?}");
         let made = split(&ff, &src, &done).expect("séparation");
         assert_eq!(made.len(), 4);
         assert!(!info(&made[0]).contains("Audio:"));
@@ -383,7 +444,7 @@ mod tests {
         // Un fichier illisible donne une erreur, et ne laisse rien derrière.
         let bad = d.join("bad.mp4");
         std::fs::write(&bad, b"pas une video").unwrap();
-        assert!(make(&ff, &bad, &[(1.0, 2.0)], Fmt::Short, &done).is_err());
+        assert!(make(&ff, &bad, &[(1.0, 2.0)], &[], Fmt::Short, &done).is_err());
         assert!(!d.join("bad montage short.mp4").exists());
         let _ = std::fs::remove_dir_all(&d);
     }

@@ -49,7 +49,7 @@ function Info($f) {
 function Lecteur { $h = [W.M]::FindWindowExW($ui, [IntPtr]::Zero, 'ZonshotVideo', [NullString]::Value); if ($h -eq [IntPtr]::Zero) { return $null }; $r = New-Object W.M+RECT; [void][W.M]::GetWindowRect($h, [ref]$r); $r }
 
 $src = Join-Path $videos 'Zonshot_clip_2026-12-30_20-00-00.mp4'
-& $ff -v error -y -f lavfi -i 'testsrc=d=10:s=1280x720:r=30' -f lavfi -i 'sine=d=10' -c:v libx264 -pix_fmt yuv420p -g 300 -c:a aac $src
+& $ff -v error -y -f lavfi -i 'testsrc=d=10:s=1280x720:r=30' -f lavfi -i 'sine=440:d=10' -f lavfi -i 'sine=1500:d=10' -filter_complex '[1][2]amix=normalize=0[m]' -map 0 -map '[m]' -map 1 -map 2 -c:v libx264 -pix_fmt yuv420p -g 300 -c:a aac $src
 "# Zonshot`nhotkey=0,119`ndir=$env:USERPROFILE\Pictures\Zonshot`nautostart=0`nstart_min=0`nwelcomed=1`nvideo_on=1" | Set-Content $ini
 Start-Process $exe; Start-Sleep 5
 $ui = [W.M]::FindWindowW('ZonshotUi', [NullString]::Value)
@@ -119,10 +119,31 @@ sys.exit(v != [7, 9, 1])
 '@ | Set-Content ou.py
 python ou.py $ff $src (Get-Item "$videos\* montage short.mp4").FullName
 if ($LASTEXITCODE) { throw 'les morceaux ne sont pas dans le bon ordre' }
-'=== séparer le son'
-Clic (1020 - 132 - 152 - 88) 30
-Attendre 'son' 30 { Test-Path "$videos\* audio.m4a" }; Start-Sleep 2
+'=== séparer le son : une piste pour le bureau, une pour le micro'
+Clic (1020 - 132 - 152 - 88) 30; Start-Sleep 4; Photo 'm10b-pistes'
+$bas2 = $bas - 92; $gx = $l0 + 164; $gw = $lw - 164
+# Le micro, muet dans le premier morceau.
+Clic ([int]($gx + $gw * 0.1)) ($bas2 + 263); Clic ([int]((1020 - 270) / 2 + 3 * 56 + 23)) ($bas2 + 37); Start-Sleep 1; Photo 'm10c-muet'
+Clic (1020 - 132 - 82) 30; Start-Sleep 2
+Attendre 'export des pistes' 240 { $f = Get-Item "$videos\* montage short (2).mp4" -ErrorAction SilentlyContinue; $f -and -not (Get-Process ffmpeg -ErrorAction SilentlyContinue) }
+Start-Sleep 2; & $ff -v error -y -i (Get-Item "$videos\* montage short (2).mp4").FullName -ac 1 -c:a pcm_s16le son.wav
+@'
+import wave, struct, math, sys
+w = wave.open('son.wav'); r = w.getframerate(); v = struct.unpack('<%dh' % w.getnframes(), w.readframes(w.getnframes()))
+def force(hz, a, b):
+    x = v[int(a * r):int(b * r)]; c = 2 * math.pi * hz / r
+    return round(2 * math.hypot(sum(s * math.cos(c * i) for i, s in enumerate(x)), sum(s * math.sin(c * i) for i, s in enumerate(x))) / len(x))
+l = [force(440, 1, 3), force(1500, 1, 3), force(440, 4.5, 5.5), force(1500, 4.5, 5.5)]
+print('MES bureau puis micro, morceau 1 :', l[:2], 'morceau 2 :', l[2:])
+sys.exit(not (l[0] > 500 and l[1] < 60 and l[2] > 500 and l[3] > 500))
+'@ | Set-Content son.py
+python son.py; if ($LASTEXITCODE) { throw 'les pistes son ne sont pas bien mélangées' }
+'=== les pistes en fichiers'
+Clic (1020 - 132 - 152 - 88 - 163) 30
+Attendre 'fichiers' 30 { Test-Path "$videos\* audio micro.m4a" }; Start-Sleep 2; Photo 'm10d-fichiers'
 if ((Info (Get-Item "$videos\* sans son.mp4").FullName).Pistes -ne 0) { throw 'il reste du son' }
+# Ranger les pistes : la frise reprend sa taille.
+Clic (1020 - 132 - 152 - 88) 30; Start-Sleep 1
 '=== annuler deux fois, puis fermer avec la flèche'
 Ilot 0; Ilot 0; Photo 'm11-annule'
 Clic 31 30; Attendre 'fermeture' 5 { $null -eq (Lecteur) }

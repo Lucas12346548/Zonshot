@@ -105,6 +105,8 @@ pub struct Toasts {
     pub round: f32,
     pub still: bool,
     colors: Option<Palette>,
+    /// Coin haut gauche de l'écran utilisé.
+    corner: POINT,
     /// Fenêtre du haut à gauche, pour la vidéo.
     film: Option<Box<Toasts>>,
     left: bool,
@@ -130,13 +132,25 @@ impl Toasts {
     }
 
     pub fn new(hwnd: HWND) -> Toasts {
-        Toasts { hwnd, items: Vec::new(), canvas: None, last: Instant::now(), held: false, round: 1.4, still: false, colors: None, film: None, left: false }
+        Toasts { hwnd, items: Vec::new(), canvas: None, last: Instant::now(), held: false, round: 1.4, still: false, colors: None, film: None, left: false, corner: POINT::default() }
+    }
+
+    /// La carte vidéo va sur l'écran où l'on est en train de jouer ou de travailler.
+    fn place(&mut self) {
+        unsafe {
+            let mut mi = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
+            if GetMonitorInfoW(MonitorFromWindow(GetForegroundWindow(), MONITOR_DEFAULTTOPRIMARY), &mut mi).as_bool() {
+                self.corner = POINT { x: mi.rcWork.left, y: mi.rcWork.top };
+            }
+        }
     }
 
     pub fn push(&mut self, t: Toast) {
         if let Some(f) = self.film.as_mut() {
             (f.round, f.still) = (self.round, self.still);
             if t.film.is_some() {
+                f.held = false;
+                f.place();
                 return f.push(t);
             }
             // Une erreur de vidéo chasse « Enregistrement lancé ».
@@ -383,12 +397,13 @@ impl Toasts {
         if ok {
             let mut wa = RECT::default();
             let _ = SystemParametersInfoW(SPI_GETWORKAREA, 0, Some(&mut wa as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0));
-            let pos = if left { POINT { x: wa.left, y: wa.top } } else { POINT { x: wa.right - pw, y: wa.bottom - ph } };
+            let pos = if left { self.corner } else { POINT { x: wa.right - pw, y: wa.bottom - ph } };
             let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
             let _ = UpdateLayeredWindow(
                 self.hwnd, Some(screen), Some(&pos), Some(&SIZE { cx: pw, cy: ph }), Some(dc), Some(&POINT::default()), COLORREF(0), Some(&blend), ULW_ALPHA,
             );
-            if !IsWindowVisible(self.hwnd).as_bool() && !self.held {
+            // Un jeu sans bordure peut être devant toutes les fenêtres : la carte y repasse à chaque image.
+            if !self.held && (left || !IsWindowVisible(self.hwnd).as_bool()) {
                 let _ = SetWindowPos(self.hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
             }
         }

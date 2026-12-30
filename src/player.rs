@@ -22,6 +22,8 @@ enum Cmd {
     Seek(f64),
     /// Adresse mpv et temps de départ.
     Load(String, f64),
+    /// Mélange des pistes son, voir `Mpv::mix`.
+    Mix(String),
     Volume(f32),
     Mute(bool),
     Speed(f64),
@@ -38,6 +40,8 @@ pub struct Shared {
     pub ended: bool,
     pub ready: bool,
     pub failed: bool,
+    /// Nombre de pistes son.
+    pub sounds: usize,
 }
 
 pub struct Player {
@@ -122,6 +126,9 @@ impl Player {
     }
     pub fn fill(&self, on: bool) {
         let _ = self.tx.send(Cmd::Fill(on));
+    }
+    pub fn mix(&self, graph: String) {
+        let _ = self.tx.send(Cmd::Mix(graph));
     }
     pub fn load(&self, url: String, at: f64) {
         let _ = self.tx.send(Cmd::Load(url, at.max(0.0)));
@@ -208,6 +215,7 @@ fn run(child: isize, path: PathBuf, shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd
                         sh.pos = s;
                     }
                 }
+                Cmd::Mix(g) => mpv.mix(&g),
                 Cmd::Volume(v) => mpv.volume(v as f64 * 100.0),
                 Cmd::Mute(m) => mpv.mute(m),
                 Cmd::Speed(x) => mpv.speed(x),
@@ -219,6 +227,9 @@ fn run(child: isize, path: PathBuf, shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd
         }
         let dur = mpv.duration();
         if dur > 0.0 {
+            if !seen {
+                shared.lock().unwrap().sounds = mpv.sounds();
+            }
             seen = true;
         }
         // Position réelle de mpv ; pendant un déplacement, on garde la cible jusqu'à ce qu'il la rejoigne.
