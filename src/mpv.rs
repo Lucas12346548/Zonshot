@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use windows::core::{w, HSTRING, PCSTR, PCWSTR};
 use windows::Win32::Networking::WinHttp::*;
-use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
+use windows::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryExW, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR, LOAD_LIBRARY_SEARCH_SYSTEM32};
 
 type Handle = *mut c_void;
 
@@ -21,7 +21,7 @@ macro_rules! api {
         struct Fns { $($name: unsafe extern "C" fn($($t),*) $(-> $r)?,)* }
         impl Fns {
             unsafe fn load(dll: &Path) -> Option<Fns> {
-                let m = unsafe { LoadLibraryW(&HSTRING::from(dll.as_os_str())) }.ok()?;
+                let m = unsafe { LoadLibraryExW(&HSTRING::from(dll.as_os_str()), None, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32) }.ok()?;
                 Some(Fns { $($name: {
                     let f = unsafe { GetProcAddress(m, PCSTR(concat!(stringify!($name), "\0").as_ptr())) }?;
                     unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, unsafe extern "C" fn($($t),*) $(-> $r)?>(f) }
@@ -59,10 +59,9 @@ fn fns() -> Option<&'static Fns> {
     static LIB: OnceLock<Fns> = OnceLock::new();
     if LIB.get().is_none() {
         let loaded = unsafe {
-            // D'abord celle téléchargée, puis à côté de l'exe, puis au cas où dans le chemin du système.
+            // Seulement celle que Zonshot a téléchargée et vérifiée. Chercher ailleurs laisserait
+            // un fichier piégé, posé dans le dossier Téléchargements, se faire charger.
             Fns::load(&file())
-                .or_else(|| std::env::current_exe().ok().and_then(|e| e.parent().map(|d| d.join("libmpv-2.dll"))).and_then(|p| Fns::load(&p)))
-                .or_else(|| Fns::load(Path::new("libmpv-2.dll")))
         };
         if let Some(f) = loaded {
             let _ = LIB.set(f);
@@ -117,7 +116,6 @@ impl Mpv {
                 ("input-vo-keyboard", "no"),
                 ("force-window", "yes"),
                 ("keep-open", "yes"),
-                ("force-window", "yes"),
                 ("terminal", "no"),
                 ("ytdl", "no"),
                 // Cache réduit : lecture de fichiers locaux, la mémoire reste basse.
@@ -156,6 +154,14 @@ impl Mpv {
             unsafe { (self.f.mpv_set_property)(self.h, n.as_ptr(), FORMAT_FLAG, &mut v as *mut _ as *mut c_void) };
         }
     }
+    fn get_int(&self, name: &str) -> i64 {
+        let Ok(n) = CString::new(name) else { return 0 };
+        let mut v = 0i64;
+        // SAFETY : mpv écrit un entier de 64 bits dans `v`.
+        let ok = unsafe { (self.f.mpv_get_property)(self.h, n.as_ptr(), FORMAT_INT64, &mut v as *mut _ as *mut c_void) };
+        if ok < 0 { 0 } else { v }
+    }
+
     fn get_f64(&self, name: &str) -> Option<f64> {
         let n = CString::new(name).ok()?;
         let mut v: f64 = 0.0;
@@ -183,6 +189,19 @@ impl Mpv {
     pub fn load_at(&self, url: &str, at: f64) {
         self.set_str("start", &format!("{at:.3}"));
         self.cmd(&format!("loadfile \"{}\"", url.replace('\\', "\\\\").replace('"', "\\\"")));
+    }
+    /// Nombre de pistes son du fichier ouvert.
+    pub fn sounds(&self) -> usize {
+        let n = self.get_int("track-list/count").clamp(0, 64);
+        // Seule une piste son a un nombre de canaux.
+        (0..n).filter(|i| self.get_int(&format!("track-list/{i}/demux-channel-count")) > 0).count()
+    }
+    /// Mélange de pistes son. Vide : la première piste, comme d'habitude.
+    pub fn mix(&self, graph: &str) {
+        self.set_str("lavfi-complex", graph);
+        if graph.is_empty() {
+            self.set_str("aid", "1");
+        }
     }
     pub fn pause(&self, on: bool) {
         self.set_flag("pause", on);
@@ -235,8 +254,9 @@ impl Drop for Mpv {
     }
 }
 
-/// Fichier libmpv publié avec Zonshot. "latest" pointe toujours vers la dernière version.
-const ASSET: &str = "/Lucas12346548/Zonshot/releases/latest/download/libmpv-2.dll";
+/// Le lecteur essayé avec cette version de Zonshot, et son empreinte : un autre fichier est refusé.
+const ASSET: &str = "/Lucas12346548/Zonshot/releases/download/v1.25.0/libmpv-2.dll";
+const ASSET_SHA: &str = "3e740f52c40f0b422b83e89f09316f0433c39c63b7a2ab356c2b24e48b8097e7";
 
 /// Télécharge libmpv depuis la release GitHub de Zonshot, par morceaux écrits sur le disque (rien en entier en RAM).
 /// `seen(fait, total)` suit l'avancement. GitHub redirige vers son CDN ; WinHttp suit la redirection tout seul.
@@ -260,6 +280,7 @@ pub fn fetch(seen: &mut dyn FnMut(u64, u64)) -> Result<(), String> {
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
         let tmp = dir.join("libmpv-2.dll.part");
         let mut out = std::fs::File::create(&tmp).map_err(|e| e.to_string())?;
+        let mut sha = crate::update::Sha::new().ok_or("Vérification impossible.")?;
         let (mut done, mut buf) = (0u64, vec![0u8; 256 * 1024]);
         loop {
             let mut got = 0u32;
@@ -268,6 +289,7 @@ pub fn fetch(seen: &mut dyn FnMut(u64, u64)) -> Result<(), String> {
                 break;
             }
             out.write_all(&buf[..got as usize]).map_err(|e| e.to_string())?;
+            sha.add(&buf[..got as usize]);
             done += got as u64;
             seen(done, total.max(done));
         }
@@ -275,6 +297,10 @@ pub fn fetch(seen: &mut dyn FnMut(u64, u64)) -> Result<(), String> {
         if (total > 0 && done != total) || done < 5 << 20 {
             let _ = std::fs::remove_file(&tmp);
             return Err("Téléchargement incomplet.".into());
+        }
+        if sha.done() != crate::update::hex(ASSET_SHA) {
+            let _ = std::fs::remove_file(&tmp);
+            return Err("Le fichier reçu n'est pas celui attendu. Réessaie.".into());
         }
         std::fs::rename(&tmp, file()).map_err(|e| e.to_string())?;
         Ok(())

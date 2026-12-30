@@ -112,9 +112,15 @@ function Ecran {
     [System.Drawing.Graphics]::FromImage($m).CopyFromScreen(0, 0, 0, 0, $m.Size); $m
 }
 function Visualiseur($f, $quoi, $a) {
-    $o = Join-Path $PWD 'touches.png'; Remove-Item $o -ErrorAction SilentlyContinue
-    & $ff -v error -y -ss $a -i $f.FullName -frames:v 1 $o
-    $i = [System.Drawing.Bitmap]::FromFile($o); $v = Bleus $i; $i.Dispose()
+    # Le départ de l'enregistrement varie : on garde l'image où les touches sont les plus allumées.
+    $o = Join-Path $PWD 'touches.png'; $v = 0
+    foreach ($t in 0..($a * 2)) {
+        $q = Join-Path $PWD 'essai-touches.png'; Remove-Item $q -ErrorAction SilentlyContinue
+        & $ff -v error -y -ss ($t / 2) -i $f.FullName -frames:v 1 $q
+        if (-not (Test-Path $q)) { continue }
+        $i = [System.Drawing.Bitmap]::FromFile($q); $n = Bleus $i; $i.Dispose()
+        if ($n -ge $v) { $v = $n; Copy-Item $q $o -Force }
+    }
     "MES $quoi : $v points bleus dans la vidéo, $script:vu à l'écran"
     if ($Images) { Envoyer $o "touches-$quoi" 900 }
     if ($v -lt 100) { Journal; throw "$quoi : le visualiseur n'est pas dans la vidéo" }
@@ -142,12 +148,12 @@ Start-Sleep 3
 # Touches W et Maj tenues : elles s'allument dans la vidéo, et rien ne paraît à l'écran.
 [W.U]::keybd_event(0x57, 0x11, 0, [UIntPtr]::Zero); [W.U]::keybd_event(0x10, 0x2A, 0, [UIntPtr]::Zero); Start-Sleep 2
 $m = Ecran; $vu = Bleus $m; $m.Dispose(); Photo '3-film'
-Start-Sleep 2; [W.U]::keybd_event(0x57, 0x11, 2, [UIntPtr]::Zero); [W.U]::keybd_event(0x10, 0x2A, 2, [UIntPtr]::Zero)
+Start-Sleep 4; [W.U]::keybd_event(0x57, 0x11, 2, [UIntPtr]::Zero); [W.U]::keybd_event(0x10, 0x2A, 2, [UIntPtr]::Zero)
 Mesure 'enregistrement Léger'
 Touche 0x78; Attendre 'fermeture du moteur' 15 { -not (Moteur) }
 Start-Sleep 2; Photo '4-fini'
 $f = Dernier 'Zonshot_2*.mp4'; if (-not $f) { Journal; throw 'aucune vidéo' }
-Lire $f | Format-List | Out-String; Visualiseur $f 'film' 5; Web $f
+Lire $f | Format-List | Out-String; Visualiseur $f 'film' 8; Web $f
 Journal
 Quitter
 
@@ -192,6 +198,32 @@ Attendre 'replay en plein écran' 25 { Moteur }; 'plein écran vu, moteur lancé
 Stop-Process $w -Force
 Attendre 'arrêt après le plein écran' 75 { -not (Moteur) }; 'plein écran fermé, moteur fermé'
 Mesure 'repos, vidéo activée'
+Quitter
+
+'=== 5b. La carte en haut à gauche, devant un programme en plein écran, notifications coupées'
+# Sans cette variable, la carte est invisible pour toute capture : c'est voulu.
+$env:ZONSHOT_PHOTO = '1'
+Regler "video_on=1`nvideo_replay=1`nvideo_games=0`nnotify=2`nvideo_preset=4"
+Lancer '--autostart'; Attendre 'replay' 25 { Moteur }; Start-Sleep 5
+$w = Start-Process powershell -PassThru -ArgumentList '-NoProfile', '-Command', "Add-Type -AssemblyName System.Windows.Forms; `$f = New-Object System.Windows.Forms.Form; `$f.FormBorderStyle = 'None'; `$f.WindowState = 'Maximized'; `$f.TopMost = `$true; `$f.BackColor = 'DarkGreen'; [void]`$f.ShowDialog()"
+Start-Sleep 5
+function Carte($quoi) {
+    # Points qui ne sont plus le vert du faux jeu, dans le coin haut gauche.
+    $m = Ecran; $n = 0
+    for ($y = 25; $y -lt 105; $y += 2) { for ($x = 25; $x -lt 390; $x += 2) { $c = $m.GetPixel($x, $y); if ([math]::Abs($c.G - 100) -gt 12 -or $c.R -gt 12) { $n++ } } }
+    $m.Dispose(); Photo "carte-$quoi"; "MES carte $quoi : $n points sur 7300"
+    if ($n -lt 5000) { Journal; throw "la carte $quoi ne se voit pas" }
+}
+function Sans($quoi) { Start-Sleep 9; $m = Ecran; $c = $m.GetPixel(200, 60); $m.Dispose(); if ([math]::Abs($c.G - 100) -gt 12) { throw "la carte $quoi ne part pas" } }
+Touche 0x79; Start-Sleep 4; Carte 'clip'; Sans 'clip'
+Touche 0x78; Start-Sleep 2; Carte 'debut'; Sans 'debut'; Touche 0x78; Start-Sleep 5; Carte 'video'
+Stop-Process $w -Force
+$l = Lire (Dernier 'Zonshot_2*.mp4'); $l | Format-List | Out-String
+if ($l.Taille -notmatch 'x1440$') { throw "1440p demandé, $($l.Taille) obtenu" }
+Quitter; $env:ZONSHOT_PHOTO = $null
+Regler "video_on=1`nvideo_preset=5"; Lancer; Touche 0x78; Attendre 'départ 4K' 25 { Moteur }; Start-Sleep 8; Touche 0x78; Attendre 'fin 4K' 30 { -not (Moteur) }; Start-Sleep 2
+$l = Lire (Dernier 'Zonshot_2*.mp4'); $l | Format-List | Out-String
+if ($l.Taille -notmatch 'x2160$') { throw "4K demandée, $($l.Taille) obtenu" }
 Quitter
 
 '=== 6. Moteur coupé pour être supprimé'

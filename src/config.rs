@@ -35,7 +35,10 @@ pub struct Config {
     /// Montrer aussi la souris.
     pub keyviz_mouse: bool,
     /// Son quand un clip ou une vidéo est enregistré.
-    pub film_sound: bool,
+    /// 0 : aucun, sinon place dans `son::NAMES` plus un.
+    pub film_sound: u8,
+    /// Carte en haut à gauche. Elle ne dépend pas des autres notifications.
+    pub film_card: bool,
     pub gif_fps: u32,
     /// Plus grand côté du GIF, 0 pour la taille réelle.
     pub gif_max: u32,
@@ -64,7 +67,7 @@ pub struct Config {
 #[derive(Clone, PartialEq, Debug)]
 pub struct Video {
     pub on: bool,
-    /// Place dans `PRESETS`. La dernière place : réglages personnels.
+    /// Place dans `PRESETS`.
     pub preset: usize,
     /// Hauteur de l'image, 0 pour celle de l'écran.
     pub height: u32,
@@ -93,10 +96,14 @@ pub struct Video {
     pub clip_key: Hotkey,
 }
 
-/// Nom, hauteur, images par seconde, qualité.
-pub const PRESETS: [(&str, u32, u32, usize); 3] = [("Léger", 720, 30, 0), ("Standard", 720, 60, 1), ("Qualité", 1080, 60, 1)];
-pub const CUSTOM_PRESET: usize = PRESETS.len();
-pub const HEIGHTS: [u32; 5] = [480, 720, 1080, 1440, 0];
+/// Nom, hauteur, images par seconde, qualité. La quatrième place est celle des réglages personnels,
+/// depuis toujours : les suivantes se sont ajoutées après elle.
+pub const PRESETS: [(&str, u32, u32, usize); 6] =
+    [("Léger", 720, 30, 0), ("Standard", 720, 60, 1), ("Qualité", 1080, 60, 1), ("Personnalisé", 0, 0, 0), ("1440p", 1440, 60, 1), ("4K", 2160, 60, 1)];
+pub const CUSTOM_PRESET: usize = 3;
+/// Ordre à l'écran.
+pub const PRESET_ORDER: [usize; 6] = [0, 1, 2, 4, 5, CUSTOM_PRESET];
+pub const HEIGHTS: [u32; 6] = [480, 720, 1080, 1440, 2160, 0];
 pub const FPS: [u32; 3] = [30, 60, 120];
 pub const SECS: [u32; 5] = [15, 30, 60, 120, 300];
 
@@ -133,16 +140,22 @@ impl Default for Video {
 impl Video {
     /// Hauteur, images par seconde et qualité retenues.
     pub fn plan(&self) -> (u32, u32, usize) {
-        PRESETS.get(self.preset).map_or((self.height, self.fps, self.quality), |p| (p.1, p.2, p.3))
+        match PRESETS.get(self.preset) {
+            Some(p) if self.preset != CUSTOM_PRESET => (p.1, p.2, p.3),
+            _ => (self.height, self.fps, self.quality),
+        }
     }
 
-    /// Taille de la vidéo pour cet écran. Jamais plus grande que l'écran.
+    /// Taille de la vidéo pour cet écran. La 1440p et la 4K agrandissent un écran plus petit : c'est leur but.
     pub fn size(&self, screen: (u32, u32)) -> (u32, u32) {
         let (w, h) = (screen.0.max(32), screen.1.max(32));
         let to = match self.plan().0 {
             0 => h,
-            n => n.min(h),
+            n if n <= 1080 => n.min(h),
+            n => n,
         };
+        // Les cartes graphiques refusent le H.264 au delà de 4096 points de large.
+        let to = to.min((4096 * h as u64 / w as u64) as u32).max(32);
         // OBS demande une largeur multiple de 4 et une hauteur paire.
         (((w as u64 * to as u64 + h as u64 / 2) / h as u64) as u32 & !3, to & !1)
     }
@@ -154,7 +167,7 @@ impl Video {
         let speed = 30.0 + (fps as f32 - 30.0).max(0.0) * 0.6;
         // Débit allégé d'environ un tiers : des fichiers bien plus légers, à qualité proche.
         let bits = w as f32 * h as f32 * speed * [0.057, 0.070, 0.113][q.min(2)];
-        ((bits / 1000.0) as u32).clamp(600, 60_000)
+        ((bits / 1000.0) as u32).clamp(600, 120_000)
     }
 
     /// Ce qui demande un nouveau départ du moteur. Le reste change sans le couper.
@@ -184,7 +197,7 @@ impl Video {
         };
         match k {
             "on" => self.on = b,
-            "preset" => self.preset = v.parse().ok().filter(|i| *i <= CUSTOM_PRESET).unwrap_or(self.preset),
+            "preset" => self.preset = v.parse().ok().filter(|i| *i < PRESETS.len()).unwrap_or(self.preset),
             "height" => self.height = v.parse().ok().filter(|n| HEIGHTS.contains(n)).unwrap_or(self.height),
             "fps" => self.fps = v.parse().ok().filter(|n| FPS.contains(n)).unwrap_or(self.fps),
             "quality" => self.quality = v.parse().ok().filter(|n| *n < 3).unwrap_or(self.quality),
@@ -299,7 +312,8 @@ impl Default for Config {
             keyviz: 0,
             keyviz_corner: 3,
             keyviz_mouse: true,
-            film_sound: true,
+            film_sound: 1,
+            film_card: true,
             gif_fps: 15,
             gif_max: 800,
             theme: 0,
@@ -370,7 +384,8 @@ impl Config {
                 "keyviz" => c.keyviz = v.parse().ok().filter(|n| *n <= 10).unwrap_or(0),
                 "keyviz_corner" => c.keyviz_corner = v.parse().ok().filter(|n| *n <= 3).unwrap_or(3),
                 "keyviz_mouse" => c.keyviz_mouse = v != "0",
-                "film_sound" => c.film_sound = v != "0",
+                "film_sound" => c.film_sound = v.parse().ok().filter(|n| *n <= crate::son::NAMES.len() as u8).unwrap_or(1),
+                "film_card" => c.film_card = v != "0",
                 "gif_fps" => c.gif_fps = v.parse().ok().filter(|n| GIF_FPS.contains(n)).unwrap_or(15),
                 "gif_max" => c.gif_max = v.parse().ok().filter(|n| GIF_MAX.contains(n)).unwrap_or(800),
                 "theme" => c.theme = v.parse().ok().filter(|i| *i < look::THEMES.len()).unwrap_or(0),
@@ -410,12 +425,12 @@ impl Config {
     pub fn serialize(&self) -> String {
         let b = |x: bool| x as u8;
         format!(
-            "hotkey={},{}\ndim={}\nloupe={}\nguides={}\ndir={}\nautosave={}\nautocopy={}\nautostart={}\nstart_min={}\nclose_tray={}\nfallback={}\nlink_ok={}\nlist_view={}\nsort={}\nformat={}\nquality={}\nnotify={}\nhost={}\ngif_key={},{}\nread_key={},{}\nkeyviz={}\nkeyviz_corner={}\nkeyviz_mouse={}\nfilm_sound={}\ngif_fps={}\ngif_max={}\ntheme={}\naccent={}\ncustom={:06X}\ncorners={}\nanims={}\nwelcomed={}\nnotes_seen={}\ncloud_auto={}\ncloud_auto_od={}\ncloud_auto_db={}\ncloud_link_clip={}\n",
+            "hotkey={},{}\ndim={}\nloupe={}\nguides={}\ndir={}\nautosave={}\nautocopy={}\nautostart={}\nstart_min={}\nclose_tray={}\nfallback={}\nlink_ok={}\nlist_view={}\nsort={}\nformat={}\nquality={}\nnotify={}\nhost={}\ngif_key={},{}\nread_key={},{}\nkeyviz={}\nkeyviz_corner={}\nkeyviz_mouse={}\nfilm_sound={}\nfilm_card={}\ngif_fps={}\ngif_max={}\ntheme={}\naccent={}\ncustom={:06X}\ncorners={}\nanims={}\nwelcomed={}\nnotes_seen={}\ncloud_auto={}\ncloud_auto_od={}\ncloud_auto_db={}\ncloud_link_clip={}\n",
             self.hotkey.mods, self.hotkey.vk, self.dim, b(self.loupe), b(self.guides), self.dir.display(),
             b(self.autosave), b(self.autocopy), b(self.autostart), b(self.start_min), b(self.close_tray),
             b(self.fallback), b(self.link_ok), b(self.list_view), self.sort as u8,
             self.format.ext(), self.quality, self.notify as u8, self.host,
-            self.gif_key.mods, self.gif_key.vk, self.read_key.mods, self.read_key.vk, self.keyviz, self.keyviz_corner, self.keyviz_mouse as u8, b(self.film_sound), self.gif_fps, self.gif_max,
+            self.gif_key.mods, self.gif_key.vk, self.read_key.mods, self.read_key.vk, self.keyviz, self.keyviz_corner, self.keyviz_mouse as u8, self.film_sound, b(self.film_card), self.gif_fps, self.gif_max,
             self.theme, self.accent, self.custom, self.corners, b(self.anims), b(self.welcomed), self.notes_seen, b(self.cloud_auto), b(self.cloud_auto_od), b(self.cloud_auto_db), b(self.cloud_link_clip)
         ) + &self.video.write()
     }
@@ -506,7 +521,12 @@ mod tests {
         assert_eq!(of(2).size((1366, 768)), (1364, 768));
         assert_eq!(of(2).size((2560, 1440)), (1920, 1080));
         assert_eq!(of(1).size((3440, 1440)), (1720, 720));
+        // 1440p et 4K, même sur un écran plus petit. Jamais plus large que ce que les cartes acceptent.
+        assert_eq!((of(4).size((1920, 1080)), of(5).size((1920, 1080))), ((2560, 1440), (3840, 2160)));
+        assert_eq!(of(5).size((3440, 1440)).0, 4092);
+        assert_eq!(of(CUSTOM_PRESET).plan(), (720, 60, 1));
         let rate = |p| of(p).kbps((1920, 1080));
+        assert!(rate(2) < rate(4) && rate(4) < rate(5) && rate(5) < 60_000);
         assert!(rate(0) < rate(1) && rate(1) < rate(2), "{} {} {}", rate(0), rate(1), rate(2));
         assert!((1300..2000).contains(&rate(0)) && (6000..8000).contains(&rate(2)), "{} {}", rate(0), rate(2));
         assert!(of(0).replay_mb((1920, 1080)) < 12);

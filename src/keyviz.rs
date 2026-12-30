@@ -14,7 +14,6 @@ use std::sync::Mutex;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
-use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout;
 use windows::Win32::UI::Input::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -35,38 +34,6 @@ pub const LAYOUTS: [(&str, [&str; 3]); 10] = [
     ("Dvorak prog.", ["',.PY", "AOEUI", ";QJKX"]),
     ("Norman", ["QWDFK", "ASETG", "ZXCVB"]),
 ];
-
-/// Nom de la langue du clavier Windows, affiché en haut.
-pub fn lang_name() -> String {
-    let hkl = unsafe { GetKeyboardLayout(0) };
-    let langid = (hkl.0 as usize & 0xFFFF) as u16;
-    name_of(langid)
-}
-
-fn name_of(langid: u16) -> String {
-    // Langue primaire (10 bits de poids faible).
-    match langid & 0x3FF {
-        0x09 => "Anglais",
-        0x0C => "Français",
-        0x07 => "Allemand",
-        0x0A => "Espagnol",
-        0x10 => "Italien",
-        0x16 => "Portugais",
-        0x13 => "Néerlandais",
-        0x19 => "Russe",
-        0x1F => "Turc",
-        0x05 => "Tchèque",
-        0x08 => "Grec",
-        0x0E => "Hongrois",
-        0x15 => "Polonais",
-        0x1D => "Suédois",
-        0x06 => "Danois",
-        0x14 => "Norvégien",
-        0x0B => "Finnois",
-        _ => return format!("Clavier 0x{langid:04X}"),
-    }
-    .to_string()
-}
 
 // ---------------------------------------------------------------- grille
 
@@ -136,12 +103,10 @@ fn rows() -> [Vec<Spec>; 5] {
 /// Construit la grille en pixels et la taille du panneau.
 fn build(layout: usize, k: f32, mouse: bool) -> (Vec<Key>, i32, i32, i32, i32, i32) {
     let lay = LAYOUTS.get(layout).unwrap_or(&LAYOUTS[0]).1;
-    let u = (28.0 * k).round() as i32;
+    let u = (30.0 * k).round() as i32;
     let g = (4.0 * k).round() as i32;
     let pad = (12.0 * k).round() as i32;
-    let lang_h = (20.0 * k).round() as i32;
-    let kb_x = pad;
-    let kb_y = pad + lang_h;
+    let (kb_x, kb_y) = (pad, pad);
 
     let mut keys = Vec::new();
     let mut kb_w = 0;
@@ -160,18 +125,15 @@ fn build(layout: usize, k: f32, mouse: bool) -> (Vec<Key>, i32, i32, i32, i32, i
         kb_w = kb_w.max(x - g - kb_x);
     }
     let kb_h = 5 * u + 4 * g;
-    let (mut pw, ph) = (pad + kb_w + pad, pad + lang_h + kb_h + pad);
+    let (mut pw, ph) = (pad + kb_w + pad, pad + kb_h + pad);
     // Place de la souris à droite du clavier.
-    let mouse_w = (2.4 * u as f32) as i32;
+    let mouse_w = (2.9 * u as f32) as i32;
     if mouse {
-        pw += g * 2 + mouse_w;
+        pw += (14.0 * k) as i32 + mouse_w;
     }
     (keys, pw, ph, kb_x + kb_w, kb_y, mouse_w)
 }
 
-fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
-    COLORREF(r as u32 | (g as u32) << 8 | (b as u32) << 16)
-}
 
 // ---------------------------------------------------------------- état
 
@@ -187,24 +149,33 @@ struct Viz {
     mouse_w: i32,
     mouse_h: i32,
     down: Vec<u32>,
-    mouse: u8,          // bit0 gauche, bit1 droite, bit2 milieu
+    mouse: u8,          // bits : gauche, droite, milieu, pouce arrière, pouce avant
     wheel: Option<bool>, // molette récente, true = haut
     show_mouse: bool,
     kb_on: bool,
     mouse_on: bool,
-    lang: Vec<u16>,
+    /// Échelle du grand dessin.
+    k: f32,
     // objets GDI gardés
     mem: Dib,
     /// Opacité de chaque point : coins arrondis, fond un peu transparent.
     mask: Vec<u8>,
     font: HFONT,
     small: HFONT,
-    pen_line: HPEN,
-    pen_hi: HPEN,
-    br_bg: HBRUSH,
-    br_hi: HBRUSH,
-    rad: i32,
+    /// Fond, touche, arête du haut, ombre du bas, puis les trois mêmes pour une touche pressée.
+    br: [HBRUSH; 7],
 }
+
+const fn rgb(r: u8, g: u8, b: u8) -> COLORREF {
+    COLORREF(r as u32 | (g as u32) << 8 | (b as u32) << 16)
+}
+const BG: COLORREF = rgb(15, 17, 23);
+const KEY: COLORREF = rgb(40, 44, 55);
+const EDGE: COLORREF = rgb(70, 76, 92);
+const LOW: COLORREF = rgb(25, 28, 36);
+const HI: COLORREF = rgb(60, 120, 255);
+const HI_TOP: COLORREF = rgb(130, 170, 255);
+const HI_LOW: COLORREF = rgb(32, 74, 190);
 
 thread_local! {
     static VIZ: RefCell<Option<Viz>> = const { RefCell::new(None) };
@@ -227,7 +198,10 @@ pub struct Panel {
 /// Lu par le fil graphique d'OBS, écrit par celui qui écoute le clavier.
 pub static PANEL: Mutex<Panel> = Mutex::new(Panel { w: 0, h: 0, px: Vec::new(), turn: 0 });
 
-/// Opacité du panneau : 235 au milieu, coins arrondis lissés.
+/// Le dessin se fait trois fois plus grand, puis se réduit : bords et lettres sont lisses.
+const BIG: i32 = 3;
+
+/// Opacité du panneau : 225 au milieu, coins arrondis lissés.
 fn mask(w: i32, h: i32, rad: f32) -> Vec<u8> {
     let mut v = Vec::with_capacity((w * h) as usize);
     for y in 0..h {
@@ -235,7 +209,7 @@ fn mask(w: i32, h: i32, rad: f32) -> Vec<u8> {
             let d = |p: i32, n: i32| (rad - (p as f32 + 0.5)).max(p as f32 + 0.5 - (n as f32 - rad)).max(0.0);
             let (dx, dy) = (d(x, w), d(y, h));
             let edge = (rad + 0.5 - (dx * dx + dy * dy).sqrt()).clamp(0.0, 1.0);
-            v.push((235.0 * edge) as u8);
+            v.push((225.0 * edge) as u8);
         }
     }
     v
@@ -259,17 +233,16 @@ unsafe fn start_inner(k: f32, layout: usize, show_mouse: bool) -> Option<(u32, u
 
     // Image en mémoire créée une fois.
     let screen = GetDC(None);
-    let mem = Dib::new(screen, pw, ph);
+    let mem = Dib::new(screen, pw * BIG, ph * BIG);
     ReleaseDC(None, screen);
     let Some(mem) = mem else {
         let _ = DestroyWindow(hwnd);
         return None;
     };
 
-    let fh = (15.0 * k) as i32;
+    let kb = k * BIG as f32;
     let pitch = (FF_DONTCARE.0 | VARIABLE_PITCH.0) as u32;
-    let font = CreateFontW(fh, 0, 0, 0, FW_SEMIBOLD.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, pitch, w!("Segoe UI"));
-    let small = CreateFontW((13.0 * k) as i32, 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, pitch, w!("Segoe UI"));
+    let face = |size: f32| CreateFontW((size * kb) as i32, 0, 0, 0, FW_SEMIBOLD.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, pitch, w!("Segoe UI"));
 
     let viz = Viz {
         hwnd,
@@ -278,26 +251,22 @@ unsafe fn start_inner(k: f32, layout: usize, show_mouse: bool) -> Option<(u32, u
         keys,
         pw,
         ph,
-        mouse_x: kb_right + (18.0 * k) as i32,
+        mouse_x: kb_right + (14.0 * k) as i32,
         mouse_y: kb_y,
         mouse_w,
-        mouse_h: 5 * (28.0 * k) as i32,
+        mouse_h: ph - 2 * kb_y,
+        k: kb,
         down: Vec::new(),
         mouse: 0,
         wheel: None,
         show_mouse,
         kb_on: true,
         mouse_on: true,
-        lang: lang_name().encode_utf16().collect(),
         mem,
         mask: mask(pw, ph, 14.0 * k),
-        font,
-        small,
-        pen_line: CreatePen(PS_SOLID, (1.0 * k).max(1.0) as i32, rgb(92, 94, 100)),
-        pen_hi: CreatePen(PS_SOLID, (1.5 * k).max(1.0) as i32, rgb(60, 120, 255)),
-        br_bg: CreateSolidBrush(rgb(20, 20, 22)),
-        br_hi: CreateSolidBrush(rgb(60, 120, 255)),
-        rad: (6.0 * k) as i32,
+        font: face(17.0),
+        small: face(13.0),
+        br: [BG, KEY, EDGE, LOW, HI, HI_TOP, HI_LOW].map(|c| CreateSolidBrush(c)),
     };
     VIZ.with(|v| *v.borrow_mut() = Some(viz));
 
@@ -330,10 +299,9 @@ pub fn stop() {
                 let _ = KillTimer(Some(v.hwnd), 9);
                 let _ = DeleteObject(v.font.into());
                 let _ = DeleteObject(v.small.into());
-                let _ = DeleteObject(v.pen_line.into());
-                let _ = DeleteObject(v.pen_hi.into());
-                let _ = DeleteObject(v.br_bg.into());
-                let _ = DeleteObject(v.br_hi.into());
+                for b in v.br {
+                    let _ = DeleteObject(b.into());
+                }
                 let _ = DestroyWindow(v.hwnd);
             }
         }
@@ -351,58 +319,89 @@ fn active(v: &Viz, key: &Key) -> bool {
 }
 
 impl Viz {
-    /// Donne le dessin à la vidéo, avec son opacité.
+    /// Réduit le dessin et le donne à la vidéo, avec son opacité.
     fn publish(&self) {
         let mut p = PANEL.lock().unwrap_or_else(|e| e.into_inner());
         (p.w, p.h) = (self.pw as u32, self.ph as u32);
         p.px.clear();
-        p.px.extend(self.mem.pixels().iter().zip(&self.mask).map(|(c, a)| c & 0x00FF_FFFF | (*a as u32) << 24));
+        let (big, wide, n) = (self.mem.pixels(), (self.pw * BIG) as usize, BIG as usize);
+        for y in 0..self.ph as usize {
+            for x in 0..self.pw as usize {
+                // Rouge et bleu s'additionnent ensemble, le vert à part.
+                let (mut rb, mut g) = (0u32, 0u32);
+                for row in 0..n {
+                    let at = (y * n + row) * wide + x * n;
+                    for c in &big[at..at + n] {
+                        rb += c & 0x00FF_00FF;
+                        g += c >> 8 & 0xFF;
+                    }
+                }
+                let m = (n * n) as u32;
+                let (r, b) = ((rb >> 16) / m, (rb & 0xFFFF) / m);
+                p.px.push(b | (g / m) << 8 | r << 16 | (self.mask[y * self.pw as usize + x] as u32) << 24);
+            }
+        }
         p.turn = p.turn.wrapping_add(1);
+    }
+
+    /// Un rectangle plein aux coins ronds.
+    unsafe fn block(&self, r: RECT, rad: f32, br: HBRUSH) {
+        let dc = self.mem.dc;
+        SelectObject(dc, GetStockObject(NULL_PEN));
+        SelectObject(dc, br.into());
+        let d = (rad * 2.0 * self.k) as i32;
+        // Sans contour, GDI oublie la dernière ligne et la dernière colonne.
+        let _ = RoundRect(dc, r.left, r.top, r.right + 1, r.bottom + 1, d, d);
+    }
+
+    /// Une touche en relief. Pressée, elle s'allume et s'enfonce.
+    unsafe fn cap(&self, r: RECT, rad: f32, on: bool) -> RECT {
+        let u = self.k;
+        let [_, key, edge, low, hi, hi_top, hi_low] = self.br;
+        let (face, top, under) = if on { (hi, hi_top, hi_low) } else { (key, edge, low) };
+        let depth = if on { 1.0 } else { 2.5 } * u;
+        let sink = if on { 1.5 * u } else { 0.0 } as i32;
+        self.block(r, rad, under);
+        let f = RECT { top: r.top + sink, bottom: r.bottom - depth as i32, ..r };
+        self.block(f, rad, top);
+        let line = (1.0 * u) as i32;
+        let inner = RECT { left: f.left + line, top: f.top + line, right: f.right - line, bottom: f.bottom };
+        self.block(inner, (rad - 1.0).max(1.0), face);
+        inner
+    }
+
+    unsafe fn label(&self, text: &[u16], mut r: RECT, small: bool, c: COLORREF) {
+        if text.is_empty() {
+            return;
+        }
+        let dc = self.mem.dc;
+        SelectObject(dc, if small { self.small } else { self.font }.into());
+        SetTextColor(dc, c);
+        DrawTextW(dc, &mut text.to_vec(), &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOCLIP);
     }
 
     fn render(&self) {
         unsafe {
             let dc = self.mem.dc;
-            let full = RECT { left: 0, top: 0, right: self.pw, bottom: self.ph };
-            FillRect(dc, &full, self.br_bg);
+            FillRect(dc, &RECT { left: 0, top: 0, right: self.pw * BIG, bottom: self.ph * BIG }, self.br[0]);
             SetBkMode(dc, TRANSPARENT);
-            let hollow = GetStockObject(NULL_BRUSH);
-
-            // Langue en haut.
-            SelectObject(dc, self.small.into());
-            SetTextColor(dc, rgb(150, 152, 160));
-            let mut lr = RECT { left: 0, top: (6.0) as i32, right: self.pw, bottom: 26 };
-            let mut lang = self.lang.clone();
-            DrawTextW(dc, &mut lang, &mut lr, DT_CENTER | DT_SINGLELINE);
-
-            // Touches.
-            SelectObject(dc, self.font.into());
+            let big = |x: i32, y: i32, w: i32, h: i32| RECT { left: x * BIG, top: y * BIG, right: (x + w) * BIG, bottom: (y + h) * BIG };
             for key in &self.keys {
                 let on = active(self, key);
-                if on {
-                    SelectObject(dc, self.pen_hi.into());
-                    SelectObject(dc, self.br_hi.into());
-                } else {
-                    SelectObject(dc, self.pen_line.into());
-                    SelectObject(dc, hollow);
-                }
-                let _ = RoundRect(dc, key.x, key.y, key.x + key.w, key.y + key.h, self.rad, self.rad);
-                if !key.label.is_empty() {
-                    SetTextColor(dc, if on { rgb(255, 255, 255) } else { rgb(225, 226, 230) });
-                    let mut r = RECT { left: key.x, top: key.y, right: key.x + key.w, bottom: key.y + key.h };
-                    let mut t = key.label.clone();
-                    DrawTextW(dc, &mut t, &mut r, DT_CENTER | DT_VCENTER | DT_SINGLELINE);
-                }
+                let face = self.cap(big(key.x, key.y, key.w, key.h), 6.0, on);
+                let c = if on { rgb(255, 255, 255) } else { rgb(226, 230, 240) };
+                self.label(&key.label, face, key.label.len() > 1, c);
             }
-
-            if !self.kb_on {
-                self.banner(dc, self.keys[0].x, self.keys[0].y, "Clavier déconnecté");
-            }
-
             if self.show_mouse {
-                self.draw_mouse(dc);
-                if !self.mouse_on {
-                    self.banner(dc, self.mouse_x, self.mouse_y, "Souris déconnectée");
+                self.draw_mouse(big(self.mouse_x, self.mouse_y, self.mouse_w, self.mouse_h));
+            }
+            let kb = big(self.keys[0].x, self.keys[0].y, self.mouse_x - self.keys[0].x, self.mouse_h);
+            for (off, area, t) in [(!self.kb_on, kb, "Clavier déconnecté"), (self.show_mouse && !self.mouse_on, big(self.mouse_x, self.mouse_y, self.mouse_w, self.mouse_h), "Débranchée")] {
+                if off {
+                    let mid = (area.top + area.bottom) / 2;
+                    let h = (13.0 * self.k) as i32;
+                    self.block(RECT { top: mid - h, bottom: mid + h, ..area }, 6.0, self.br[0]);
+                    self.label(&t.encode_utf16().collect::<Vec<_>>(), RECT { top: mid - h, bottom: mid + h, ..area }, true, rgb(255, 96, 96));
                 }
             }
             let _ = GdiFlush();
@@ -410,51 +409,60 @@ impl Viz {
         self.publish();
     }
 
-    unsafe fn banner(&self, dc: HDC, x: i32, y: i32, text: &str) {
-        SelectObject(dc, self.small.into());
-        SetTextColor(dc, rgb(235, 70, 70));
-        let mut r = RECT { left: x - 40, top: y - 2, right: x + 180, bottom: y + 18 };
-        let mut t: Vec<u16> = text.encode_utf16().collect();
-        DrawTextW(dc, &mut t, &mut r, DT_LEFT | DT_SINGLELINE);
-    }
-
-    unsafe fn draw_mouse(&self, dc: HDC) {
-        let (x, y, w, h) = (self.mouse_x, self.mouse_y, self.mouse_w, self.mouse_h);
-        let hollow = GetStockObject(NULL_BRUSH);
-        SelectObject(dc, self.pen_line.into());
-        SelectObject(dc, hollow);
-        let _ = RoundRect(dc, x, y, x + w, y + h, w / 2, w / 2);
-        let mid = x + w / 2;
-        let split = y + h * 42 / 100;
-        // Boutons gauche/droite allumés.
-        let fill = |l: i32, t: i32, r: i32, b: i32| {
-            SelectObject(dc, self.br_hi.into());
-            SelectObject(dc, self.pen_hi.into());
-            let _ = RoundRect(dc, l, t, r, b, self.rad, self.rad);
-            SelectObject(dc, hollow);
-            SelectObject(dc, self.pen_line.into());
-        };
+    /// La souris vue de dessus : deux boutons, la molette et les deux boutons du pouce.
+    unsafe fn draw_mouse(&self, r: RECT) {
+        let dc = self.mem.dc;
+        let u = self.k;
+        let [bg, key, edge, low, hi, _, _] = self.br;
+        let side = (5.0 * u) as i32;
+        let b = RECT { left: r.left + side, ..r };
+        let (w, h) = (b.right - b.left, b.bottom - b.top);
+        // Boutons du pouce, à gauche, un peu sortis du corps.
+        for (bit, y) in [(16u8, 0.40), (8, 0.54)] {
+            let top = b.top + (h as f32 * y) as i32;
+            let t = RECT { left: r.left, top, right: b.left + (8.0 * u) as i32, bottom: top + (h as f32 * 0.12) as i32 };
+            self.block(t, 2.5, if self.mouse & bit != 0 { hi } else { edge });
+        }
+        let round = w as f32 / u * 0.46;
+        self.block(b, round, low);
+        let body = RECT { bottom: b.bottom - (2.5 * u) as i32, ..b };
+        self.block(body, round, edge);
+        let line = (1.0 * u) as i32;
+        let inner = RECT { left: body.left + line, top: body.top + line, right: body.right - line, bottom: body.bottom };
+        self.block(inner, round - 1.0, key);
+        // Boutons : la couleur suit la forme du corps.
+        let d = ((round - 1.0) * 2.0 * u) as i32;
+        let clip = CreateRoundRectRgn(inner.left, inner.top, inner.right + 1, inner.bottom + 1, d, d);
+        SelectClipRgn(dc, Some(clip));
+        let mid = (inner.left + inner.right) / 2;
+        let split = inner.top + (h as f32 * 0.40) as i32;
+        let half = (1.0 * u) as i32;
         if self.mouse & 1 != 0 {
-            fill(x + 3, y + 3, mid - 1, split);
+            FillRect(dc, &RECT { right: mid, bottom: split, ..inner }, hi);
         }
         if self.mouse & 2 != 0 {
-            fill(mid + 1, y + 3, x + w - 3, split);
+            FillRect(dc, &RECT { left: mid, bottom: split, ..inner }, hi);
         }
-        // Séparations.
-        let _ = MoveToEx(dc, mid, y + 3, None);
-        let _ = LineTo(dc, mid, split);
-        let _ = MoveToEx(dc, x + 3, split, None);
-        let _ = LineTo(dc, x + w - 3, split);
-        // Molette.
-        let ww = w / 6;
-        let wheel_on = self.mouse & 4 != 0 || self.wheel.is_some();
-        if wheel_on {
-            SelectObject(dc, self.br_hi.into());
-            SelectObject(dc, self.pen_hi.into());
+        FillRect(dc, &RECT { left: mid - half / 2, top: inner.top, right: mid + half - half / 2, bottom: split }, low);
+        FillRect(dc, &RECT { top: split, bottom: split + half, ..inner }, low);
+        SelectClipRgn(dc, None);
+        let _ = DeleteObject(clip.into());
+        // Molette, avec le sens quand elle tourne.
+        let (ww, wt, wb) = ((5.0 * u) as i32, inner.top + (h as f32 * 0.10) as i32, inner.top + (h as f32 * 0.31) as i32);
+        let wheel = RECT { left: mid - ww, top: wt, right: mid + ww, bottom: wb };
+        self.block(wheel, 5.0, bg);
+        let pad = (1.5 * u) as i32;
+        let core = RECT { left: wheel.left + pad, top: wt + pad, right: wheel.right - pad, bottom: wb - pad };
+        let half_h = (core.bottom - core.top) / 2;
+        let lit = match self.wheel {
+            Some(true) => RECT { bottom: core.bottom - half_h, ..core },
+            Some(false) => RECT { top: core.top + half_h, ..core },
+            None => core,
+        };
+        self.block(core, 3.5, edge);
+        if self.mouse & 4 != 0 || self.wheel.is_some() {
+            self.block(lit, 3.5, hi);
         }
-        let _ = RoundRect(dc, mid - ww, y + h / 8, mid + ww, split - 2, ww, ww);
-        SelectObject(dc, hollow);
-        SelectObject(dc, self.pen_line.into());
     }
 }
 
@@ -566,6 +574,11 @@ unsafe extern "system" fn ms_hook(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT 
             0x205 => set_mouse(2, false),
             0x207 => set_mouse(4, true),
             0x208 => set_mouse(4, false),
+            // Boutons du pouce.
+            m @ (0x20B | 0x20C) => {
+                let n = (*(lp.0 as *const MSLLHOOKSTRUCT)).mouseData >> 16;
+                set_mouse(if n == 1 { 8 } else { 16 }, m == 0x20B);
+            }
             0x20A => {
                 let m = &*(lp.0 as *const MSLLHOOKSTRUCT);
                 set_wheel((m.mouseData >> 16) as i16 > 0);
@@ -615,14 +628,6 @@ mod tests {
     }
 
     #[test]
-    fn langues() {
-        assert_eq!(name_of(0x040C), "Français");
-        assert_eq!(name_of(0x0409), "Anglais");
-        assert_eq!(name_of(0x0407), "Allemand");
-        assert!(name_of(0x0401).starts_with("Clavier"));
-    }
-
-    #[test]
     fn grille() {
         let (keys, pw, ph, _, _, _) = build(0, 1.0, true);
         // 6 + 6 + 6 + 6 + 4 = 28 touches.
@@ -639,22 +644,33 @@ mod tests {
 
     #[test]
     fn panneau_pour_la_video() {
-        let (w, h) = start(1.0, 1, true).expect("panneau");
+        let (w, h) = start(1.5, 1, true).expect("panneau");
         set_key(0x11, true);
+        set_key(0x2A, true);
+        set_mouse(1 | 16, true);
+        set_wheel(true);
         let blue = |p: &Panel| p.px.iter().filter(|c| **c & 0xFF_FFFF == 0x3C78FF).count();
         {
             let p = PANEL.lock().unwrap();
             assert_eq!((p.w, p.h, p.px.len()), (w, h, (w * h) as usize));
             assert_eq!(p.px[0] >> 24, 0, "le coin doit être transparent");
-            assert_eq!(p.px[(h / 2 * w + 4) as usize] >> 24, 235);
+            assert_eq!(p.px[(h / 2 * w + 4) as usize] >> 24, 225);
             assert!(blue(&p) > 100, "la touche pressée doit être bleue");
+            if let Ok(d) = std::env::var("ZONSHOT_NOTIF") {
+                let px: Vec<u8> = p.px.iter().flat_map(|c| c.to_le_bytes()).collect();
+                std::fs::write(format!("{d}/clavier-{w}x{h}.bgra"), px).unwrap();
+            }
         }
         set_key(0x11, false);
+        set_key(0x2A, false);
+        set_mouse(1 | 16, false);
+        with(|v| v.wheel = None);
+        with(|v| v.render());
         assert_eq!(blue(&PANEL.lock().unwrap()), 0);
         // Aucune fenêtre visible : le panneau n'existe que dans la vidéo.
         unsafe { assert!(!IsWindowVisible(with(|v| v.hwnd).unwrap()).as_bool()) };
         stop();
-        let (narrow, ..) = start(1.0, 1, false).expect("sans souris");
+        let (narrow, ..) = start(1.5, 1, false).expect("sans souris");
         assert!(narrow < w);
         stop();
     }

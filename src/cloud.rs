@@ -76,7 +76,8 @@ pub fn unescape(s: &str) -> String {
     let mut i = 0;
     while i < b.len() {
         if b[i] == b'%' && i + 2 < b.len() {
-            if let Ok(v) = u8::from_str_radix(&s[i + 1..i + 3], 16) {
+            // Sur les octets : couper le texte au milieu d'un accent arrêterait Zonshot.
+            if let Some(v) = std::str::from_utf8(&b[i + 1..i + 3]).ok().and_then(|h| u8::from_str_radix(h, 16).ok()) {
                 out.push(v);
                 i += 3;
                 continue;
@@ -86,6 +87,54 @@ pub fn unescape(s: &str) -> String {
         i += 1;
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+/// Attend que le navigateur rappelle Zonshot après la connexion. `Err(Some)` : refusée. `Err(None)` : annulée.
+pub fn wait_code(listener: &std::net::TcpListener, state: &str) -> Result<String, Option<String>> {
+    use std::io::{Read, Write};
+    use std::time::{Duration, Instant};
+    listener.set_nonblocking(true).map_err(|_| None)?;
+    let end = Instant::now() + Duration::from_secs(180);
+    while Instant::now() < end {
+        let Ok((mut s, _)) = listener.accept() else {
+            std::thread::sleep(Duration::from_millis(120));
+            continue;
+        };
+        // Les navigateurs ouvrent parfois une connexion d'avance, sans rien dire : on ne l'attend pas longtemps.
+        let _ = s.set_nonblocking(false);
+        let _ = s.set_read_timeout(Some(Duration::from_millis(1500)));
+        let _ = s.set_write_timeout(Some(Duration::from_millis(1500)));
+        let mut buf = [0u8; 4096];
+        let n = s.read(&mut buf).unwrap_or(0);
+        let answer = read_back(&String::from_utf8_lossy(&buf[..n]), state);
+        let text = match &answer {
+            Some(Ok(_)) => "C'est bon, tu peux fermer cet onglet et revenir à Zonshot.",
+            Some(Err(_)) => "Connexion refusée. Tu peux fermer cet onglet.",
+            None => "",
+        };
+        let page = format!("<html><body style='font-family:sans-serif;text-align:center;margin-top:80px'><h2>Zonshot</h2><p>{text}</p></body></html>");
+        let _ = s.write_all(format!("HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}", page.len()).as_bytes());
+        match answer {
+            Some(Ok(c)) => return Ok(c),
+            Some(Err(e)) => return Err(Some(e)),
+            None => {}
+        }
+    }
+    Err(None)
+}
+
+/// Lit `GET /?code=…&state=…`. Sans le bon `state`, ce n'est pas notre connexion : n'importe quel site peut
+/// appeler cette adresse, même pour faire croire à une erreur.
+fn read_back(req: &str, state: &str) -> Option<Result<String, String>> {
+    let q = req.lines().next()?.split_whitespace().nth(1)?.split_once('?')?.1;
+    let get = |k: &str| q.split('&').filter_map(|p| p.split_once('=')).find(|p| p.0 == k).map(|p| p.1);
+    if get("state").map(unescape).as_deref() != Some(state) {
+        return None;
+    }
+    if let Some(e) = get("error") {
+        return Some(Err(unescape(e)));
+    }
+    get("code").map(|c| Ok(unescape(c)))
 }
 
 /// Ferme une poignée WinHttp quand elle sort de portée.
@@ -184,6 +233,36 @@ mod tests {
     }
 
     #[test]
+    fn unescape_ne_plante_jamais() {
+        for t in ["%", "%4", "%é", "a%é%", "%C3%A9", "%zz", "%%41"] {
+            unescape(t);
+        }
+        assert_eq!(unescape("%C3%A9"), "é");
+        assert_eq!(unescape("%é"), "%é");
+    }
+
+    #[test]
+    fn retour_de_connexion() {
+        let r = |q: &str| read_back(&format!("GET /?{q} HTTP/1.1\r\nHost: x\r\n"), "abc");
+        assert_eq!(r("code=4%2Fxy&state=abc"), Some(Ok("4/xy".into())));
+        assert_eq!(r("error=access_denied&state=abc"), Some(Err("access_denied".into())));
+        // Un site qui ne connaît pas `state` ne peut ni se connecter à notre place, ni annuler.
+        assert_eq!(r("code=pirate"), None);
+        assert_eq!(r("error=x"), None);
+        assert_eq!(r("error=x&state=faux"), None);
+        assert_eq!(read_back("", "abc"), None);
+        assert_eq!(read_back("GET /favicon.ico HTTP/1.1", "abc"), None);
+    }
+
+    #[test]
+    fn dpapi_aller_retour() {
+        let c = dpapi(b"jeton", true).unwrap();
+        assert_ne!(c, b"jeton");
+        assert_eq!(dpapi(&c, false).unwrap(), b"jeton");
+        assert!(dpapi(b"abime", false).is_none());
+    }
+
+    #[test]
     fn pkce_valide() {
         let (v, c) = pkce();
         assert!(v.len() >= 43, "le vérificateur doit faire au moins 43 caractères");
@@ -206,6 +285,9 @@ pub fn dpapi(data: &[u8], protect: bool) -> Option<Vec<u8>> {
         };
         done.ok()?;
         let v = std::slice::from_raw_parts(out.pbData, out.cbData as usize).to_vec();
+        // Le bloc rendu par Windows contient le jeton en clair : on l'efface avant de le libérer.
+        std::ptr::write_bytes(out.pbData, 0, out.cbData as usize);
+        let _ = windows::Win32::Foundation::LocalFree(Some(windows::Win32::Foundation::HLOCAL(out.pbData as *mut _)));
         Some(v)
     }
 }

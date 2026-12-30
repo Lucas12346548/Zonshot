@@ -95,11 +95,11 @@ La première fois, clique sur "Installer le moteur" dans la page Vidéos. Zonsho
 1. Ctrl + F9 commence l'enregistrement, une deuxième fois le termine.
 2. Le replay garde en continu les 15 dernières secondes, jusqu'aux 5 dernières minutes. Ctrl + F10 en fait un fichier.
 3. Le replay peut attendre un programme en plein écran. Le reste du temps, rien ne tourne.
-4. Quatre qualités : Léger (720p, 30 images par seconde), Standard (720p, 60), Qualité (1080p, 60) et Personnalisé, jusqu'à la taille de ton écran à 120.
+4. Six qualités : Léger (720p, 30 images par seconde), Standard (720p, 60), Qualité (1080p, 60), 1440p, 4K et Personnalisé, jusqu'à 120 images par seconde.
 5. Choix de l'écran, son du PC, micro, volumes, réduction de bruit et pistes séparées.
 6. Fichiers MP4 dans `Vidéos\Zonshot`, ou dans le dossier de ton choix. Un enregistrement coupé net reste lisible.
 
-**Monter une vidéo** : passe la souris sur une vidéo et clique sur le clap. Coupe avec le ciseau, supprime un morceau, glisse-le pour changer l'ordre, tire ses bords pour l'ajuster. Exporte en format d'origine, 16:9, 1:1, 4:5 ou 9:16. L'original ne change pas.
+**Monter une vidéo** : passe la souris sur une vidéo et clique sur le clap. Coupe avec le ciseau, supprime un morceau, glisse-le pour changer l'ordre, tire ses bords pour l'ajuster. Séparer le son montre les pistes Bureau et Micro sous la vidéo, chacune avec son volume. Exporte en format d'origine, 16:9, 1:1, 4:5 ou 9:16. L'original ne change pas.
 
 **Partager une vidéo** : passe la souris dessus et clique sur la chaîne. Le lien copié ouvre directement le lecteur, sans page de téléchargement. Jusqu'à 200 Mo, il n'a pas de date de fin et le nombre de vidéos n'est pas limité. De 200 Mo à 1 Go, il dure 3 jours.
 

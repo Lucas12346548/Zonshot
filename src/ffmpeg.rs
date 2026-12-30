@@ -10,6 +10,8 @@ use windows::Win32::Networking::WinHttp::*;
 
 pub const VERSION: &str = "7.1";
 const HOST: &str = "github.com";
+/// Empreinte de l'archive : une archive modifiée est refusée.
+const SHA: &str = "fa7d4d7e795db0e2503f49f105f46ed5852386f0cfdd819899be3b65ebde24fc";
 
 fn archive() -> String {
     format!("/GyanD/codexffmpeg/releases/download/{VERSION}/ffmpeg-{VERSION}-essentials_build.zip")
@@ -42,13 +44,16 @@ pub fn ensure() -> Result<PathBuf, String> {
 
 fn consent() -> bool {
     use windows::Win32::UI::WindowsAndMessaging::*;
-    let t = w!("Pour convertir, Zonshot doit télécharger ffmpeg une seule fois (environ 45 Mo). Continuer ?");
+    let t = w!("Pour convertir, Zonshot doit télécharger ffmpeg une seule fois (environ 90 Mo). Continuer ?");
     unsafe { MessageBoxW(None, t, w!("Zonshot"), MB_YESNO | MB_ICONQUESTION) == IDYES }
 }
 
 /// Sans question : quand le bouton cliqué dit déjà ce qui va se passer.
 pub(crate) fn install() -> Result<(), String> {
     let zip = fetch().ok_or("Le téléchargement de ffmpeg a échoué. Vérifie ta connexion, puis réessaie.")?;
+    if crate::update::sha256(&zip) != crate::update::hex(SHA) {
+        return Err("L'archive de ffmpeg reçue n'est pas celle attendue. Réessaie.".into());
+    }
     let exe = extract(&zip, "bin/ffmpeg.exe")?;
     let base = dir();
     std::fs::create_dir_all(&base).map_err(|e| sys::why(&e))?;

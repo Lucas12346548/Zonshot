@@ -182,13 +182,15 @@ fn toast(t: Toast) {
     let open = unsafe { IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() };
     let note = with(|a| {
         let ok = match a.cfg.notify {
+            _ if t.film.is_some() => a.cfg.film_card,
             Notify::All => true,
             Notify::Errors => matches!(t.kind, Kind::Warn | Kind::Error),
             Notify::Off => false,
         };
         if ok {
             // Une notification ne doit pas se retrouver dans la vidéo.
-            if a.cfg.video.on {
+            // `ZONSHOT_PHOTO` : l'essai automatique doit pouvoir la photographier.
+            if a.cfg.video.on && std::env::var_os("ZONSHOT_PHOTO").is_none() {
                 unsafe {
                     for h in a.toasts.windows() {
                         let _ = SetWindowDisplayAffinity(h, WDA_EXCLUDEFROMCAPTURE);
@@ -211,6 +213,8 @@ fn toast(t: Toast) {
 
 fn main() {
     unsafe {
+        // Le menu clic droit lance Zonshot depuis le dossier ouvert : aucune bibliothèque ne doit venir de là.
+        let _ = windows::Win32::System::LibraryLoader::SetDllDirectoryW(w!(""));
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let has = |a: &str| std::env::args().any(|x| x == a);
         // Recherche et téléchargement d'une mise à jour, sans fenêtre.

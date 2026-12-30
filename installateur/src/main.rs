@@ -103,6 +103,9 @@ fn main() {
     // Aucun dossier ne doit rester occupé par notre dossier courant.
     let _ = std::env::set_current_dir(std::env::temp_dir());
     unsafe {
+        // Lancé depuis Téléchargements : seules les bibliothèques de Windows comptent.
+        use windows::Win32::System::LibraryLoader::{SetDefaultDllDirectories, LOAD_LIBRARY_SEARCH_SYSTEM32};
+        let _ = SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32);
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
     }
     if let [_, verb, dir] = args.as_slice() {

@@ -213,6 +213,15 @@ fn notify(cmd: &str, error: bool) {
     }
 }
 
+/// La carte des clips et des vidéos : elle a son propre réglage, et se montre aussi devant un jeu.
+fn card(cmd: &str) {
+    if with(|c| c.cfg.film_card) == Some(true) {
+        tell(cmd);
+    } else {
+        whisper(cmd);
+    }
+}
+
 /// Comme `tell`, pour un ordre qui met la fenêtre au premier plan.
 fn open(cmd: &str) {
     unsafe {
@@ -537,9 +546,7 @@ fn video_close() {
 
 /// Le son part d'ici, sans attendre l'interface : il confirme aussi en jeu plein écran, où rien ne s'affiche.
 fn ding(clip: bool) {
-    if with(|c| c.cfg.film_sound) == Some(true) {
-        crate::son::play(clip);
-    }
+    crate::son::play(with(|c| c.cfg.film_sound).unwrap_or(0), clip);
 }
 
 /// Nouvelles du moteur vidéo.
@@ -558,18 +565,18 @@ fn video_said(s: &str) {
                 was
             });
             if was == Some(false) && film == "1" {
-                notify("filme", false);
+                card("filme");
             }
             sync();
             video_sync();
         }
         ["film", path, ms] => {
             ding(false);
-            notify(&format!("film\n{path}\n{ms}"), false);
+            card(&format!("film\n{path}\n{ms}"));
         }
         ["clip", path] => {
             ding(true);
-            notify(&format!("clip\n{path}"), false);
+            card(&format!("clip\n{path}"));
         }
         ["err", why] => {
             // Un moteur qui refuse de démarrer n'est pas relancé en boucle.

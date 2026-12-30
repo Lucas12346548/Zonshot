@@ -101,6 +101,31 @@ pub fn sha256(data: &[u8]) -> Option<[u8; 32]> {
     Some(out)
 }
 
+/// SHA-256 au fil de l'eau : un gros fichier ne passe pas en entier en RAM.
+pub struct Sha(BCRYPT_HASH_HANDLE);
+impl Sha {
+    pub fn new() -> Option<Sha> {
+        let mut h = BCRYPT_HASH_HANDLE::default();
+        unsafe { BCryptCreateHash(BCRYPT_SHA256_ALG_HANDLE, &mut h, None, None, 0).ok().ok()? };
+        Some(Sha(h))
+    }
+    pub fn add(&mut self, data: &[u8]) -> bool {
+        unsafe { BCryptHashData(self.0, data, 0).is_ok() }
+    }
+    pub fn done(self) -> Option<[u8; 32]> {
+        let mut out = [0; 32];
+        unsafe { BCryptFinishHash(self.0, &mut out, 0).ok().ok()? };
+        Some(out)
+    }
+}
+impl Drop for Sha {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = BCryptDestroyHash(self.0);
+        }
+    }
+}
+
 /// signature : r puis s. key : X puis Y.
 fn verify(text: &[u8], signature: &[u8; 64], key: &[u8; 64]) -> bool {
     // En-tête BCRYPT_ECCKEY_BLOB : "ECS1" puis la taille d'une coordonnée.
