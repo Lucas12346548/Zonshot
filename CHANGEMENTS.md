@@ -1,5 +1,8 @@
 # Changements
 
+## Version 1.23.0
+1. Visualiseur de frappe réparé. Il n'apparaissait que pendant les GIF. Maintenant il s'affiche aussi pendant l'enregistrement vidéo et le replay, dans le coin choisi, et il est bien filmé.
+
 ## Version 1.22.0
 1. Menu Zonshot du clic droit réparé : le sous-menu s'ouvrait vide, il affiche maintenant les formats. Il apparait aussi dans les explorateurs comme RustyFiles.
 2. Lecteur de texte : on sélectionne comme du texte, du début à la fin en suivant les lignes. Plus de cadre autour de chaque bout, surlignage bleu de la sélection.

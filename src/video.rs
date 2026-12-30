@@ -47,6 +47,8 @@ struct Engine {
     obs: Obs,
     cfg: Video,
     screen: (u32, u32),
+    /// Coin haut-gauche de l'écran filmé, pour poser le visualiseur de frappe.
+    at: (i32, i32),
     scene: Ptr,
     /// Son du PC, micro.
     sounds: [Option<Ptr>; 2],
@@ -58,6 +60,11 @@ struct Engine {
     /// Un clip est demandé, on attend son fichier.
     clip: Option<Instant>,
     quitting: bool,
+    /// Visualiseur de frappe : disposition (0 = coupé), coin, souris, état.
+    kv: u8,
+    kv_corner: u8,
+    kv_mouse: bool,
+    keyviz_on: bool,
 }
 
 thread_local! {
@@ -206,6 +213,7 @@ impl Engine {
             obs,
             cfg: cfg.clone(),
             screen: screen.size,
+            at: screen.at,
             scene,
             sounds: [None; 2],
             video: None,
@@ -215,6 +223,10 @@ impl Engine {
             replay: None,
             clip: None,
             quitting: false,
+            kv: 0,
+            kv_corner: 0,
+            kv_mouse: false,
+            keyviz_on: false,
         };
         e.sound();
         Ok(e)
@@ -427,7 +439,31 @@ impl Engine {
         (!s.is_empty()).then(|| PathBuf::from(s.replace('/', "\\")))
     }
 
+    /// Montre le visualiseur de frappe tant qu'on filme (film ou replay),
+    /// capturé par OBS. Le cache dès qu'on ne filme plus. Sans ça il n'aurait
+    /// jamais paru dans une vidéo, seulement dans les GIF.
+    unsafe fn sync_keyviz(&mut self) {
+        use windows::Win32::Foundation::RECT;
+        use windows::Win32::Graphics::Gdi::{MonitorFromRect, MONITOR_DEFAULTTONEAREST};
+        use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
+        let want = self.kv > 0 && (self.film.is_some() || self.replay.is_some());
+        if want && !self.keyviz_on {
+            let z = (self.at.0, self.at.1, self.at.0 + self.screen.0 as i32, self.at.1 + self.screen.1 as i32);
+            let mon = MonitorFromRect(&RECT { left: z.0, top: z.1, right: z.2, bottom: z.3 }, MONITOR_DEFAULTTONEAREST);
+            let (mut dx, mut dy) = (96u32, 96u32);
+            let _ = GetDpiForMonitor(mon, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
+            self.keyviz_on = crate::keyviz::start(z, dx as f32 / 96.0, (self.kv - 1) as usize, self.kv_corner, self.kv_mouse);
+        } else if !want && self.keyviz_on {
+            crate::keyviz::stop();
+            self.keyviz_on = false;
+        }
+    }
+
     unsafe fn end(&mut self) {
+        if self.keyviz_on {
+            crate::keyviz::stop();
+            self.keyviz_on = false;
+        }
         for f in [self.film.take(), self.replay.take()].into_iter().flatten() {
             (self.obs.obs_output_release)(f.out);
         }
@@ -521,8 +557,12 @@ pub fn run(args: &[String]) {
         SetErrorMode(SEM_FAILCRITICALERRORS | SEM_NOGPFAULTERRORBOX);
         let started = guard(30);
         match Engine::start(&cfg.video) {
-            Ok(e) => {
+            Ok(mut e) => {
                 started.store(true, Relaxed);
+                // Réglages du visualiseur de frappe : ils vivent sur Config, pas Video.
+                e.kv = cfg.keyviz;
+                e.kv_corner = cfg.keyviz_corner;
+                e.kv_mouse = cfg.keyviz_mouse;
                 let _ = GET.set(e.obs.calldata_get_data);
                 ENGINE.with(|x| *x.borrow_mut() = Some(e));
             }
@@ -586,6 +626,7 @@ fn record() {
     if let Some(Err(e)) = r {
         tell(&format!("err\n{e}"));
     }
+    with(|e| unsafe { e.sync_keyviz() });
     state();
 }
 
@@ -603,6 +644,7 @@ fn replay(on: bool) {
     if let Some(Err(e)) = r {
         tell(&format!("err\n{e}"));
     }
+    with(|e| unsafe { e.sync_keyviz() });
     state();
 }
 
@@ -615,6 +657,7 @@ fn finished(which: usize, code: i64) {
         if which == 1 {
             e.clip = None;
         }
+        e.sync_keyviz();
     });
     if which == 0 {
         match std::fs::metadata(&f.path) {
