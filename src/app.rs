@@ -110,12 +110,13 @@ pub enum Page {
     Look = 9,
     Videos = 10,
     Tube = 11,
+    History = 12,
 }
 
 impl Page {
     /// Place dans le menu, pour que les pages glissent dans le bon sens.
     fn rank(self) -> u8 {
-        [Page::Home, Page::Gallery, Page::Links, Page::Videos, Page::Stats, Page::Tube, Page::Look, Page::Settings, Page::Guide, Page::About]
+        [Page::Home, Page::Gallery, Page::Links, Page::Videos, Page::Stats, Page::History, Page::Tube, Page::Look, Page::Settings, Page::Guide, Page::About]
             .iter()
             .position(|p| *p == self)
             .unwrap_or(0) as u8
@@ -222,7 +223,8 @@ pub struct App {
     page_dir: f32,
     /// Hauteur des notes de version, mesurée au dessin précédent.
     scroll_h: f32,
-    pub(crate) scroll: [Scroll; 12], // accueil, galerie, paramètres, à propos, collections, choix de collection, guide, liens, statistiques, apparence, réglages de la vidéo, vidéos
+    pub history: crate::history::Panel,
+    pub(crate) scroll: [Scroll; 13], // accueil, galerie, paramètres, à propos, collections, choix de collection, guide, liens, statistiques, apparence, réglages de la vidéo, vidéos
     pub ui: Ui,
     pub gfx: Option<Gfx>,
     pub size: (u32, u32),
@@ -299,9 +301,9 @@ pub struct App {
     need: Vec<PathBuf>,
     pub recording: bool,
     /// Raccourcis libres : capture, GIF, vidéo, clip.
-    pub key_ok: [bool; 5],
+    pub key_ok: [bool; 6],
     /// Dernier raccourci demandé à Windows.
-    pub registered: Option<[Option<sys::Hotkey>; 5]>,
+    pub registered: Option<[Option<sys::Hotkey>; 6]>,
     /// Raccourci en cours de choix, dans le même ordre.
     pub rec_key: usize,
     pub asked: bool,
@@ -366,6 +368,7 @@ impl App {
             page_t0: Instant::now(),
             page_dir: 1.0,
             scroll_h: 0.0,
+            history: Default::default(),
             scroll: Default::default(),
             ui: Ui::default(),
             gfx: None,
@@ -423,7 +426,7 @@ impl App {
             decoder: None,
             need: Vec::new(),
             recording: false,
-            key_ok: [true; 5],
+            key_ok: [true; 6],
             registered: None,
             rec_key: 0,
             asked: false,
@@ -624,6 +627,9 @@ impl App {
             self.recording = false;
             self.ui.focus = 0;
             self.video.tab = false;
+            if p == Page::History {
+                self.history.dirty = true;
+            }
             if p == Page::Videos {
                 self.cmds.push(Cmd::Video(crate::clips::Do::Refresh));
             }
@@ -952,6 +958,7 @@ impl App {
                 Page::Guide => self.guide(ui, p, area, oy),
                 Page::Links => self.links_page(ui, p, area, oy),
                 Page::Stats => self.stats_page(ui, p, area, oy),
+                Page::History => self.history_page(ui, p, area, oy),
                 Page::Tube => self.tube_page(ui, p, area, oy),
                 Page::Look => self.look_page(ui, p, area, oy),
                 Page::Videos => self.videos_page(ui, p, area, oy),
@@ -1106,6 +1113,7 @@ impl App {
             self.page == Page::Settings,
             self.page == Page::Guide,
             self.page == Page::About,
+            self.page == Page::History,
         ];
         let rows = [
             (Ic::Home, "Accueil", 0),
@@ -1121,17 +1129,19 @@ impl App {
             (Ic::Sliders, "Paramètres", 0),
             (Ic::Book, "Guide", 0),
             (Ic::Info, "À propos", 0),
+            (Ic::Copy, "Presse-papiers", 0),
         ];
         // Une petite fenêtre resserre les lignes plutôt que de cacher les collections.
         let rh = if h < 640.0 { 30.0 } else if h < 720.0 { 34.0 } else { 38.0 };
         let top = y + 56.0;
         let low = panel.bottom() - 8.0 - 5.0 * rh;
         let at = |i: usize| match i {
+            13 => r(x, top + 7.0 * rh, w, rh - 3.0),
             0..=6 => r(x, top + i as f32 * rh, w, rh - 3.0),
             7..=10 => r(x, low + (i - 7) as f32 * rh, w, rh - 3.0),
             _ => r(x + (i - 11) as f32 * (w * 0.45), low + 4.0 * rh, if i == 11 { w * 0.45 - 2.0 } else { w * 0.55 }, rh - 3.0),
         };
-        let head = top + 7.0 * rh + 6.0;
+        let head = top + 8.0 * rh + 6.0;
         let zone = r(panel.x, head + 32.0, panel.w, low - 8.0 - head - 32.0);
         let cols = self.lib.cols.clone();
         let cur_col = match self.view {
@@ -1186,6 +1196,7 @@ impl App {
                     9 => self.set_page(Page::Look),
                     10 => self.set_page(Page::Settings),
                     11 => self.set_page(Page::Guide),
+                    13 => self.set_page(Page::History),
                     _ => self.set_page(Page::About),
                 }
             }

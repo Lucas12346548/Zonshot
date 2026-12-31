@@ -1,5 +1,11 @@
 # Changements
 
+## Version 1.28.0
+1. Ouvre Presse-papiers dans le menu ou avec Ctrl + Alt + V. Active la surveillance pour retrouver tes textes et tes images, même quand Zonshot est réduit.
+2. Recherche une copie, épingle-la ou recopie-la en un clic. Tu peux aussi supprimer un élément ou vider tout l'historique.
+3. Jusqu'à 500 éléments chiffrés sur ton PC. Choisis une durée de conservation de 1, 7 ou 30 jours, ou garde-les sans limite de durée.
+4. Mets la surveillance en pause quand tu veux. Le filtre de confidentialité ignore les secrets détectables. Certaines applications ne signalent pas les données sensibles.
+
 ## Version 1.27.0
 1. Nouveau menu YouTube, juste au-dessus de Corbeille. Colle le lien d'une vidéo ou d'un short, choisis vidéo et son, vidéo sans son ou audio MP3, en 720p, 1080p ou dans la meilleure qualité.
 2. Le fichier va dans Vidéos, YouTube. De là, tu peux le lire ou l'ouvrir dans le monteur.

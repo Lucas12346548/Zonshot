@@ -33,8 +33,8 @@ struct Core {
     hwnd: HWND,
     cfg: Config,
     /// Raccourcis demandés à Windows : capture, GIF, vidéo, clip.
-    reg: [Option<Hotkey>; 5],
-    ok: [bool; 5],
+    reg: [Option<Hotkey>; 6],
+    ok: [bool; 6],
     video: Video,
     /// Un film est en cours, ou sa zone est en train d'être choisie.
     filming: bool,
@@ -107,8 +107,8 @@ pub unsafe fn run(auto: bool) -> windows::core::Result<()> {
         *c.borrow_mut() = Some(Core {
             hwnd,
             cfg,
-            reg: [None; 5],
-            ok: [true; 5],
+            reg: [None; 6],
+            ok: [true; 6],
             video: Video::default(),
             filming: false,
             paused: false,
@@ -128,6 +128,7 @@ pub unsafe fn run(auto: bool) -> windows::core::Result<()> {
     if update::enabled() {
         SetTimer(Some(hwnd), UPDATE_TIMER, 30_000, None);
     }
+    crate::history::start(hwnd);
     if !sync()[0] {
         notify("badkey", true);
     }
@@ -151,14 +152,14 @@ fn tip() -> String {
 }
 
 /// Aligne les raccourcis globaux et l'icône sur les réglages. Renvoie `false` pour un raccourci déjà pris.
-fn sync() -> [bool; 5] {
-    let Some((h, want, have, ok, film)) = with(|c| (c.hwnd, if c.paused || c.suspended { [None; 5] } else { c.cfg.keys() }, c.reg, c.ok, c.video.film.is_some())) else { return [true; 5] };
+fn sync() -> [bool; 6] {
+    let Some((h, want, have, ok, film)) = with(|c| (c.hwnd, if c.paused || c.suspended { [None; 6] } else { c.cfg.keys() }, c.reg, c.ok, c.video.film.is_some())) else { return [true; 6] };
     tray::add(h, &tip(), film);
-    if want == have && ok == [true; 5] {
+    if want == have && ok == [true; 6] {
         return ok;
     }
-    let mut ok = [true; 5];
-    let ids = [HOTKEY_ID, GIF_ID, REC_ID, CLIP_ID, READ_ID];
+    let mut ok = [true; 6];
+    let ids = [HOTKEY_ID, GIF_ID, REC_ID, CLIP_ID, READ_ID, 6];
     unsafe {
         // Tous libérés d'abord : deux raccourcis peuvent avoir été échangés.
         for id in ids {
@@ -771,6 +772,13 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             WM_HOTKEY if wp.0 as i32 == GIF_ID => film(),
             WM_HOTKEY if wp.0 as i32 == REC_ID => record(),
             WM_HOTKEY if wp.0 as i32 == CLIP_ID => clip(),
+            WM_CLIPBOARDUPDATE => {
+                with(|c| crate::history::capture(&c.cfg));
+            }
+            WM_TIMER if wp.0 == crate::history::CLEAN => {
+                with(|c| crate::history::expire(c.cfg.retention));
+            }
+            WM_HOTKEY if wp.0 == 6 => open("history"),
             WM_HOTKEY if wp.0 as i32 == READ_ID => crate::ocr::run(),
             CORE_VIDEO => match wp.0 {
                 0 => record(),
@@ -798,6 +806,7 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             CORE_RELOAD => {
                 with(|c| {
                     c.cfg = Config::load();
+                    crate::history::expire(c.cfg.retention);
                     c.video.fails = 0;
                 });
                 video_sync();
@@ -824,6 +833,7 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                     c.paused = wp.0 == 1;
                     if !c.paused {
                         c.cfg = Config::load();
+                    crate::history::expire(c.cfg.retention);
                     }
                 });
                 let bits = sync().iter().enumerate().fold(KEYS, |n, (i, ok)| n | (!ok as usize) << i);

@@ -28,6 +28,10 @@ pub struct Config {
     pub gif_key: Hotkey,
     /// Lecture de texte à l'écran (OCR).
     pub read_key: Hotkey,
+    pub history_key: Hotkey,
+    pub monitor: bool,
+    pub private_filter: bool,
+    pub retention: u32,
     /// Visualiseur de frappe pendant l'enregistrement : 0 = éteint, sinon numéro de disposition + 1.
     pub keyviz: u8,
     /// Coin de l'affichage : 0 haut-gauche, 1 haut-droite, 2 bas-gauche, 3 bas-droite.
@@ -311,6 +315,10 @@ impl Default for Config {
             notify: Notify::All,
             gif_key: Hotkey { mods: 2, vk: 0x77 },
             read_key: Hotkey { mods: 0, vk: 0x78 },
+            history_key: Hotkey { mods: 3, vk: 0x56 },
+            monitor: false,
+            private_filter: true,
+            retention: 0,
             keyviz: 0,
             keyviz_corner: 3,
             keyviz_mouse: true,
@@ -376,6 +384,17 @@ impl Config {
                         }
                     }
                 }
+                "monitor" => c.monitor = b,
+                "private_filter" => c.private_filter = b,
+                "retention" => c.retention = v.parse().ok().filter(|n| matches!(n, 1 | 7 | 30)).unwrap_or(0),
+                "history_key" => {
+                    if let Some((Ok(mods), Ok(vk))) = v.split_once(',').map(|(m,k)| (m.parse(),k.parse())) {
+                        let h = Hotkey { mods, vk };
+                        if h.usable() && !(mods == 8 && vk == 0x56) {
+                            c.history_key = h;
+                        }
+                    }
+                }
                 "read_key" => {
                     if let Some((Ok(mods), Ok(vk))) = v.split_once(',').map(|(m, k)| (m.parse(), k.parse())) {
                         let h = Hotkey { mods, vk };
@@ -436,13 +455,14 @@ impl Config {
             self.format.ext(), self.quality, self.notify as u8, self.host,
             self.gif_key.mods, self.gif_key.vk, self.read_key.mods, self.read_key.vk, self.keyviz, self.keyviz_corner, self.keyviz_mouse as u8, self.film_sound, b(self.film_card), self.film_screen, self.gif_fps, self.gif_max,
             self.theme, self.accent, self.custom, self.corners, b(self.anims), b(self.welcomed), self.notes_seen, b(self.cloud_auto), b(self.cloud_auto_od), b(self.cloud_auto_db), b(self.cloud_link_clip)
-        ) + &self.video.write()
+        ) + &self.video.write() + &format!("history_key={},{}\nmonitor={}\nprivate_filter={}\nretention={}\n",
+            self.history_key.mods, self.history_key.vk, b(self.monitor), b(self.private_filter), self.retention)
     }
 
     /// Raccourcis demandés à Windows : capture, GIF, vidéo, clip. Les deux derniers n'existent qu'avec la vidéo.
-    pub fn keys(&self) -> [Option<Hotkey>; 5] {
+    pub fn keys(&self) -> [Option<Hotkey>; 6] {
         let v = |k: Hotkey| self.video.on.then_some(k);
-        [Some(self.hotkey), Some(self.gif_key), v(self.video.rec_key), v(self.video.clip_key), Some(self.read_key)]
+        [Some(self.hotkey), Some(self.gif_key), v(self.video.rec_key), v(self.video.clip_key), Some(self.read_key), Some(self.history_key)]
     }
 
     pub fn key_mut(&mut self, i: usize) -> &mut Hotkey {
@@ -451,7 +471,8 @@ impl Config {
             1 => &mut self.gif_key,
             2 => &mut self.video.rec_key,
             3 => &mut self.video.clip_key,
-            _ => &mut self.read_key,
+            4 => &mut self.read_key,
+            _ => &mut self.history_key,
         }
     }
 

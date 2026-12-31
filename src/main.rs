@@ -25,6 +25,7 @@ mod drive;
 mod onedrive;
 mod dropbox;
 mod host;
+mod history;
 mod imaging;
 mod library;
 mod look;
@@ -530,6 +531,7 @@ fn order(s: &str) {
             with(|a| a.set_view(app::View::All));
             show(Some(Page::Gallery));
         }
+        "history" => show(Some(Page::History)),
         "settings" => show(Some(Page::Settings)),
         "stats" => show(Some(Page::Stats)),
         "videos" => {
@@ -676,11 +678,11 @@ fn after() {
     // Le raccourci est suspendu pendant qu'on en choisit un autre, puis le gardien relit les réglages.
     let said = link::ask_core(link::CORE_PAUSE, want.is_none() as usize);
     // Sans réponse, le gardien est occupé : on ne l'accuse pas d'un raccourci déjà pris.
-    let bad = if said & link::KEYS != 0 && want.is_some() { said & 31 } else { 0 };
+    let bad = if said & link::KEYS != 0 && want.is_some() { said & 63 } else { 0 };
     let ok = bad & 1 == 0;
     let first = with(|a| {
         a.registered = want;
-        a.key_ok = [0, 1, 2, 3, 4].map(|i| bad >> i & 1 == 0);
+        a.key_ok = [0, 1, 2, 3, 4, 5].map(|i| bad >> i & 1 == 0);
         !std::mem::replace(&mut a.asked, true)
     });
     if !ok && want.is_some() && first == Some(false) {
@@ -2233,9 +2235,12 @@ fn record_key(vk: u32) {
     } else if k.usable() && !(vk == 0x73 && k.mods == 1) {
         let same = with(|a| {
             let me = a.rec_key;
+            if me == 5 && k.mods == 8 && k.vk == 0x56 {
+                return true;
+            }
             // Aussi les raccourcis de la vidéo quand elle est coupée : elle peut être remise plus tard.
             let v = &a.cfg.video;
-            if [a.cfg.hotkey, a.cfg.gif_key, v.rec_key, v.clip_key, a.cfg.read_key].iter().enumerate().any(|(i, o)| i != me && *o == k) {
+            if [a.cfg.hotkey, a.cfg.gif_key, v.rec_key, v.clip_key, a.cfg.read_key, a.cfg.history_key].iter().enumerate().any(|(i, o)| i != me && *o == k) {
                 return true;
             }
             *a.cfg.key_mut(me) = k;
@@ -2638,6 +2643,14 @@ extern "system" fn main_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
                 } else {
                     quit();
                 }
+                return LRESULT(0);
+            }
+            history::CHANGED | history::READY => {
+                with(|a| {
+                    a.history.dirty |= m == history::CHANGED;
+                    a.touch();
+                });
+                repaint(false);
                 return LRESULT(0);
             }
             WM_DESTROY => {

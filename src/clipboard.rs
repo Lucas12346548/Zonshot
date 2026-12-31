@@ -10,7 +10,7 @@ const CF_DIBV5: u32 = 17;
 const CF_UNICODETEXT: u32 = 13;
 const CF_HDROP: u32 = 15;
 
-struct Clip;
+pub struct Clip;
 impl Clip {
     /// Une autre application peut tenir le presse-papiers un court instant : on réessaie brièvement.
     fn open(hwnd: HWND) -> Option<Clip> {
@@ -49,7 +49,23 @@ unsafe fn put(fmt: u32, len: usize, fill: impl FnOnce(&mut [u8])) -> bool {
 }
 
 pub fn set_text(hwnd: HWND, s: &str) -> bool {
+    write_text(hwnd, s, false)
+}
+
+pub fn restore_text(hwnd: HWND, s: &str) -> bool {
+    write_text(hwnd, s, true)
+}
+
+unsafe fn private_copy() -> bool {
+    [w!("ZonshotHistoryCopy"), w!("CanIncludeInClipboardHistory"), w!("CanUploadToCloudClipboard")].iter().all(|name| {
+        let fmt = RegisterClipboardFormatW(*name);
+        fmt != 0 && put(fmt, 4, |d| d.fill(0))
+    })
+}
+
+fn write_text(hwnd: HWND, s: &str, private: bool) -> bool {
     let Some(_c) = Clip::open(hwnd) else { return false };
+    if private && !unsafe { private_copy() } { return false }
     let v = crate::sys::wide(s);
     unsafe {
         put(CF_UNICODETEXT, v.len() * 2, |d| {
@@ -83,7 +99,16 @@ pub fn get_text(hwnd: HWND) -> Option<String> {
 /// Avec un bitmap simple en premier, Discord collait l'image deux fois, dont une en « image.bmp ».
 /// Windows fabrique tout seul les anciens formats pour Paint et les autres.
 pub fn set_image(hwnd: HWND, p: &Pixels, png: &[u8]) -> bool {
+    write_image(hwnd, p, png, false)
+}
+
+pub fn restore_image(hwnd: HWND, p: &Pixels, png: &[u8]) -> bool {
+    write_image(hwnd, p, png, true)
+}
+
+fn write_image(hwnd: HWND, p: &Pixels, png: &[u8], private: bool) -> bool {
     let Some(_c) = Clip::open(hwnd) else { return false };
+    if private && !unsafe { private_copy() } { return false }
     unsafe {
         let f = RegisterClipboardFormatW(w!("PNG"));
         let ok = f != 0 && put(f, png.len(), |d| d.copy_from_slice(png));

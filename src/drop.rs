@@ -220,7 +220,7 @@ pub fn pasted() -> Vec<PathBuf> {
 }
 
 /// Un bitmap du presse-papiers est un fichier BMP sans ses 14 premiers octets.
-fn bmp_file(d: &[u8]) -> Option<Vec<u8>> {
+pub fn bmp_file(d: &[u8]) -> Option<Vec<u8>> {
     let n = |i: usize| d.get(i..i + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()));
     let head = n(0).filter(|h| (40..=124).contains(h))?;
     let bits = d.get(14..16).map(|b| u16::from_le_bytes([b[0], b[1]]))?;
