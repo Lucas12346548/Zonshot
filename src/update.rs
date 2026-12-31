@@ -27,7 +27,7 @@ fn test_server() -> Option<(u16, String)> {
 
 /// Le programme de test ne contacte jamais GitHub.
 pub fn enabled() -> bool {
-    !cfg!(feature = "e2e") || test_server().is_some()
+    !crate::sys::packaged() && (!cfg!(feature = "e2e") || test_server().is_some())
 }
 
 // ------------------------------------------------------------------ versions

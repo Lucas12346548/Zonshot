@@ -1,0 +1,47 @@
+name: Build MSIX
+
+on:
+  push:
+    branches: [main]
+    paths: ['src/**', 'assets/**', 'installateur/**', 'packaging/msix/**', 'Cargo.toml', 'Cargo.lock', 'build.rs', '.github/workflows/build-msix.yml']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 40
+    env:
+      ZONSHOT_MSIX_NAME: ${{ vars.ZONSHOT_MSIX_NAME }}
+      ZONSHOT_MSIX_PUBLISHER: ${{ vars.ZONSHOT_MSIX_PUBLISHER }}
+      ZONSHOT_MSIX_DISPLAY_NAME: ${{ vars.ZONSHOT_MSIX_DISPLAY_NAME }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Installer Rust
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal --target x86_64-pc-windows-msvc --no-self-update
+          rustup default 1.97.0
+      - name: Compiler et vérifier les distributions
+        shell: pwsh
+        run: ./packaging/msix/build.ps1
+      - name: Installateur
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZonShot-Setup
+          path: dist/ZonShot-Setup.exe
+          if-no-files-found: error
+      - name: Portable
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZonShot-Portable
+          path: dist/ZonShot-Portable.zip
+          if-no-files-found: error
+      - name: MSIX non signé
+        uses: actions/upload-artifact@v4
+        with:
+          name: ZonShot-MSIX-non-signe
+          path: dist/ZonShot.msix
+          if-no-files-found: error

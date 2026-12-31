@@ -86,6 +86,25 @@ pub fn decode_file(path: &std::path::Path, max: Option<(u32, u32)>, premul: bool
     }
 }
 
+pub fn decode_mem_fit(data: &[u8], bounds: (u32,u32)) -> Result<Pixels> {
+    unsafe {
+        let f = factory()?;
+        let s = f.CreateStream()?;
+        s.InitializeFromMemory(data)?;
+        let dec = f.CreateDecoderFromStream(&s, std::ptr::null(), WICDecodeMetadataCacheOnDemand)?;
+        let src: IWICBitmapSource = dec.GetFrame(0)?.cast()?;
+        let (mut w,mut h)=(0,0);
+        src.GetSize(&mut w,&mut h)?;
+        if w==0 || h==0 {return Err(windows::Win32::Foundation::E_INVALIDARG.into())}
+        let scale=(bounds.0 as f64/w as f64).min(bounds.1 as f64/h as f64).min(1.0);
+        let nw=(w as f64*scale).round().max(1.0) as u32;
+        let nh=(h as f64*scale).round().max(1.0) as u32;
+        let scaler=f.CreateBitmapScaler()?;
+        scaler.Initialize(&src,nw,nh,WICBitmapInterpolationModeFant)?;
+        finish(&f,scaler.cast()?,None,true)
+    }
+}
+
 pub fn decode_mem(data: &[u8], max: Option<(u32, u32)>) -> Result<Pixels> {
     unsafe {
         let f = factory()?;

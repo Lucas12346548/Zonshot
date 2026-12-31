@@ -631,6 +631,8 @@ impl App {
         if self.page != p {
             self.page_dir = if p.rank() >= self.page.rank() { 1.0 } else { -1.0 };
             self.page = p;
+            if p != Page::History {self.history.release_cache();}
+            if p != Page::Remover {self.remover.release_graphics();}
             self.page_t0 = Instant::now();
             self.recording = false;
             self.ui.focus = 0;
@@ -702,6 +704,8 @@ impl App {
         self.thumbs = HashMap::new();
         self.decoder = None;
         self.gfx = None;
+        self.remover.release_graphics();
+        self.history.release_cache();
         self.stats = None;
         self.ui = Ui::default();
         self.set_still();
@@ -760,6 +764,8 @@ impl App {
             s.drop_player();
         }
         self.gfx = None;
+        self.remover.release_graphics();
+        self.history.release_cache();
     }
 
     pub fn thumb_ready(&mut self, path: PathBuf, px: Option<Pixels>) {
@@ -2212,6 +2218,10 @@ impl App {
             ];
             for (i, (k, t, d)) in rows.iter().enumerate() {
                 let y = g + i as f32 * RH;
+                if i == 0 && sys::packaged() {
+                    row(p,y,t,"Géré dans les paramètres de démarrage de Windows.",44.0,soft());
+                    continue;
+                }
                 row(p, y, t, d, 44.0, soft());
                 let v = [self.cfg.autostart, self.cfg.start_min, self.cfg.close_tray][i];
                 if ui.toggle(p, id(k), rx - 44.0, y + 21.0, v) {
@@ -2311,6 +2321,10 @@ impl App {
 
             // Windows
             let g = open(p, 8);
+            if sys::packaged() {
+                row(p,g,"Menu clic droit","Disponible dans la version classique.",44.0,soft());
+                return;
+            }
             let on_menu = crate::shellmenu::installed();
             row(p, g, "Menu clic droit", "Ajoute Zonshot au clic droit de Windows pour convertir image, audio et vidéo. Sous Afficher plus d'options sur Windows 11.", 44.0, soft());
             if ui.toggle(p, id("t-menu"), rx - 44.0, g + 21.0, on_menu) {

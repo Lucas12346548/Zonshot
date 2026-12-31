@@ -223,10 +223,10 @@ fn main() {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         let has = |a: &str| std::env::args().any(|x| x == a);
         // Recherche et téléchargement d'une mise à jour, sans fenêtre.
-        if has("--maj-verifier") {
+        if has("--maj-verifier") && update::enabled() {
             std::process::exit(update::run_check());
         }
-        if has("--maj-installer") {
+        if has("--maj-installer") && update::enabled() {
             std::process::exit(update::run_install());
         }
         if has("--moteur-installer") {

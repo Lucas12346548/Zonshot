@@ -51,6 +51,66 @@ fn lan() -> Option<Ipv4Addr> {
     let ip = *addr.ip();
     (ip.is_private() || ip.is_link_local()).then_some(ip)
 }
+fn mime(name: &str) -> &'static str {
+    match name
+        .rsplit('.')
+        .next()
+        .unwrap_or("")
+        .to_ascii_lowercase()
+        .as_str()
+    {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        "bmp" => "image/bmp",
+        "mp4" | "m4v" => "video/mp4",
+        "mov" => "video/quicktime",
+        "webm" => "video/webm",
+        _ => "application/octet-stream",
+    }
+}
+
+fn page(name: &str, size: u64) -> String {
+    let escaped = name
+        .replace('&', "&amp;")
+        .replace('<', "&lt;")
+        .replace('>', "&gt;")
+        .replace('"', "&quot;");
+    let preview = if mime(name).starts_with("image/") {
+        r#"<img src="./preview" alt="Aperçu">"#
+    } else if mime(name).starts_with("video/") {
+        r#"<video controls playsinline preload="metadata" src="./preview"></video>"#
+    } else {
+        "Vidéo"
+    };
+    include_str!("../assets/share.html")
+        .replace("PREVIEW_SLOT", preview)
+        .replace("SIZE_SLOT", &sys::pretty_size(size))
+        .replace("NAME_SLOT", &escaped)
+}
+
+fn range(header: Option<&str>, size: u64) -> Option<(u64, u64)> {
+    let Some(value) = header else {
+        return Some((0, size));
+    };
+    if size == 0 {
+        return None;
+    }
+    let (a, b) = value.strip_prefix("bytes=")?.split_once('-')?;
+    if a.is_empty() {
+        let n = b.parse::<u64>().ok()?.min(size);
+        return (n > 0).then_some((size - n, size));
+    }
+    let start = a.parse::<u64>().ok()?;
+    let end = if b.is_empty() {
+        size
+    } else {
+        b.parse::<u64>().ok()?.saturating_add(1).min(size)
+    };
+    (start < end).then_some((start, end))
+}
+
 fn serve(
     mut stream: TcpStream,
     file: &mut File,
@@ -61,7 +121,7 @@ fn serve(
     expiry: Instant,
 ) -> std::io::Result<bool> {
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
-    stream.set_write_timeout(Some(Duration::from_secs(2)))?;
+    stream.set_write_timeout(Some(Duration::from_secs(12)))?;
     let mut request = [0; 8192];
     let mut used = 0;
     while used < request.len() {
@@ -74,12 +134,17 @@ fn serve(
             break;
         }
     }
-    let line = request[..used]
-        .split(|c| *c == b'\r')
-        .next()
-        .unwrap_or_default();
-    if line != format!("GET /{token} HTTP/1.1").as_bytes()
-        && line != format!("GET /{token} HTTP/1.0").as_bytes()
+    let request = String::from_utf8_lossy(&request[..used]);
+    let mut lines = request.lines();
+    let mut parts = lines.next().unwrap_or_default().split_whitespace();
+    let method = parts.next().unwrap_or_default();
+    let path = parts.next().unwrap_or_default();
+    let route = path
+        .strip_prefix('/')
+        .and_then(|s| s.strip_prefix(token))
+        .unwrap_or("-");
+    if !matches!(method, "GET" | "HEAD")
+        || !matches!(route, "" | "/" | "/logo" | "/preview" | "/download")
     {
         stream.write_all(
             b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -89,32 +154,80 @@ fn serve(
     if state.stop.load(Ordering::Acquire) || Instant::now() >= expiry {
         return Ok(false);
     }
-    state.opened.store(true, Ordering::Release);
-    state.bytes.store(0, Ordering::Release);
-    worker::post(Msg::ShareUpdate);
+    let head = method == "HEAD";
+    if route == "" {
+        write!(stream,"HTTP/1.1 302 Found\r\nLocation: /{token}/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
+        return Ok(false);
+    }
+    if route == "/" || route == "/logo" {
+        let html = page(name, size);
+        let (body, kind): (&[u8], &str) = if route == "/" {
+            state.opened.store(true, Ordering::Release);
+            worker::post(Msg::ShareUpdate);
+            (html.as_bytes(), "text/html; charset=utf-8")
+        } else {
+            (include_bytes!("../assets/logo.png"), "image/png")
+        };
+        write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nReferrer-Policy: no-referrer\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",body.len())?;
+        if !head {
+            stream.write_all(body)?;
+        }
+        return Ok(false);
+    }
+    let header = lines
+        .filter_map(|s| s.split_once(':'))
+        .find(|(k, _)| k.eq_ignore_ascii_case("range"))
+        .map(|(_, v)| v.trim());
+    let Some((start, end)) = range(header, size) else {
+        write!(stream,"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{size}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
+        return Ok(false);
+    };
+    let download = route == "/download";
+    let disposition = if download { "attachment" } else { "inline" };
+    let kind = mime(name);
     let name = cloud::esc(name);
-    write!(stream,"HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Disposition: attachment; filename*=UTF-8''{name}\r\nContent-Length: {size}\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n")?;
-    use std::io::Seek;
-    file.rewind()?;
+    if header.is_some() {
+        write!(
+            stream,
+            "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{}/{size}\r\n",
+            end - 1
+        )?;
+    } else {
+        stream.write_all(b"HTTP/1.1 200 OK\r\n")?
+    }
+    write!(stream,"Content-Type: {kind}\r\nContent-Disposition: {disposition}; filename*=UTF-8''{name}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",end-start)?;
+    if head {
+        return Ok(false);
+    }
+    use std::io::{Seek, SeekFrom};
+    file.seek(SeekFrom::Start(start))?;
     let mut buf = vec![0; 65536];
-    let mut sent = 0;
+    let mut sent = start;
     let mut last = Instant::now();
-    while sent < size {
+    if download {
+        state.opened.store(true, Ordering::Release);
+        state.bytes.store(start, Ordering::Release);
+        worker::post(Msg::ShareUpdate);
+    }
+    while sent < end {
         if state.stop.load(Ordering::Acquire) || Instant::now() >= expiry {
             return Ok(false);
         }
-        let n = (size - sent).min(buf.len() as u64) as usize;
+        let n = (end - sent).min(buf.len() as u64) as usize;
         file.read_exact(&mut buf[..n])?;
         stream.write_all(&buf[..n])?;
         sent += n as u64;
-        state.bytes.store(sent, Ordering::Release);
-        if last.elapsed() >= Duration::from_millis(100) {
-            worker::post(Msg::ShareUpdate);
-            last = Instant::now();
+        if download {
+            state.bytes.store(sent, Ordering::Release);
+            if last.elapsed() >= Duration::from_millis(100) {
+                worker::post(Msg::ShareUpdate);
+                last = Instant::now();
+            }
         }
     }
-    Ok(true)
+    Ok(download && end == size)
 }
+
 fn start(path: PathBuf, ip: Ipv4Addr) -> Option<Share> {
     let mut file = File::open(&path).ok()?;
     let meta = file.metadata().ok()?;
@@ -130,19 +243,20 @@ fn start(path: PathBuf, ip: Ipv4Addr) -> Option<Share> {
         return None;
     }
     let token = cloud::b64url(&random);
-    let url = format!("http://{}/{token}", listener.local_addr().ok()?);
+    let url = format!("http://{}/{token}/", listener.local_addr().ok()?);
     let code = qrcode::QrCode::new(url.as_bytes()).ok()?;
     let status = Arc::new(Status::default());
     let state = status.clone();
     let label = name.clone();
     worker::spawn(move || {
-        let expiry = Instant::now() + Duration::from_secs(300);
+        let mut expiry = Instant::now() + Duration::from_secs(300);
         while !state.stop.load(Ordering::Acquire) && Instant::now() < expiry {
             match listener.accept() {
                 Ok((s, _)) => match serve(s, &mut file, size, &token, &label, &state, expiry) {
                     Ok(true) => {
                         state.done.store(true, Ordering::Release);
-                        break;
+                        expiry = expiry.min(Instant::now() + Duration::from_secs(12));
+                        worker::post(Msg::ShareUpdate);
                     }
                     Ok(false) => (),
                     Err(_) => {
@@ -303,7 +417,7 @@ impl Panel {
         let done = state.done.load(Ordering::Acquire);
         let expired = state.error.load(Ordering::Acquire);
         let msg = if done {
-            "Téléchargement terminé".into()
+            "Fichier envoyé · vérifiez le téléphone".into()
         } else if expired {
             "Partage expiré".into()
         } else if state.opened.load(Ordering::Acquire) {
@@ -376,10 +490,18 @@ mod tests {
         let b = start(files[1].clone(), Ipv4Addr::LOCALHOST).unwrap();
         assert_ne!(a.url, b.url);
         assert!(request(&format!("{}bad", a.url)).starts_with(b"HTTP/1.1 404"));
-        assert!(request(&b.url).ends_with(b"video"));
-        assert!(request(&a.url).ends_with(b"image"));
+        assert!(request(&b.url).windows(7).any(|w| w == b"Zonshot"));
+        assert!(request(&format!("{}preview", a.url)).ends_with(b"image"));
+        assert!(!a.status.done.load(Ordering::Acquire));
+        assert!(request(&format!("{}download", b.url)).ends_with(b"video"));
+        assert!(request(&format!("{}download", a.url)).ends_with(b"image"));
+        assert_eq!(range(Some("bytes=1-3"), 5), Some((1, 4)));
+        assert_eq!(range(Some("bytes=-2"), 5), Some((3, 5)));
+        assert_eq!(range(Some("bytes=5-"), 5), None);
         assert_eq!(a.status.bytes.load(Ordering::Acquire), 5);
         assert_eq!(b.status.bytes.load(Ordering::Acquire), 5);
+        drop(a);
+        drop(b);
         let c = start(files[0].clone(), Ipv4Addr::LOCALHOST).unwrap();
         let addr = c.url.split('/').nth(2).unwrap().to_string();
         drop(c);

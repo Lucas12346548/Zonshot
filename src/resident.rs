@@ -101,7 +101,7 @@ pub unsafe fn run(auto: bool) -> windows::core::Result<()> {
     let cfg = Config::load();
     cfg.save();
     // Réécrit à chaque lancement : le chemin reste juste même si le fichier .exe a été déplacé.
-    sys::set_autostart(cfg.autostart);
+    if !sys::packaged() { sys::set_autostart(cfg.autostart); }
     let hidden = auto && cfg.start_min;
     CORE.with(|c| {
         *c.borrow_mut() = Some(Core {

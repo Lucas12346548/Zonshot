@@ -49,7 +49,8 @@ fn tell(hwnd: isize, msg: u32) {
 }
 
 pub fn start(h: HWND) {
-    let (tx, rx) = mpsc::sync_channel(8);
+    let (tx, rx) = mpsc::sync_channel(32);
+    let (writer, pending) = mpsc::sync_channel(12);
     let _ = QUEUE.set(tx);
     unsafe {
         let _ = AddClipboardFormatListener(h);
@@ -61,11 +62,28 @@ pub fn start(h: HWND) {
             let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
         }
         for job in rx {
-            let changed = match job {
+            let item = match job {
                 Job::Read(seq, filter, days) => {
-                    read(seq, filter).is_some_and(|data| save(&data, days))
+                    let Some(raw) = snapshot(seq) else { continue };
+                    (Some((raw, filter)), days)
                 }
-                Job::Expire(days) => prune(days, LIMIT),
+                Job::Expire(days) => (None, days),
+            };
+            if writer.send(item).is_err() {
+                break;
+            }
+        }
+        unsafe { CoUninitialize() }
+    });
+    std::thread::spawn(move || {
+        sys::background_thread();
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        for (item, days) in pending {
+            let changed = match item {
+                Some((raw, filter)) => encode(raw, filter).is_some_and(|data| save(&data, days)),
+                None => prune(days, LIMIT),
             };
             if changed {
                 if let Some(ui) = unsafe { FindWindowW(crate::link::UI_CLASS, None).ok() } {
@@ -154,21 +172,27 @@ fn sensitive(s: &str) -> bool {
         })
 }
 
-fn read(seq: u32, filter: bool) -> Option<Vec<u8>> {
+enum Raw {
+    Image(Vec<u8>),
+    Text(Vec<u8>),
+    File(PathBuf),
+}
+
+fn snapshot(seq: u32) -> Option<Raw> {
     unsafe {
-        for attempt in 0..5 {
+        for attempt in 0..12 {
             if GetClipboardSequenceNumber() != seq {
                 return None;
             }
             if OpenClipboard(None).is_ok() {
                 break;
             }
-            if attempt == 4 {
+            if attempt == 11 {
                 return None;
             }
             std::thread::sleep(std::time::Duration::from_millis(15));
         }
-        let guard = crate::clipboard::Clip;
+        let _guard = crate::clipboard::Clip;
         if GetClipboardSequenceNumber() != seq
             || IsClipboardFormatAvailable(RegisterClipboardFormatW(w!("ZonshotHistoryCopy")))
                 .is_ok()
@@ -198,7 +222,21 @@ fn read(seq: u32, filter: bool) -> Option<Vec<u8>> {
             }
         }
         if IsClipboardFormatAvailable(15).is_ok() {
-            return None;
+            let files = crate::drop::dropped(windows::Win32::UI::Shell::HDROP(
+                GetClipboardData(15).ok()?.0,
+            ));
+            let path = files.first()?;
+            if files.len() != 1 || !path.is_absolute() || path.to_string_lossy().starts_with("\\\\")
+            {
+                return None;
+            }
+            if !matches!(
+                path.extension()?.to_str()?.to_ascii_lowercase().as_str(),
+                "png" | "jpg" | "jpeg" | "bmp" | "webp"
+            ) {
+                return None;
+            }
+            return Some(Raw::File(path.clone()));
         }
         let png = RegisterClipboardFormatW(w!("PNG"));
         let image = bytes(png, MAX).or_else(|| {
@@ -207,28 +245,65 @@ fn read(seq: u32, filter: bool) -> Option<Vec<u8>> {
                 .and_then(|b| crate::drop::bmp_file(&b))
         });
         if let Some(raw) = image {
-            drop(guard);
-            let pixels = imaging::decode_mem(&raw, None).ok()?;
+            return Some(Raw::Image(raw));
+        }
+        bytes(13, 4 * 1024 * 1024).map(Raw::Text)
+    }
+}
+
+fn encode(raw: Raw, filter: bool) -> Option<Vec<u8>> {
+    let raw = match raw {
+        Raw::Image(bytes) => {
+            let mut data = vec![1];
+            if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
+                imaging::decode_mem_fit(&bytes, (88, 48)).ok()?;
+                data.extend(bytes);
+            } else {
+                let pixels = imaging::decode_mem(&bytes, None).ok()?;
+                data.extend(imaging::encode_png(&pixels).ok()?);
+            }
+            return Some(data);
+        }
+        Raw::File(path) => {
+            let root = path
+                .components()
+                .next()?
+                .as_os_str()
+                .to_string_lossy()
+                .to_string()
+                + "\\";
+            let root = sys::wide(&root);
+            if unsafe {
+                windows::Win32::Storage::FileSystem::GetDriveTypeW(windows::core::PCWSTR(
+                    root.as_ptr(),
+                ))
+            } != 3
+            {
+                return None;
+            }
+            if fs::metadata(&path).ok()?.len() > MAX as u64 {
+                return None;
+            }
+            let pixels = imaging::decode_file(&path, None, true).ok()?;
             let mut data = vec![1];
             data.extend(imaging::encode_png(&pixels).ok()?);
             return Some(data);
         }
-        let raw = bytes(13, 4 * 1024 * 1024)?;
-        drop(guard);
-        let text = String::from_utf16(
-            &raw.chunks_exact(2)
-                .map(|b| u16::from_le_bytes([b[0], b[1]]))
-                .take_while(|c| *c != 0)
-                .collect::<Vec<_>>(),
-        )
-        .ok()?;
-        if text.trim().is_empty() || filter && sensitive(&text) {
-            return None;
-        }
-        let mut data = vec![0];
-        data.extend(text.as_bytes());
-        Some(data)
+        Raw::Text(raw) => raw,
+    };
+    let text = String::from_utf16(
+        &raw.chunks_exact(2)
+            .map(|b| u16::from_le_bytes([b[0], b[1]]))
+            .take_while(|c| *c != 0)
+            .collect::<Vec<_>>(),
+    )
+    .ok()?;
+    if text.trim().is_empty() || filter && sensitive(&text) {
+        return None;
     }
+    let mut data = vec![0];
+    data.extend(text.as_bytes());
+    Some(data)
 }
 
 #[derive(Clone)]
@@ -333,13 +408,13 @@ fn preview(entry: Entry) -> Option<Row> {
         (0, bytes) => (std::str::from_utf8(bytes).ok()?.to_owned(), None),
         (1, bytes) => (
             "Image".into(),
-            Some(imaging::decode_mem(bytes, Some((88, 52))).ok()?),
+            Some(imaging::decode_mem_fit(bytes, (88, 48)).ok()?),
         ),
         _ => return None,
     };
     let search = crate::library::fold(&format!(
         "{} {}",
-        text,
+        text.chars().take(16384).collect::<String>(),
         sys::pretty_date((entry.stamp / 1000000) as i64)
     ));
     let text = text
@@ -366,6 +441,11 @@ pub struct Panel {
 }
 
 impl Panel {
+    pub fn release_cache(&mut self) {
+        self.rows = Vec::new();
+        self.pending = None;
+        self.dirty = true;
+    }
     fn refresh(&mut self, hwnd: HWND) {
         if let Some(rx) = &self.pending {
             match rx.try_recv() {
@@ -584,15 +664,21 @@ impl App {
                 let mut left = x + 14.0;
                 if let Some(px) = &row.thumb {
                     if let Ok(bitmap) = p.bitmap(px) {
-                        let preview = r(left, b.y + 8.0, px.w as f32, px.h as f32);
-                        p.image(&bitmap, preview, preview, 6.0, 1.0);
+                        let box_ = r(left, b.y + 10.0, 88.0, 48.0);
+                        let preview = r(
+                            box_.mid().0 - px.w as f32 / 2.0,
+                            box_.mid().1 - px.h as f32 / 2.0,
+                            px.w as f32,
+                            px.h as f32,
+                        );
+                        p.image(&bitmap, preview, box_, 6.0, 1.0);
                     }
                     left += 96.0;
                 }
-                let end = b.right() - 204.0;
+                let end = b.right() - 212.0;
                 p.text(
                     &row.text,
-                    r(left, b.y + 6.0, end - left, 30.0),
+                    r(left, b.y + 6.0, end - left - 8.0, 30.0),
                     15.0,
                     500,
                     Al::L,
@@ -671,6 +757,25 @@ static TEST_DIR: OnceLock<PathBuf> = OnceLock::new();
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn image_fits_card() {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        for (w, h) in [(640, 480), (200, 1400), (1920, 120), (32, 16)] {
+            let px = imaging::Pixels {
+                w,
+                h,
+                px: vec![255; (w * h * 4) as usize],
+            };
+            let png = imaging::encode_png(&px).unwrap();
+            let thumb = imaging::decode_mem_fit(&png, (88, 48)).unwrap();
+            assert!(thumb.w <= 88 && thumb.h <= 48);
+            assert!(thumb.w <= w && thumb.h <= h);
+            assert_eq!(encode(Raw::Image(png.clone()), true).unwrap()[1..], png);
+        }
+    }
 
     #[test]
     fn history_storage() {

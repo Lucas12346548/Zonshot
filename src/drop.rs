@@ -133,7 +133,7 @@ pub fn files(d: &IDataObject) -> Vec<PathBuf> {
     virtuals(d)
 }
 
-fn dropped(h: HDROP) -> Vec<PathBuf> {
+pub(crate) fn dropped(h: HDROP) -> Vec<PathBuf> {
     unsafe {
         let n = DragQueryFileW(h, u32::MAX, None);
         (0..n.min(MAX_FILES as u32 + 1))

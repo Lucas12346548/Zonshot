@@ -410,6 +410,7 @@ fn correct(mask: &mut [u8], w: usize, h: usize, strokes: &[Stroke]) {
 
 #[derive(Default)]
 pub struct Panel {
+    bitmaps: [Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap>; 2],
     tool: usize,
     strokes: Vec<Stroke>,
     center: Option<(f32, f32)>,
@@ -422,6 +423,10 @@ pub struct Panel {
     zoom: u32,
 }
 impl Panel {
+    pub fn release_graphics(&mut self) {
+        self.bitmaps = Default::default();
+        self.preview = None;
+    }
     pub fn start(&mut self, path: PathBuf) {
         if self.busy {
             return;
@@ -429,6 +434,7 @@ impl Panel {
         self.busy = true;
         self.status = "Préparation de l’image…".into();
         self.result = None;
+        self.bitmaps = Default::default();
         self.preview = None;
         self.zoom = 1;
         self.center = None;
@@ -490,12 +496,12 @@ impl Panel {
         let Some(image) = &self.result else { return };
         let footer = area.bottom() - 68.0;
         let width = (w - 14.0) * 0.5;
-        let height = (footer - 194.0).max(40.0);
+        let height = (footer - 224.0).max(1.0);
         let mut changed = false;
         if let Some(i) = ui.segment(
             p,
             id("mask-tools"),
-            r(right - 314.0, footer - 38.0, 314.0, 32.0),
+            r(right - 314.0, footer - 42.0, 314.0, 36.0),
             &["Zoom", "Effacer", "Restaurer"],
             self.tool,
         ) {
@@ -504,7 +510,7 @@ impl Panel {
         if ui.button(
             p,
             id("mask-reset"),
-            r(right - 426.0, footer - 38.0, 102.0, 32.0),
+            r(right - 438.0, footer - 42.0, 114.0, 36.0),
             None,
             "Réinitialiser",
             Btn::Plain,
@@ -529,7 +535,7 @@ impl Panel {
         if ui.button(
             p,
             id("mask-color"),
-            r(x + 240.0, footer, 106.0, 34.0),
+            r(x + 240.0, footer, 106.0, 40.0),
             None,
             "Fond",
             Btn::Plain,
@@ -544,7 +550,7 @@ impl Panel {
         if ui.button(
             p,
             id("mask-save"),
-            r(right - 184.0, footer, 184.0, 38.0),
+            r(right - 204.0, footer, 204.0, 42.0),
             Some(Ic::Down),
             "Télécharger en PNG",
             Btn::Main,
@@ -579,7 +585,7 @@ impl Panel {
                 });
             }
         }
-        if changed || self.preview.is_none() {
+        if self.preview.is_none() {
             let mut mask = image.mask.clone();
             correct(
                 &mut mask,
@@ -603,6 +609,7 @@ impl Panel {
                 fg(),
             );
             let frame = r(b.x, b.y + 20.0, b.w, b.h);
+            debug_assert!(frame.bottom() <= footer - 38.0);
             p.fill(frame, 10.0, card());
             if frame.has(ui.mouse) && ui.wheel != 0.0 {
                 self.zoom = (self.zoom as i32 + ui.wheel.signum() as i32).clamp(1, 8) as u32;
@@ -665,12 +672,16 @@ impl Panel {
                         }
                     }
                 }
-                if let Ok(bmp) = p.bitmap(px) {
-                    p.image(&bmp, at, at, 0.0, 1.0);
+                if self.bitmaps[i].is_none() {
+                    self.bitmaps[i] = p.bitmap(px).ok();
+                }
+                if let Some(bmp) = &self.bitmaps[i] {
+                    p.image(bmp, at, frame, 0.0, 1.0);
                 }
             });
         }
         if changed {
+            self.bitmaps[1] = None;
             self.preview = None;
             ui.moving = true;
         }

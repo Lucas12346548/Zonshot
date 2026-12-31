@@ -1,5 +1,11 @@
 # Changements
 
+## Version 1.30.0
+1. Background Remover laisse les boutons visibles sous les deux aperçus. Les miniatures du presse-papiers restent dans leur cadre.
+2. Le presse-papiers traite les copies rapides séparément de la compression et reconnaît aussi les fichiers image copiés depuis l'Explorateur.
+3. Le partage local affiche une page mobile avec le logo, le nom du fichier, un aperçu et un bouton de téléchargement. Les navigateurs peuvent demander une partie du fichier ou reprendre un envoi.
+4. Nouvelle compilation MSIX pour les essais Windows, avec un ZIP portable et un installateur séparés dans GitHub Actions.
+
 ## Version 1.29.0
 1. Background Remover détoure tes images sur ton PC avec BiRefNet-V2. Glisse une image, compare les deux aperçus et exporte un PNG. Le premier usage télécharge le modèle de 1,25 Go.
 2. Le menu YouTube accueille TikTok. Choisis le dossier de destination pour tes vidéos et ton audio. La progression indique les octets reçus, la vitesse et le temps restant quand ils sont connus.

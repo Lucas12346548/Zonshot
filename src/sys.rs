@@ -103,7 +103,17 @@ pub fn why(e: &std::io::Error) -> String {
 
 const RUN_KEY: PCWSTR = w!("Software\\Microsoft\\Windows\\CurrentVersion\\Run");
 
+pub fn packaged() -> bool {
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn GetCurrentPackageFullName(length: *mut u32, name: *mut u16) -> i32;
+    }
+    let mut length = 0;
+    unsafe { GetCurrentPackageFullName(&mut length, std::ptr::null_mut()) == 122 }
+}
+
 pub fn set_autostart(on: bool) -> bool {
+    if packaged() { return false }
     unsafe {
         let mut key = HKEY::default();
         if RegCreateKeyW(HKEY_CURRENT_USER, RUN_KEY, &mut key) != ERROR_SUCCESS {

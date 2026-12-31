@@ -813,7 +813,8 @@ impl App {
             4 => {
                 detail(p,66.0,"Souhaitez-vous que ZonShot démarre automatiquement avec Windows ?");
                 detail(p,102.0,"ZonShot se lancera à l’ouverture de votre session si vous choisissez Oui.");
-                for (i,label) in ["Oui, démarrer ZonShot avec Windows","Non, démarrer ZonShot manuellement"].iter().enumerate() {
+                if sys::packaged() {detail(p,165.0,"Cette option se règle dans les paramètres de démarrage de Windows.");}
+                for (i,label) in ["Oui, démarrer ZonShot avec Windows","Non, démarrer ZonShot manuellement"].iter().enumerate().filter(|_|!sys::packaged()) {
                     if ui.button(p,sub(id("auto"),i as u64),row(160.0+70.0*i as f32,50.0),None,label,if v.auto==Some(i==0){Btn::Main}else{Btn::Plain}) {v.auto=Some(i==0);}
                 }
             }
