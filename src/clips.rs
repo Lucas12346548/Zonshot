@@ -756,7 +756,7 @@ impl App {
                     save = true;
                 }
                 row(p, g + 2.0 * RH, false, "Finesse de l'image", "Plus fine : plus lourde sur le disque et en RAM.", 270.0, soft());
-                if let Some(i) = ui.segment(p, id("v-q"), r(rx - 270.0, g + 2.0 * RH + 14.0, 270.0, 38.0), &["Légère", "Normale", "Haute"], v.quality) {
+                if let Some(i) = ui.segment(p, id("v-q"), r(rx - 270.0, g + 2.0 * RH + 14.0, 270.0, 38.0), &["Légère", "Normale", "Haute", "Max."], v.quality) {
                     vv.quality = i;
                     save = true;
                 }

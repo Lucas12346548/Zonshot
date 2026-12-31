@@ -242,6 +242,7 @@ pub fn upload(live: &mut Live, path: &Path) -> R<Sent> {
     // PUT simple (jusqu'à 250 Mo) : /me/drive/root:/Zonshot/<nom>:/content
     let api = format!("/v1.0/me/drive/root:/{}/{}:/content", esc(FOLDER), esc(&name));
     let head = format!("Authorization: Bearer {token}\r\nContent-Type: {mime}\r\n");
+    crate::transfers::begin(0, bytes.len() as u64);
     let (c, reply) = http(w!("PUT"), API_HOST, &api, &head, &bytes)?;
     if c != 200 && c != 201 {
         return Err(Err_::Auth(json_str(&reply, "message").unwrap_or_else(|| format!("code {c}"))));
@@ -304,4 +305,3 @@ pub fn forget() {
 pub fn is_connected() -> bool {
     store_file().exists()
 }
-

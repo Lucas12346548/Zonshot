@@ -30,6 +30,7 @@ pub(crate) const GAP: f32 = 18.0;
 /// Actions demandées par l'interface. Elles sont exécutées après le dessin, jamais pendant.
 #[derive(Clone, Debug)]
 pub enum Cmd {
+    LocalShare(PathBuf),
     Capture,
     /// Filme une zone en GIF.
     Film,
@@ -111,12 +112,13 @@ pub enum Page {
     Videos = 10,
     Tube = 11,
     History = 12,
+    Remover = 13,
 }
 
 impl Page {
     /// Place dans le menu, pour que les pages glissent dans le bon sens.
     fn rank(self) -> u8 {
-        [Page::Home, Page::Gallery, Page::Links, Page::Videos, Page::Stats, Page::History, Page::Tube, Page::Look, Page::Settings, Page::Guide, Page::About]
+        [Page::Home, Page::Gallery, Page::Links, Page::Videos, Page::Stats, Page::History, Page::Remover, Page::Tube, Page::Look, Page::Settings, Page::Guide, Page::About]
             .iter()
             .position(|p| *p == self)
             .unwrap_or(0) as u8
@@ -224,6 +226,9 @@ pub struct App {
     /// Hauteur des notes de version, mesurée au dessin précédent.
     scroll_h: f32,
     pub history: crate::history::Panel,
+    pub remover: crate::remover::Panel,
+    pub transfers: crate::transfers::Panel,
+    pub shares: crate::local_share::Panel,
     pub(crate) scroll: [Scroll; 13], // accueil, galerie, paramètres, à propos, collections, choix de collection, guide, liens, statistiques, apparence, réglages de la vidéo, vidéos
     pub ui: Ui,
     pub gfx: Option<Gfx>,
@@ -369,6 +374,9 @@ impl App {
             page_dir: 1.0,
             scroll_h: 0.0,
             history: Default::default(),
+            remover: Default::default(),
+            transfers: Default::default(),
+            shares: Default::default(),
             scroll: Default::default(),
             ui: Ui::default(),
             gfx: None,
@@ -958,6 +966,7 @@ impl App {
                 Page::Guide => self.guide(ui, p, area, oy),
                 Page::Links => self.links_page(ui, p, area, oy),
                 Page::Stats => self.stats_page(ui, p, area, oy),
+                Page::Remover => self.remover.draw(ui,p,area,self.hwnd),
                 Page::History => self.history_page(ui, p, area, oy),
                 Page::Tube => self.tube_page(ui, p, area, oy),
                 Page::Look => self.look_page(ui, p, area, oy),
@@ -968,9 +977,11 @@ impl App {
         }
         self.welcome(ui, p, g, w, h);
         self.editor(ui, p, w, h);
+        self.transfers.draw(ui, p, w, h);
         self.window_buttons(ui, p, w);
         self.menu(ui, p, w, h);
         self.dialog(ui, p, w, h);
+        self.shares.draw(ui,p,g,w,h,self.hwnd);
         self.draw_note(p, ui, w, h);
         self.draw_drag(p, w, h);
         self.last_size = self.size;
@@ -1114,6 +1125,7 @@ impl App {
             self.page == Page::Guide,
             self.page == Page::About,
             self.page == Page::History,
+            self.page == Page::Remover,
         ];
         let rows = [
             (Ic::Home, "Accueil", 0),
@@ -1130,18 +1142,20 @@ impl App {
             (Ic::Book, "Guide", 0),
             (Ic::Info, "À propos", 0),
             (Ic::Copy, "Presse-papiers", 0),
+            (Ic::Edit, "Background Remover", 0),
         ];
         // Une petite fenêtre resserre les lignes plutôt que de cacher les collections.
-        let rh = if h < 640.0 { 30.0 } else if h < 720.0 { 34.0 } else { 38.0 };
+        let rh = if h < 640.0 { 28.0 } else if h < 720.0 { 32.0 } else { 38.0 };
         let top = y + 56.0;
         let low = panel.bottom() - 8.0 - 5.0 * rh;
         let at = |i: usize| match i {
+            14 => r(x, top + 8.0 * rh, w, rh - 3.0),
             13 => r(x, top + 7.0 * rh, w, rh - 3.0),
             0..=6 => r(x, top + i as f32 * rh, w, rh - 3.0),
             7..=10 => r(x, low + (i - 7) as f32 * rh, w, rh - 3.0),
             _ => r(x + (i - 11) as f32 * (w * 0.45), low + 4.0 * rh, if i == 11 { w * 0.45 - 2.0 } else { w * 0.55 }, rh - 3.0),
         };
-        let head = top + 8.0 * rh + 6.0;
+        let head = top + 9.0 * rh + 6.0;
         let zone = r(panel.x, head + 32.0, panel.w, low - 8.0 - head - 32.0);
         let cols = self.lib.cols.clone();
         let cur_col = match self.view {
@@ -1197,6 +1211,7 @@ impl App {
                     10 => self.set_page(Page::Settings),
                     11 => self.set_page(Page::Guide),
                     13 => self.set_page(Page::History),
+                    14 => self.set_page(Page::Remover),
                     _ => self.set_page(Page::About),
                 }
             }

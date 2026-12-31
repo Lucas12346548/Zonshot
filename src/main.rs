@@ -26,6 +26,9 @@ mod onedrive;
 mod dropbox;
 mod host;
 mod history;
+mod transfers;
+mod local_share;
+mod remover;
 mod imaging;
 mod library;
 mod look;
@@ -787,6 +790,7 @@ fn exec(c: Cmd) {
             let Some(l) = with(|a| a.live_link(&p).cloned()).flatten() else { return };
             copy_link(p, l);
         }
+        Cmd::LocalShare(path) => { with(|a| a.shares.start(path)); }
         Cmd::DriveConnect => {
             with(|a| a.drive_busy = true);
             repaint(false);
@@ -801,9 +805,9 @@ fn exec(c: Cmd) {
             if !p.exists() {
                 return;
             }
-            toast(Toast::new("gdrive", Kind::Busy, "Envoi vers Google Drive", "En cours..."));
+            let Some(id) = with(|a| a.transfers.add(&p, "Google Drive")) else { return };
             worker::spawn(move || {
-                let r = drive::send(&p);
+                let r = crate::transfers::send(id, || drive::send(&p));
                 worker::post(Msg::DriveSent(p, auto, r));
             });
         }
@@ -821,9 +825,9 @@ fn exec(c: Cmd) {
             if !p.exists() {
                 return;
             }
-            toast(Toast::new("onedrive", Kind::Busy, "Envoi vers OneDrive", "En cours..."));
+            let Some(id) = with(|a| a.transfers.add(&p, "OneDrive")) else { return };
             worker::spawn(move || {
-                let r = onedrive::send(&p);
+                let r = crate::transfers::send(id, || onedrive::send(&p));
                 worker::post(Msg::OneDriveSent(p, auto, r));
             });
         }
@@ -841,9 +845,9 @@ fn exec(c: Cmd) {
             if !p.exists() {
                 return;
             }
-            toast(Toast::new("dropbox", Kind::Busy, "Envoi vers Dropbox", "En cours..."));
+            let Some(id) = with(|a| a.transfers.add(&p, "Dropbox")) else { return };
             worker::spawn(move || {
-                let r = dropbox::send(&p);
+                let r = crate::transfers::send(id, || dropbox::send(&p));
                 worker::post(Msg::DropboxSent(p, auto, r));
             });
         }
@@ -1872,7 +1876,9 @@ fn dragged(e: drop::Ev) -> bool {
             }
             drop::Ev::Left => false,
             drop::Ev::Dropped(v) => {
-                a.cmds.push(Cmd::Send(v));
+                if a.page == Page::Remover {
+                    if let Some(path)=v.into_iter().next(){a.remover.start(path);}
+                } else {a.cmds.push(Cmd::Send(v));}
                 true
             }
         }
@@ -2179,6 +2185,11 @@ fn work(m: Msg) {
             }
             repaint(false);
         }
+        Msg::MaskSaved(r) => { with(|a| a.remover.status=r.map(|p|p.display().to_string()).unwrap_or_else(|e|e)); }
+        Msg::MaskStatus(s) => { with(|a| a.remover.status=s.into()); }
+        Msg::Mask(r) => { with(|a| a.remover.finish(r)); }
+        Msg::ShareUpdate => { with(|a| a.touch()); }
+        Msg::Transfer(event) => { with(|a| a.transfers.update(event)); }
         Msg::DriveSent(p, auto, res) => match res {
             Ok(link) => cloud_sent("gdrive", "Google Drive", auto, &link, clips::is_video(&p)),
             Err(e) => toast(Toast::new("gdrive", Kind::Error, "Envoi échoué", &e)),
@@ -2239,9 +2250,14 @@ fn record_key(vk: u32) {
                 return true;
             }
             // Aussi les raccourcis de la vidéo quand elle est coupée : elle peut être remise plus tard.
-            let v = &a.cfg.video;
+            let v = a.welcome.as_ref().and_then(|w| w.draft.as_ref()).unwrap_or(&a.cfg.video);
             if [a.cfg.hotkey, a.cfg.gif_key, v.rec_key, v.clip_key, a.cfg.read_key, a.cfg.history_key].iter().enumerate().any(|(i, o)| i != me && *o == k) {
                 return true;
+            }
+            if let Some(draft) = a.welcome.as_mut().and_then(|w|w.draft.as_mut()) {
+                if me == 2 {draft.rec_key=k;}else if me == 3 {draft.clip_key=k;}
+                a.recording=false;
+                return false;
             }
             *a.cfg.key_mut(me) = k;
             a.recording = false;

@@ -42,6 +42,7 @@ pub fn dir() -> PathBuf {
     sys::default_videos_dir().join("YouTube")
 }
 fn tools() -> PathBuf {
+    if cfg!(test) {return std::env::temp_dir().join("zonshot-test-youtube");}
     sys::local_dir().join("youtube")
 }
 
@@ -73,7 +74,7 @@ fn args(id: &str, kind: Kind, size: u32, to: &Path, tmp: &Path) -> Vec<String> {
         // Ni réglages ni modules d'un autre yt-dlp installé sur ce PC.
         "--ignore-config", "--no-plugin-dirs", "--no-js-runtimes", "--encoding", "utf-8", "--no-playlist", "--no-mtime", "--windows-filenames",
         "--no-warnings", "--newline", "--progress", "--no-simulate", "--match-filter", "!is_live", "--socket-timeout", "20",
-        "--progress-template", "download:ZP %(progress._percent_str)s", "--progress-template", "postprocess:ZQ",
+        "--progress-template", "download:ZP %(progress.downloaded_bytes)s %(progress.total_bytes)s %(progress.speed)s %(progress.eta)s", "--progress-template", "postprocess:ZQ",
         "--print", "before_dl:ZT %(title)s", "--print", "after_move:ZF %(filepath)s",
     ].iter().map(|s| s.to_string()).collect();
     let mut add = |v: &[&str]| a.extend(v.iter().map(|s| s.to_string()));
@@ -88,7 +89,8 @@ fn args(id: &str, kind: Kind, size: u32, to: &Path, tmp: &Path) -> Vec<String> {
         Kind::Video => add(&["-f", "bv/bv*", "-S", &sort, "--remux-video", "mp4", "-o", "%(title).120B sans son.%(ext)s"]),
         Kind::Audio => add(&["-f", "ba/b", "-x", "--audio-format", "mp3", "--audio-quality", "0", "-o", "%(title).120B.%(ext)s"]),
     }
-    add(&["--", &format!("https://www.youtube.com/watch?v={id}")]);
+    let url = if id.starts_with("https://") { id.to_owned() } else { format!("https://www.youtube.com/watch?v={id}") };
+    add(&["--", &url]);
     a
 }
 
@@ -96,7 +98,7 @@ fn args(id: &str, kind: Kind, size: u32, to: &Path, tmp: &Path) -> Vec<String> {
 fn explain(err: &str) -> String {
     let has = |t: &str| err.contains(t);
     let l = if has("not a bot") || has("429") {
-        "YouTube demande une pause. Réessaie dans quelques minutes."
+        "La plateforme demande une pause. Réessaie dans quelques minutes."
     } else if has("Private video") {
         "Cette vidéo est privée."
     } else if has("confirm your age") || has("age-restricted") {
@@ -110,7 +112,7 @@ fn explain(err: &str) -> String {
     } else if has("No space left") {
         "Le disque est plein."
     } else if has("getaddrinfo") || has("timed out") || has("Unable to connect") || has("Failed to resolve") {
-        "Pas de connexion à YouTube. Vérifie Internet."
+        "Connexion impossible. Vérifie Internet."
     } else {
         let last = err.lines().rev().find_map(|l| l.trim().strip_prefix("ERROR: ")).unwrap_or("yt-dlp s'est arrêté.");
         return format!("Échec : {}", last.chars().take(160).collect::<String>());
@@ -205,10 +207,44 @@ impl Drop for Group {
 }
 
 /// Nouvelles du téléchargement, pour la page.
+fn tiktok(text: &str) -> Option<String> {
+    let link = text.trim().strip_prefix("https://")?.split(['?', '#']).next()?;
+    let (host, rest) = link.split_once('/')?;
+    let path = rest.trim_end_matches('/');
+    let valid = match host {
+        "vm.tiktok.com" | "vt.tiktok.com" => !path.is_empty() && path.bytes().all(|c| c.is_ascii_alphanumeric()),
+        "www.tiktok.com" | "tiktok.com" | "m.tiktok.com" => {
+            if let Some(short) = path.strip_prefix("t/") {
+                !short.is_empty() && short.bytes().all(|c| c.is_ascii_alphanumeric())
+            } else {
+                let (user,id) = path.strip_prefix('@')?.split_once("/video/")?;
+                !user.is_empty() && user.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c,b'.'|b'_'))
+                    && !id.is_empty() && id.bytes().all(|c| c.is_ascii_digit())
+            }
+        }
+        _ => false,
+    };
+    valid.then(|| format!("https://{host}/{path}"))
+}
+
+fn progress(line: &str) -> Option<News> {
+    let mut parts = line.split_whitespace();
+    let bytes = parts.next()?.parse::<u64>().ok()?;
+    let total = parts.next()?.parse::<u64>().ok().filter(|n| *n > 0);
+    let speed = parts.next()?.parse::<f64>().ok().filter(|s| s.is_finite() && *s > 0.0);
+    let eta = parts.next()?.parse::<u64>().ok();
+    let size = total.map(|n| sys::pretty_size(n)).unwrap_or_else(|| "?".into());
+    let rate = speed.map(|s| format!("{:.1} Mo/s", s/1e6)).unwrap_or_else(|| "—".into());
+    let time = eta.map(|t| format!("{t} s")).unwrap_or_else(|| "—".into());
+    Some(News::Progress(total.map(|n| (bytes as f32 / n as f32).min(0.999)),
+        format!("{} / {size} · {rate} · {time}", sys::pretty_size(bytes))))
+}
+
 pub enum News {
+    Progress(Option<f32>, String),
     Phase(String),
     Title(String),
-    Done(f32),
+
     End(Result<PathBuf, String>),
 }
 
@@ -222,7 +258,10 @@ fn run(a: &[String], group: &Group) -> Result<PathBuf, String> {
         .spawn()
         .map_err(|e| sys::why(&e))?;
     unsafe {
-        let _ = AssignProcessToJobObject(group.0, HANDLE(p.as_raw_handle()));
+        if AssignProcessToJobObject(group.0, HANDLE(p.as_raw_handle())).is_err() {
+            let _=p.kill();
+            return Err("Windows a refusé la gestion du téléchargement.".into());
+        }
     }
     let mut e = p.stderr.take().ok_or("")?;
     let err = std::thread::spawn(move || {
@@ -233,7 +272,7 @@ fn run(a: &[String], group: &Group) -> Result<PathBuf, String> {
     let mut file = None;
     let mut out = std::io::BufReader::new(p.stdout.take().ok_or("")?);
     let mut line = Vec::new();
-    let mut last = -1.0f32;
+    let mut last = std::time::Instant::now() - Duration::from_secs(1);
     while out.read_until(b'\n', &mut line).is_ok_and(|n| n > 0) {
         let l = String::from_utf8_lossy(&line).trim().to_string();
         line.clear();
@@ -243,15 +282,14 @@ fn run(a: &[String], group: &Group) -> Result<PathBuf, String> {
                 file = Some(PathBuf::from(f));
                 continue;
             }
-            ("ZQ", _) => News::Phase("Mise en forme du fichier".into()),
-            ("ZP", v) => match v.trim().trim_end_matches('%').parse::<f32>() {
-                // Un point suffit : inutile de redessiner pour un dixième.
-                Ok(v) if (v - last).abs() >= 0.7 || v >= 100.0 && last < 100.0 => {
-                    last = v;
-                    News::Done(v / 100.0)
-                }
-                _ => continue,
-            },
+            ("ZQ", _) => News::Phase("Finalisation du fichier".into()),
+            ("ZP", v) => {
+                if last.elapsed() < Duration::from_millis(100) {continue}
+                last = std::time::Instant::now();
+                let Some(event) = progress(v) else { continue };
+                event
+            }
+
             _ => continue,
         };
         worker::post(Msg::Tube(news));
@@ -270,17 +308,16 @@ fn download(id: &str, kind: Kind, size: u32, to: &Path, group: &Group) -> Result
     prepare()?;
     std::fs::create_dir_all(to).map_err(|e| sys::why(&e))?;
     let tmp = tools().join("en-cours");
-    let _ = std::fs::remove_dir_all(&tmp);
     let a = args(id, kind, size, to, &tmp);
     let say = |t: &str| worker::post(Msg::Tube(News::Phase(t.into())));
-    say("Lecture de la page YouTube");
+    say("Lecture de la page et des métadonnées");
     let mut r = run(&a, group);
     // YouTube change souvent : un échec inattendu mérite un yt-dlp neuf et un deuxième essai.
     if r.as_ref().is_err_and(|e| explain(e).starts_with("Échec")) && renew() == Ok(true) {
         say("yt-dlp mis à jour, deuxième essai");
         r = run(&a, group);
     }
-    let _ = std::fs::remove_dir_all(&tmp);
+    if r.is_ok() {let _ = std::fs::remove_dir_all(&tmp);}
     r.map_err(|e| if e.contains("ERROR") || e.is_empty() { explain(&e) } else { e })
 }
 
@@ -294,8 +331,8 @@ struct Live {
     stopped: bool,
 }
 
-#[derive(Default)]
 pub struct Tube {
+    platform: usize,
     link: Input,
     kind: usize,
     /// 1080p au départ.
@@ -304,6 +341,16 @@ pub struct Tube {
     fail: String,
     /// Fichiers reçus depuis l'ouverture, le dernier d'abord.
     got: Vec<PathBuf>,
+}
+
+fn recent_file() -> PathBuf {sys::data_dir().join("telechargements.tsv")}
+
+impl Default for Tube {
+    fn default() -> Self {
+        let got = if cfg!(test) {String::new()} else {std::fs::read_to_string(recent_file()).unwrap_or_default()}
+            .lines().take(20).map(PathBuf::from).filter(|p|p.is_absolute() && p.is_file()).collect();
+        Self {platform:0, link:Input::default(), kind:0, size:None, live:None, fail:String::new(),got}
+    }
 }
 
 impl Tube {
@@ -317,7 +364,8 @@ impl Tube {
         match n {
             News::Phase(t) => (l.phase, l.done) = (t, 0.0),
             News::Title(t) => (l.title, l.phase) = (t, "Téléchargement".into()),
-            News::Done(v) => l.done = v,
+
+            News::Progress(v, text) => { l.done = v.unwrap_or(-1.0); l.phase = text; }
             News::End(r) => {
                 let stopped = l.stopped;
                 self.live = None;
@@ -326,6 +374,8 @@ impl Tube {
                         self.got.retain(|g| *g != f);
                         self.got.insert(0, f.clone());
                         self.got.truncate(20);
+                        let text=self.got.iter().map(|p|p.to_string_lossy()).collect::<Vec<_>>().join("\n");
+                        if !cfg!(test) {let _=std::fs::write(recent_file(),text);}
                         self.link = Input::default();
                         return Some(f);
                     }
@@ -337,7 +387,7 @@ impl Tube {
         None
     }
 
-    fn start(&mut self, id: String) {
+    fn start(&mut self, id: String, destination: PathBuf) {
         let Some(group) = Group::new().map(Arc::new) else {
             self.fail = "Windows a refusé de lancer le téléchargement.".into();
             return;
@@ -346,7 +396,7 @@ impl Tube {
         self.fail.clear();
         self.live = Some(Live { title: String::new(), phase: "Préparation".into(), done: 0.0, group, stopped: false });
         worker::spawn(move || {
-            let r = download(&id, kind, size, &dir(), &g);
+            let r = download(&id, kind, size, &destination, &g);
             worker::post(Msg::Tube(News::End(r)));
         });
     }
@@ -356,13 +406,22 @@ impl App {
     pub(crate) fn tube_page(&mut self, ui: &mut Ui, p: &mut P, a: R, oy: f32) {
         let x = a.x + PAD;
         let w = (a.w - 2.0 * PAD).min(820.0);
-        p.text("YouTube", r(x, 54.0, 300.0, 40.0), 28.0, 700, Al::L, fg());
+        let mut t = std::mem::take(&mut self.tube);
+        if let Some(i) = ui.segment(p,id("platform"),r(x,54.0,224.0,40.0),&["YouTube","TikTok"],t.platform) {
+            if !t.busy() { t.platform = i; t.fail.clear(); }
+        }
+        let destination = self.cfg.tube_dir.clone().unwrap_or_else(dir);
+        if ui.button(p,id("yt-change"),r(x+w-294.0,56.0,166.0,38.0),None,"Choisir le dossier",Btn::Plain) && !t.busy() {
+            if let Some(path) = sys::pick_folder(self.hwnd,"Destination des vidéos et de l’audio",&destination) {
+                self.cfg.tube_dir = Some(path);
+                self.cmds.push(Cmd::Save);
+            }
+        }
         if ui.button(p, id("yt-dir"), r(x + w - 118.0, 56.0, 118.0, 38.0), Some(Ic::Folder), "Dossier", Btn::Plain) {
-            let _ = std::fs::create_dir_all(dir());
-            self.cmds.push(Cmd::Reveal(dir()));
+            let _ = std::fs::create_dir_all(&destination);
+            self.cmds.push(Cmd::Reveal(destination.clone()));
         }
         let view = r(a.x, 112.0, a.w, a.h - 112.0);
-        let mut t = std::mem::take(&mut self.tube);
         let audio = KINDS[t.kind].0 == Kind::Audio;
         let head = 232.0;
         let mid = if t.busy() { 112.0 } else { 0.0 };
@@ -387,12 +446,12 @@ impl App {
                     t.fail.clear();
                 }
             }
-            let vid = video_id(&t.link.text);
+            let vid = if t.platform == 0 { video_id(&t.link.text) } else { tiktok(&t.link.text) };
             let (say, c) = match (&vid, t.link.text.trim().is_empty()) {
                 _ if !t.fail.is_empty() => (t.fail.as_str(), warn()),
-                (_, true) => ("Copie le lien dans YouTube, puis clique sur Coller.", soft()),
+                (_, true) => ("Colle le lien public de la vidéo.", soft()),
                 (Some(_), _) => ("Lien reconnu.", accent()),
-                _ => ("Ce n'est pas le lien d'une vidéo YouTube.", warn()),
+                _ => ("Lien incompatible avec la plateforme sélectionnée.", warn()),
             };
             p.text(say, r(f.x + 2.0, f.bottom() + 6.0, b.w - 40.0, 22.0), 12.5, 400, Al::L, c);
             // Quoi, et en quelle taille.
@@ -402,16 +461,16 @@ impl App {
             }
             let y3 = y2 + 48.0;
             if audio {
-                p.text("Le meilleur son proposé par YouTube.", r(f.x + 2.0, y3, 300.0, 38.0), 13.0, 400, Al::L, soft());
+                p.text("Meilleure piste audio disponible.", r(f.x + 2.0, y3, 300.0, 38.0), 13.0, 400, Al::L, soft());
             } else if let Some(i) = ui.segment(p, id("yt-size"), r(f.x, y3, 300.0, 38.0), &SIZES.map(|k| k.1), t.size.unwrap_or(1)) {
                 t.size = Some(i);
             }
             let go = r(b.right() - 18.0 - 178.0, y3 - 3.0, 178.0, 44.0);
             let ready = vid.is_some() && !t.busy();
-            let hit = p.with(if ready { 1.0 } else { 0.45 }, |p| ui.button(p, id("yt-go"), go, Some(Ic::Down), "Télécharger", Btn::Main));
+            let hit = p.with(if ready { 1.0 } else { 0.45 }, |p| ui.button(p, id("yt-go"), go, Some(Ic::Down), if t.fail.is_empty() {"Télécharger"} else {"Réessayer"}, Btn::Main));
             let enter = ui.focus == id("yt-link") && ui.key(0x0D, 0);
             if let Some(v) = vid.filter(|_| ready && (hit || enter)) {
-                t.start(v);
+                t.start(v, destination.clone());
             }
 
             let mut y = b.bottom() + 14.0;
@@ -422,20 +481,20 @@ impl App {
                 let title = if l.title.is_empty() { "Préparation" } else { &l.title };
                 p.text(title, r(c.x + 20.0, c.y + 12.0, c.w - 160.0, 24.0), 14.5, 600, Al::L, fg());
                 p.text(&l.phase, r(c.x + 20.0, c.y + 36.0, c.w - 220.0, 20.0), 12.5, 400, Al::L, soft());
-                let done = ui.anim(id("yt-bar"), l.done, 260.0);
-                if l.done > 0.0 {
-                    p.text(&format!("{:.0} %", done * 100.0), r(c.right() - 190.0, c.y + 36.0, 60.0, 20.0), 12.5, 600, Al::Rt, soft());
+                let done = ui.anim(id("yt-bar"), l.done.max(0.0), 260.0);
+                if l.done >= 0.0 {
+                    p.text(&format!("{} %", (l.done * 100.0) as u32), r(c.right() - 190.0, c.y + 36.0, 60.0, 20.0), 12.5, 600, Al::Rt, soft());
                 }
                 let bar = r(c.x + 20.0, c.y + 70.0, c.w - 40.0, 8.0);
                 p.fill(bar, 4.0, track());
-                p.fill_brand(r(bar.x, bar.y, (bar.w * done).max(8.0), 8.0), 4.0);
+                if done > 0.0 { p.fill_brand(r(bar.x, bar.y, bar.w * done, 8.0), 4.0); } else if l.done < 0.0 {p.fill_brand(r(bar.x,bar.y,bar.w,8.0),4.0);}
                 if ui.button(p, id("yt-stop"), r(c.right() - 118.0, c.y + 16.0, 100.0, 36.0), None, "Annuler", Btn::Plain) {
                     l.stopped = true;
                     l.group.stop();
                 }
                 y = c.bottom() + 14.0;
             }
-            p.text("Télécharge tes vidéos, ou celles que tu as le droit de garder.", r(x + 2.0, y, w, 22.0), 12.5, 400, Al::L, soft());
+            p.text(&format!("Destination · {}",destination.display()), r(x + 2.0, y, w, 22.0), 12.5, 400, Al::L, soft());
             y += 34.0;
             for (i, g) in t.got.iter().enumerate() {
                 let c = r(x, y, w, 54.0);
@@ -460,7 +519,7 @@ impl App {
                 if act(ui, p, 3, "Lire", 66.0) {
                     self.cmds.push(if sound { Cmd::OpenWith(g.clone()) } else { Cmd::Video(Do::Play(g.clone())) });
                 }
-                p.text(&name, r(c.x + 50.0, c.y, (rx - c.x - 58.0).max(40.0), c.h), 13.5, 600, Al::L, fg());
+                p.text(&format!("100 % · {name}"), r(c.x + 50.0, c.y, (rx - c.x - 58.0).max(40.0), c.h), 13.5, 600, Al::L, fg());
                 y += 62.0;
             }
         });
@@ -475,6 +534,11 @@ mod tests {
 
     #[test]
     fn liens_reconnus() {
+        assert!(tiktok("https://www.tiktok.com/@demo/video/1234?foo=1").is_some());
+        assert!(tiktok("https://vm.tiktok.com/AbCd/").is_some());
+        assert!(tiktok("https://tiktok.com.invalid/@demo/video/1234").is_none());
+        assert!(matches!(progress("1000 NA 100 8"), Some(News::Progress(None,_))));
+        assert!(matches!(progress("1000 2000 100 10"), Some(News::Progress(Some(0.5),_))));
         for l in [
             "https://www.youtube.com/watch?v=jNQXAC9IVRw",
             "https://youtube.com/watch?app=desktop&v=jNQXAC9IVRw&list=PL123&index=4",
@@ -529,27 +593,29 @@ mod tests {
 
     #[test]
     fn suivi() {
-        let mut t = Tube { live: Some(Live { title: String::new(), phase: String::new(), done: 0.0, group: Arc::new(Group::new().unwrap()), stopped: false }), ..Default::default() };
+        let mut t = Tube { got: Vec::new(), live: Some(Live { title: String::new(), phase: String::new(), done: 0.0, group: Arc::new(Group::new().unwrap()), stopped: false }), ..Default::default() };
         t.hear(News::Title("Été".into()));
-        t.hear(News::Done(0.5));
+        t.hear(News::Progress(Some(0.5),String::new()));
         assert_eq!((t.live.as_ref().unwrap().title.as_str(), t.live.as_ref().unwrap().done), ("Été", 0.5));
         assert_eq!(t.hear(News::End(Ok("a.mp4".into()))), Some("a.mp4".into()));
         assert!(!t.busy() && t.got.len() == 1);
         // Des nouvelles en retard ne font rien.
-        assert_eq!(t.hear(News::Done(0.9)), None);
+        assert_eq!(t.hear(News::Progress(Some(0.9),String::new())), None);
     }
 
     /// Un vrai téléchargement, seulement sur le Windows de la CI. YouTube bloque parfois ces serveurs :
     /// dans ce cas seulement, l'essai s'arrête là, et il le dit.
     #[test]
     fn telecharger_pour_de_vrai() {
-        if std::env::var("GITHUB_ACTIONS").is_err() {
+        if std::env::var("ZONSHOT_LOCAL_VIDEO_TEST").is_err() && std::env::var("GITHUB_ACTIONS").is_err() {
             return;
         }
         let to = std::env::temp_dir().join("zyt été");
         let _ = std::fs::remove_dir_all(&to);
         let g = Group::new().unwrap();
+        if std::env::var("ZONSHOT_LOCAL_VIDEO_TEST").is_ok() {prepare().unwrap();}
         for (kind, size) in [(Kind::Both, 1080), (Kind::Video, 720), (Kind::Audio, 0)] {
+            if std::env::var("ZONSHOT_LOCAL_VIDEO_TEST").is_ok() {break;}
             match download("jNQXAC9IVRw", kind, size, &to, &g) {
                 Ok(f) => {
                     let i = Command::new(ffmpeg::path()).arg("-i").arg(&f).output().unwrap();

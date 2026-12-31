@@ -13,6 +13,11 @@ use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 pub const WM_WORK: u32 = WM_APP + 1;
 
 pub enum Msg {
+    MaskSaved(Result<PathBuf,String>),
+    MaskStatus(&'static str),
+    Mask(Result<crate::remover::ResultImage,String>),
+    ShareUpdate,
+    Transfer(crate::transfers::Event),
     /// Numéro de lecture, captures, corbeille.
     Scan(u64, Vec<Shot>, Vec<(Shot, PathBuf, i64)>),
     EditorBase(PathBuf, Option<Pixels>),

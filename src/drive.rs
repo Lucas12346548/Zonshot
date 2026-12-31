@@ -274,6 +274,7 @@ pub fn upload(live: &mut Live, path: &Path) -> R<Sent> {
     let meta = format!("{{\"name\":{},\"parents\":[\"{folder}\"]}}", json_quote(&name));
     let mut body = Vec::new();
     body.extend_from_slice(format!("--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{meta}\r\n--{boundary}\r\nContent-Type: {mime}\r\n\r\n").as_bytes());
+    crate::transfers::begin(body.len() as u64, bytes.len() as u64);
     body.extend_from_slice(&bytes);
     body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
     let head = format!("Authorization: Bearer {token}\r\nContent-Type: multipart/related; boundary={boundary}\r\n");
@@ -354,4 +355,3 @@ pub fn forget() {
 pub fn is_connected() -> bool {
     store_file().exists()
 }
-

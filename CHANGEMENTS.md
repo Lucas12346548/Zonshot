@@ -1,5 +1,12 @@
 # Changements
 
+## Version 1.29.0
+1. Background Remover détoure tes images sur ton PC avec BiRefNet-V2. Glisse une image, compare les deux aperçus et exporte un PNG. Le premier usage télécharge le modèle de 1,25 Go.
+2. Le menu YouTube accueille TikTok. Choisis le dossier de destination pour tes vidéos et ton audio. La progression indique les octets reçus, la vitesse et le temps restant quand ils sont connus.
+3. Suis tes envois Google Drive, OneDrive et Dropbox dans le panneau en bas à droite.
+4. Le nouvel assistant de bienvenue réunit le microphone, la qualité vidéo, les raccourcis et le démarrage avec Windows. Tu peux le relancer depuis les paramètres.
+5. Au clic droit sur une image ou une vidéo, choisis Partager en local. Scanne le QR code sur le même réseau pour récupérer le fichier. Le lien expire après cinq minutes.
+
 ## Version 1.28.0
 1. Ouvre Presse-papiers dans le menu ou avec Ctrl + Alt + V. Active la surveillance pour retrouver tes textes et tes images, même quand Zonshot est réduit.
 2. Recherche une copie, épingle-la ou recopie-la en un clic. Tu peux aussi supprimer un élément ou vider tout l'historique.

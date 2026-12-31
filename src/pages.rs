@@ -4,7 +4,7 @@ use crate::format::Format;
 use crate::gfx::*;
 use crate::panels::Of;
 use crate::store::Shot;
-use crate::sys::{self, Hotkey};
+use crate::sys;
 use crate::ui::*;
 use std::time::Instant;
 
@@ -139,6 +139,11 @@ impl Stats {
 
 /// Page de bienvenue, au tout premier lancement.
 pub struct Welcome {
+    pub draft: Option<crate::config::Video>,
+    mics: Option<Vec<(String,String)>>,
+    meter: Option<windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation>,
+    meter_error: bool,
+    auto: Option<bool>,
     step: usize,
     dir: f32,
     t0: Instant,
@@ -148,7 +153,7 @@ pub struct Welcome {
 
 impl Default for Welcome {
     fn default() -> Self {
-        Welcome { step: 0, dir: 1.0, t0: Instant::now(), step_t0: Instant::now(), leaving: None }
+        Welcome { draft: None, mics: None, meter: None, meter_error: false, auto: None, step: 0, dir: 1.0, t0: Instant::now(), step_t0: Instant::now(), leaving: None }
     }
 }
 
@@ -671,7 +676,7 @@ impl App {
                     self.toasts.still = !self.cfg.anims;
                     self.cmds.push(Cmd::Save);
                 }
-                let y = row(p, 2, "Page de bienvenue", "Celle du premier lancement.");
+                let y = row(p, 2, "Configuration initiale", "Microphone, qualité et raccourcis.");
                 if ui.button(p, id("again"), r(rx - 110.0, y + 14.0, 110.0, 38.0), None, "Revoir", Btn::Plain) {
                     self.welcome = Some(Welcome::default());
                     ui.focus = 0;
@@ -691,168 +696,178 @@ impl App {
             self.cfg.welcomed = true;
             self.cmds.push(Cmd::Save);
             self.set_page(Page::Home);
-            self.page_t0 = Instant::now();
             ui.focus = 0;
             ui.moving = true;
             return;
         }
-        ui.block(r(0.0, 0.0, w, h), id("welcome"));
+        let draft = v.draft.get_or_insert_with(|| self.cfg.video.clone());
         let open = ui.since(v.t0, 0.0, 420.0) * (1.0 - out);
-        let (bw, bh) = (760.0f32.min(w - 60.0), 524.0f32.min(h - 50.0));
-        let b = r((w - bw) / 2.0, (h - bh) / 2.0 + 6.0 + (1.0 - open) * 22.0, bw, bh);
-        let mut go: Option<usize> = None;
-        let mut leave = false;
-        p.with(open, |p| {
-            p.shadow(b, 20.0, 30.0, 0.5);
-            p.fill(b, 20.0, card());
-            p.stroke(b, 20.0, 1.0, hair());
-            let t = ui.since(v.step_t0, 0.0, 340.0);
-            let dx = (1.0 - t) * 34.0 * v.dir;
-            let (x, cw) = (b.x + 44.0 + dx, b.w - 88.0);
-            let area = r(b.x + 1.0, b.y + 1.0, b.w - 2.0, b.h - 84.0);
-            p.clip(area, |p| {
-                p.with(t, |p| match v.step {
-                    0 => {
-                        // Le cadre se referme sur le logo, comme une capture.
-                        let k = ui.since(v.t0, 160.0, 760.0);
-                        let l = r(b.mid().0 - 40.0 + dx, b.y + 50.0, 80.0, 80.0);
-                        p.with(k, |p| p.brackets(l.grow(16.0 + 60.0 * (1.0 - k)), 26.0, 5.0));
-                        if let Some(m) = &g.logo {
-                            p.image(m, l, l, 16.0, 1.0);
-                        }
-                        p.text("Bienvenue dans Zonshot", r(x, b.y + 164.0, cw, 42.0), 30.0, 700, Al::M, fg());
-                        p.text("Capture une zone, retouche, partage. Choisis d'abord ton style.", r(x, b.y + 206.0, cw, 26.0), 15.0, 400, Al::M, soft());
-                        let pick = [0usize, 1, 5, 6, 8, 10];
-                        let tw = (cw - 5.0 * 12.0) / 6.0;
-                        for (i, t) in pick.into_iter().enumerate() {
-                            let e = ui.since(v.step_t0, 200.0 + i as f32 * 50.0, 380.0);
-                            p.with(e, |p| self.theme_tile(ui, p, r(x + i as f32 * (tw + 12.0), b.y + 262.0 + (1.0 - e) * 16.0, tw, 100.0), t));
-                        }
-                        p.text("Les autres thèmes sont dans Apparence.", r(x, b.y + 374.0, cw, 22.0), 12.5, 400, Al::M, soft());
-                    }
-                    1 => {
-                        p.text("Tes raccourcis", r(x, b.y + 40.0, cw, 40.0), 28.0, 700, Al::L, fg());
-                        p.text("Ils marchent partout dans Windows, même quand la fenêtre de Zonshot est fermée.", r(x, b.y + 80.0, cw, 26.0), 14.5, 400, Al::L, soft());
-                        let rows: [(bool, Ic, &str, &str, Hotkey, bool); 2] = [
-                            (false, Ic::Shot, "Capturer une zone", "L'image est enregistrée et copiée.", self.cfg.hotkey, self.key_ok[0]),
-                            (true, Ic::Gallery, "Filmer un GIF", "Une fois pour commencer, une fois pour finir.", self.cfg.gif_key, self.key_ok[1]),
-                        ];
-                        for (i, (gif, ic, t, d, key, ok)) in rows.into_iter().enumerate() {
-                            let c = r(x, b.y + 128.0 + i as f32 * 104.0, cw, 92.0);
-                            p.fill(c, 14.0, card_hi());
-                            p.stroke(c, 14.0, 1.0, hair());
-                            let k = r(c.x + 20.0, c.y + 22.0, 48.0, 48.0);
-                            p.with(0.24, |p| p.fill_brand(k, 11.0));
-                            p.icon(ic, k.mid(), 25.0, accent());
-                            p.text(t, r(c.x + 86.0, c.y + 22.0, c.w - 330.0, 26.0), 16.0, 600, Al::L, fg());
-                            let rec = self.recording && (self.rec_key == 1) == gif;
-                            let (d, col) = if rec {
-                                ("Échap pour garder l'ancien.", soft())
-                            } else if ok {
-                                (d, soft())
-                            } else {
-                                ("Déjà pris par une autre application.", warn())
-                            };
-                            p.text(d, r(c.x + 86.0, c.y + 47.0, c.w - 330.0, 22.0), 13.0, 400, Al::L, col);
-                            let l = if rec { "Appuie sur une touche".into() } else { key.label() };
-                            let lw = (p.width(&l, 16.0, 600) + 48.0).max(110.0);
-                            let q = r(c.right() - lw - 20.0, c.y + 22.0, lw, 48.0);
-                            if ui.button(p, sub(id("w-key"), i as u64), q, None, &l, if rec { Btn::Main } else { Btn::Plain }) && !self.recording {
-                                self.recording = true;
-                                self.rec_key = gif as usize;
-                                ui.keys.clear();
-                            }
-                        }
-                        p.text("Clique sur une touche pour la changer. Tu peux choisir Impr écran.", r(x, b.y + 346.0, cw, 24.0), 13.5, 400, Al::L, soft());
-                    }
-                    _ => {
-                        p.text("Derniers réglages", r(x, b.y + 40.0, cw, 40.0), 28.0, 700, Al::L, fg());
-                        p.text("Tout se change plus tard dans Paramètres.", r(x, b.y + 80.0, cw, 26.0), 14.5, 400, Al::L, soft());
-                        const RH: f32 = 66.0;
-                        let c = r(x, b.y + 124.0, cw, 4.0 * RH);
-                        p.fill(c, 14.0, card_hi());
-                        p.stroke(c, 14.0, 1.0, hair());
-                        let dir = self.cfg.dir.display().to_string();
-                        let rows = [
-                            ("Dossier des captures", dir.as_str()),
-                            ("Copier chaque capture", "Prête à coller avec Ctrl + V."),
-                            ("Démarrer avec Windows", "Le raccourci est prêt dès l'ouverture de ta session."),
-                            ("Animations", "À couper sur un PC peu puissant."),
-                        ];
-                        for (i, (t, d)) in rows.into_iter().enumerate() {
-                            let y = c.y + i as f32 * RH;
-                            if i > 0 {
-                                p.fill(r(c.x + 20.0, y, c.w - 40.0, 1.0), 0.0, hair());
-                            }
-                            p.text(t, r(c.x + 20.0, y + 11.0, c.w - 180.0, 22.0), 14.0, 600, Al::L, fg());
-                            p.text(d, r(c.x + 20.0, y + 33.0, c.w - 180.0, 20.0), 12.5, 400, Al::L, soft());
-                            let me = sub(id("w-set"), i as u64);
-                            if i == 0 {
-                                if ui.button(p, me, r(c.right() - 130.0, y + 14.0, 110.0, 38.0), None, "Changer", Btn::Plain) {
-                                    self.cmds.push(Cmd::Browse);
-                                }
-                                continue;
-                            }
-                            let on = [false, self.cfg.autocopy, self.cfg.autostart, self.cfg.anims][i];
-                            if ui.toggle(p, me, c.right() - 64.0, y + 21.0, on) {
-                                match i {
-                                    1 => self.cfg.autocopy ^= true,
-                                    2 => {
-                                        self.cfg.autostart ^= true;
-                                        self.cmds.push(Cmd::ApplyAutostart);
-                                    }
-                                    _ => {
-                                        self.cfg.anims ^= true;
-                                        ui.still = !self.cfg.anims || !sys::animations_enabled();
-                                        self.toasts.still = !self.cfg.anims;
-                                    }
-                                }
-                                self.cmds.push(Cmd::Save);
-                            }
-                        }
-                    }
-                })
-            });
-
-            // Bas de page : étapes et boutons
-            let y = b.bottom() - 66.0;
-            p.fill(r(b.x + 1.0, b.bottom() - 84.0, b.w - 2.0, 1.0), 0.0, hair());
-            let k = ui.anim(id("w-dot"), v.step as f32, 260.0);
-            for i in 0..3 {
-                let d = (1.0 - (k - i as f32).abs()).max(0.0);
-                let c = r(b.mid().0 - 36.0 + i as f32 * 22.0 + (k - i as f32).clamp(-1.0, 0.0) * -14.0, y + 20.0, 8.0 + 14.0 * d, 8.0);
-                p.fill(c, 4.0, track());
-                p.with(d, |p| p.fill_brand(c, 4.0));
+        let b = r((w-720.0)/2.0,(h-500.0)/2.0+12.0*(1.0-open),720.0,500.0);
+        ui.block(r(0.0,0.0,w,h),id("welcome"));
+        p.fill(r(0.0,0.0,w,h),0.0,rgba(0,0.62*open));
+        p.shadow(b,22.0,30.0,0.5);
+        p.fill(b,22.0,card());
+        p.stroke(b,22.0,1.0,hair());
+        let t=ui.since(v.step_t0,0.0,260.0);
+        let x=b.x+38.0+(1.0-t)*22.0*v.dir;
+        let y=b.y+42.0;
+        let row=|dy:f32,dh:f32|r(x,y+dy,644.0,dh);
+        let mut go=None;
+        let mut leave=false;
+        let titles=["Bienvenue sur ZonShot !","Votre microphone","Qualité des enregistrements","Raccourcis clavier","Démarrage avec Windows","Récapitulatif","Votre ZonShot est prêt !"];
+        let progress=ui.anim(id("welcome-progress"),(v.step+1) as f32/7.0,240.0);
+        p.fill(r(b.x+38.0,b.y+22.0,644.0,4.0),2.0,track());
+        p.fill_brand(r(b.x+38.0,b.y+22.0,644.0*progress,4.0),2.0);
+        let center=matches!(v.step,0|6);
+        if center {
+            if let Some(logo)=&g.logo {
+                let at=r(b.mid().0-46.0,y+42.0,92.0,92.0);
+                p.image(logo,at,at,20.0,1.0);
             }
-            if v.step == 0 {
-                leave = ui.button(p, id("w-skip"), r(b.x + 28.0, y, 110.0, 46.0), None, "Passer", Btn::Plain);
-            } else if ui.button(p, id("w-back"), r(b.x + 28.0, y, 110.0, 46.0), None, "Retour", Btn::Plain) {
-                go = Some(v.step - 1);
+        }
+        p.text(titles[v.step],row(if center {160.0}else{0.0},45.0),28.0,700,if center {Al::M}else{Al::L},fg());
+        let detail=|p:&P,dy:f32,text:&str|p.text(text,row(dy,30.0),14.0,400,if center {Al::M}else{Al::L},soft());
+        match v.step {
+            0 => {
+                detail(p,216.0,"Configurons ensemble votre expérience pour que vous puissiez commencer");
+                detail(p,244.0,"à enregistrer et créer vos clips.");
             }
-            let l = if v.step == 2 { "C'est parti" } else { "Continuer" };
-            let yes = ui.button(p, id("w-next"), r(b.right() - 28.0 - 160.0, y, 160.0, 46.0), None, l, Btn::Main);
-            if yes || !self.recording && ui.focus == 0 && ui.key(0x0D, 0) {
-                if v.step == 2 {
-                    leave = true;
-                } else {
-                    go = Some(v.step + 1);
+            1 => {
+                detail(p,50.0,"Sélectionnez le microphone que vous souhaitez utiliser pendant vos enregistrements.");
+                let devices=v.mics.get_or_insert_with(crate::screens::mics);
+                let mut current=devices.iter().position(|(id,_)|id==&draft.mic_id).unwrap_or(0);
+                let name=devices.get(current).map_or("Aucun microphone",|m|m.1.as_str());
+                p.text(name,row(104.0,36.0),16.0,600,Al::L,fg());
+                if !devices.is_empty() {
+                    if ui.button(p,id("mic-next"),r(x+494.0,y+104.0,150.0,36.0),None,"Micro suivant",Btn::Plain) {
+                        current=(current+1)%devices.len();
+                        draft.mic_id=devices[current].0.clone();
+                        v.meter=None;
+                    }
+                    detail(p,156.0,"Activer le microphone");
+                    if ui.toggle(p,id("mic-on"),x+600.0,y+159.0,draft.mic) {
+                        draft.mic ^= true;
+                        draft.mic_id=devices[current].0.clone();
+                        v.meter=None;
+                    }
+                    detail(p,206.0,&format!("Volume d’entrée · {} %",draft.mic_vol));
+                    if let Some(vol)=ui.slider(p,id("mic-vol"),r(x+320.0,y+206.0,324.0,30.0),draft.mic_vol,0,200) {draft.mic_vol=vol;}
+                    if ui.button(p,id("test-mic"),r(x,y+265.0,182.0,40.0),None,if v.meter.is_some(){"Arrêter le test"}else{"Tester le microphone"},Btn::Plain) {
+                        v.meter=if v.meter.is_some(){None}else{crate::screens::meter(&devices[current].0)};
+                        v.meter_error=v.meter.is_none();
+                    }
+                    if let Some(m)=&v.meter {
+                        let level=unsafe{m.GetPeakValue()}.unwrap_or(0.0).clamp(0.0,1.0);
+                        p.fill(r(x+204.0,y+279.0,440.0,12.0),6.0,track());
+                        if level>0.0 {p.fill_brand(r(x+204.0,y+279.0,440.0*level,12.0),6.0);}
+                        ui.moving=true;
+                    } else if v.meter_error {detail(p,315.0,"Impossible de lire le niveau du microphone.");}
                 }
             }
-        });
-        if let Some(n) = go.filter(|_| v.leaving.is_none()) {
-            v.dir = if n > v.step { 1.0 } else { -1.0 };
-            v.step = n;
-            v.step_t0 = Instant::now();
-            self.recording = false;
-            ui.focus = 0;
-            ui.moving = true;
+            2 => {
+                let screen=crate::screens::pick(&draft.screen).map_or((1920,1080),|s|s.size);
+                let (height,fps,quality)=draft.plan();
+                let mut resolutions=vec![720,1080,1440,2160];
+                resolutions.retain(|n|*n<=screen.1 && *n as u64*screen.0 as u64<=4096*screen.1 as u64);
+                if resolutions.is_empty(){resolutions.push(720);}
+                detail(p,38.0,if crate::moteur::ready() {"Activer l’enregistrement vidéo"}else{"Activer la vidéo · Téléchargement du moteur OBS à la validation"});
+                if ui.toggle(p,id("wizard-video"),x+600.0,y+40.0,draft.on) {draft.on ^= true;}
+                let names:Vec<_>=resolutions.iter().map(|n|format!("{n}p")).collect();
+                let labels:Vec<_>=names.iter().map(String::as_str).collect();
+                let choices=[("Résolution · détail de l’image",labels.as_slice(),resolutions.iter().position(|n|*n==height).unwrap_or(0)),
+                    ("Images/s · fluidité",&["30 FPS","60 FPS"][..],usize::from(fps>=60)),
+                    ("Qualité · débit vidéo",&["Économique","Équilibrée","Élevée","Maximale"][..],quality.min(3))];
+                for (i,(label,options,current)) in choices.into_iter().enumerate() {
+                    let dy=86.0+i as f32*58.0;
+                    detail(p,dy,label);
+                    if let Some(k)=ui.segment(p,sub(id("quality"),i as u64),r(x+226.0,y+dy-3.0,418.0,38.0),options,current) {
+                        draft.preset=crate::config::CUSTOM_PRESET;
+                        draft.height=if i==0 {resolutions[k]}else{height};
+                        draft.fps=if i==1 {[30,60][k]}else{fps};
+                        draft.quality=if i==2 {k}else{quality};
+                        draft.on=true;
+                    }
+                }
+                detail(p,258.0,"MP4 · H.264 · Encodeur choisi automatiquement par le moteur OBS");
+                detail(p,299.0,&format!("Espace estimé pour 1 minute · {:.0} Mo",draft.kbps(screen) as f64*0.0075));
+            }
+            3 => {
+                detail(p,48.0,"Une même touche démarre et arrête l’enregistrement, même en arrière-plan.");
+                for (i,label) in ["Démarrer / arrêter","Créer un clip instantané"].iter().enumerate() {
+                    let dy=112.0+i as f32*80.0;
+                    let key=if i==0{draft.rec_key}else{draft.clip_key};
+                    let rec=self.recording && self.rec_key==i+2;
+                    detail(p,dy,label);
+                    p.text(&if rec {"Appuyez sur une touche".into()}else{key.label()},r(x+250.0,y+dy,240.0,30.0),15.0,600,Al::L,fg());
+                    if ui.button(p,sub(id("setup-key"),i as u64),r(x+516.0,y+dy-5.0,128.0,40.0),None,"Modifier",Btn::Plain) {
+                        self.recording=true;
+                        self.rec_key=i+2;
+                    }
+                }
+                if ui.button(p,id("reset-record"),r(x,y+278.0,220.0,40.0),None,"Rétablir les raccourcis",Btn::Plain) {
+                    let defaults=crate::config::Video::default();
+                    draft.rec_key=defaults.rec_key;
+                    draft.clip_key=defaults.clip_key;
+                }
+            }
+            4 => {
+                detail(p,66.0,"Souhaitez-vous que ZonShot démarre automatiquement avec Windows ?");
+                detail(p,102.0,"ZonShot se lancera à l’ouverture de votre session si vous choisissez Oui.");
+                for (i,label) in ["Oui, démarrer ZonShot avec Windows","Non, démarrer ZonShot manuellement"].iter().enumerate() {
+                    if ui.button(p,sub(id("auto"),i as u64),row(160.0+70.0*i as f32,50.0),None,label,if v.auto==Some(i==0){Btn::Main}else{Btn::Plain}) {v.auto=Some(i==0);}
+                }
+            }
+            5 => {
+                let (res,fps,q)=draft.plan();
+                let mic=if draft.mic {v.mics.as_ref().and_then(|list|list.iter().find(|m|m.0==draft.mic_id)).map_or("Micro par défaut",|m|m.1.as_str())}else{"Désactivé"};
+                let lines=[(1,format!("Microphone · {mic}")),(2,format!("{} · {res}p · {fps} FPS · MP4 / H.264",["Économique","Équilibrée","Élevée","Maximale"][q.min(3)])),
+                    (3,format!("Enregistrement {} · Clip {}",draft.rec_key.label(),draft.clip_key.label())),
+                    (4,format!("Démarrage avec Windows · {}",if v.auto.unwrap_or(self.cfg.autostart){"Oui"}else{"Non"}))];
+                for (i,(step,label)) in lines.iter().enumerate() {
+                    let dy=66.0+65.0*i as f32;
+                    p.text(label,r(x,y+dy,500.0,38.0),14.0,500,Al::L,fg());
+                    if ui.button(p,sub(id("revise"),i as u64),r(x+520.0,y+dy,124.0,38.0),None,"Modifier",Btn::Plain){go=Some(*step);}
+                }
+            }
+            _ => {
+                detail(p,216.0,"Votre environnement est configuré. Vous pouvez maintenant enregistrer");
+                detail(p,244.0,"vos vidéos, créer des clips et profiter de toutes les fonctionnalités de ZonShot.");
+            }
+        }
+        let foot=b.bottom()-68.0;
+        if ui.button(p,id("w-back"),r(b.x+30.0,foot,112.0,44.0),None,if v.step==0{"Passer"}else{"Retour"},Btn::Plain) {
+            if v.step==0 {leave=true;}else{go=Some(v.step-1);}
+        }
+        let title=match v.step {0=>"Commencer la configuration",5=>"Valider",6=>"Lancer ZonShot",_=>"Continuer"};
+        if ui.button(p,id("w-next"),r(b.right()-278.0,foot,248.0,44.0),None,title,Btn::Main) && !self.recording {
+            if v.step==6 {leave=true;}else{
+                if v.step==5 {
+                    self.cfg.video=draft.clone();
+                    if draft.on && !crate::moteur::ready() { self.cmds.push(Cmd::Video(crate::clips::Do::Install)); }
+                    if let Some(on)=v.auto.filter(|b|*b!=self.cfg.autostart) {
+                        self.cfg.autostart=on;
+                        self.cmds.push(Cmd::ApplyAutostart);
+                    }
+                    self.cmds.push(Cmd::Save);
+                }
+                go=Some(v.step+1);
+            }
+        }
+        if let Some(n)=go {
+            v.dir=if n>v.step {1.0}else{-1.0};
+            v.step=n;
+            v.step_t0=Instant::now();
+            v.meter=None;
+            self.recording=false;
+            ui.focus=0;
+            ui.moving=true;
         }
         if leave && v.leaving.is_none() {
-            self.recording = false;
-            v.leaving = Some(Instant::now());
-            ui.moving = true;
+            self.recording=false;
+            v.leaving=Some(Instant::now());
+            ui.moving=true;
         }
-        self.welcome = Some(v);
+        self.welcome=Some(v);
     }
 }
 

@@ -165,11 +165,12 @@ pub fn http(verb: PCWSTR, host: &str, path: &str, headers: &str, body: &[u8]) ->
             let mut sent = 0usize;
             while sent < body.len() {
                 let mut n = 0u32;
-                WinHttpWriteData(r.0, Some(body[sent..].as_ptr() as *const _), (body.len() - sent) as u32, &mut n).map_err(|_| ())?;
+                WinHttpWriteData(r.0, Some(body[sent..].as_ptr() as *const _), (body.len() - sent).min(256 * 1024) as u32, &mut n).map_err(|_| ())?;
                 if n == 0 {
                     return Err(());
                 }
                 sent += n as usize;
+                crate::transfers::written(sent as u64);
             }
         }
         WinHttpReceiveResponse(r.0, std::ptr::null_mut()).map_err(|_| ())?;

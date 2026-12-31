@@ -3,7 +3,7 @@ members = ["installateur"]
 
 [package]
 name = "zonshot"
-version = "1.28.0"
+version = "1.29.0"
 edition = "2021"
 description = "Capture d'écran légère pour Windows 10 et 11"
 
@@ -16,6 +16,8 @@ path = "src/main.rs"
 e2e = []
 
 [dependencies]
+qrcode = { version = "0.15", default-features = false }
+ort = { version = "=2.0.0-rc.12", default-features = false, features = ["std", "load-dynamic", "api-24", "cuda"] }
 png = { version = "0.18", default-features = false }
 windows-core = "0.62"
 windows-numerics = "0.3"
@@ -43,6 +45,7 @@ features = [
   "Win32_Graphics_Gdi",
   "Win32_Graphics_Imaging",
   "Win32_Media_Audio",
+  "Win32_Media_Audio_Endpoints",
   "Win32_Media_MediaFoundation",
   "Win32_Media_Speech",
   "Win32_Devices_Display",

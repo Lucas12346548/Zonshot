@@ -248,6 +248,7 @@ pub fn upload(live: &mut Live, path: &Path, subfolder: &str) -> R<Sent> {
     };
     let arg = format!("{{\"path\":{},\"mode\":\"add\",\"autorename\":true,\"mute\":true}}", json_ascii(&dropbox_path));
     let head = format!("Authorization: Bearer {token}\r\nDropbox-API-Arg: {arg}\r\nContent-Type: application/octet-stream\r\n");
+    crate::transfers::begin(0, bytes.len() as u64);
     let (c, reply) = http(w!("POST"), CONTENT_HOST, "/2/files/upload", &head, &bytes)?;
     if c != 200 {
         return Err(Err_::Auth(json_str(&reply, "error_summary").unwrap_or_else(|| format!("code {c}"))));
@@ -307,4 +308,3 @@ pub fn forget() {
 pub fn is_connected() -> bool {
     store_file().exists()
 }
-

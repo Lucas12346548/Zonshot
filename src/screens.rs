@@ -138,3 +138,12 @@ pub fn has_gpu(vendor: &str) -> bool {
         i += 1;
     }
 }
+pub fn meter(id: &str) -> Option<windows::Win32::Media::Audio::Endpoints::IAudioMeterInformation> {
+    use windows::Win32::Media::Audio::*;
+    use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_ALL};
+    unsafe {
+        let all: IMMDeviceEnumerator = CoCreateInstance(&MMDeviceEnumerator, None, CLSCTX_ALL).ok()?;
+        let device = all.GetDevice(&windows::core::HSTRING::from(id)).ok()?;
+        device.Activate(CLSCTX_ALL,None).ok()
+    }
+}

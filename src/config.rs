@@ -56,6 +56,7 @@ pub struct Config {
     pub anims: bool,
     /// La page de bienvenue a été vue.
     pub welcomed: bool,
+    pub tube_dir: Option<PathBuf>,
     /// Dernière version dont les notes ont été ouvertes.
     pub notes_seen: String,
     /// Envoyer chaque nouvelle capture vers Google Drive.
@@ -172,7 +173,7 @@ impl Video {
         // Une image de plus par seconde coûte moins cher que la précédente.
         let speed = 30.0 + (fps as f32 - 30.0).max(0.0) * 0.6;
         // Débit allégé d'environ un tiers : des fichiers bien plus légers, à qualité proche.
-        let bits = w as f32 * h as f32 * speed * [0.057, 0.070, 0.113][q.min(2)];
+        let bits = w as f32 * h as f32 * speed * [0.057, 0.070, 0.113, 0.16][q.min(3)];
         ((bits / 1000.0) as u32).clamp(600, 120_000)
     }
 
@@ -206,7 +207,7 @@ impl Video {
             "preset" => self.preset = v.parse().ok().filter(|i| *i < PRESETS.len()).unwrap_or(self.preset),
             "height" => self.height = v.parse().ok().filter(|n| HEIGHTS.contains(n)).unwrap_or(self.height),
             "fps" => self.fps = v.parse().ok().filter(|n| FPS.contains(n)).unwrap_or(self.fps),
-            "quality" => self.quality = v.parse().ok().filter(|n| *n < 3).unwrap_or(self.quality),
+            "quality" => self.quality = v.parse().ok().filter(|n| *n < 4).unwrap_or(self.quality),
             "screen" => self.screen = v.into(),
             "cursor" => self.cursor = b,
             "desk" => self.desk = b,
@@ -333,6 +334,7 @@ impl Default for Config {
             corners: 1,
             anims: true,
             welcomed: false,
+            tube_dir: None,
             notes_seen: String::new(),
             cloud_auto: false,
             cloud_auto_od: false,
@@ -417,6 +419,7 @@ impl Config {
                 "corners" => c.corners = v.parse().ok().filter(|i| *i < look::ROUND.len()).unwrap_or(1),
                 "anims" => c.anims = b,
                 "welcomed" => c.welcomed = b,
+                "tube_dir" if !v.is_empty() => c.tube_dir = Some(v.into()),
                 "notes_seen" => c.notes_seen = v.into(),
                 "cloud_auto" => c.cloud_auto = b,
                 "cloud_auto_od" => c.cloud_auto_od = b,
@@ -455,7 +458,7 @@ impl Config {
             self.format.ext(), self.quality, self.notify as u8, self.host,
             self.gif_key.mods, self.gif_key.vk, self.read_key.mods, self.read_key.vk, self.keyviz, self.keyviz_corner, self.keyviz_mouse as u8, self.film_sound, b(self.film_card), self.film_screen, self.gif_fps, self.gif_max,
             self.theme, self.accent, self.custom, self.corners, b(self.anims), b(self.welcomed), self.notes_seen, b(self.cloud_auto), b(self.cloud_auto_od), b(self.cloud_auto_db), b(self.cloud_link_clip)
-        ) + &self.video.write() + &format!("history_key={},{}\nmonitor={}\nprivate_filter={}\nretention={}\n",
+        ) + &self.video.write() + &self.tube_dir.as_ref().map(|p|format!("tube_dir={}\n",p.display())).unwrap_or_default() + &format!("history_key={},{}\nmonitor={}\nprivate_filter={}\nretention={}\n",
             self.history_key.mods, self.history_key.vk, b(self.monitor), b(self.private_filter), self.retention)
     }
 

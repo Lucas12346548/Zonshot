@@ -118,7 +118,7 @@ fn u32le(z: &[u8], o: usize) -> Option<usize> {
 
 /// Extrait de l'archive le fichier dont le nom finit par `suffix`, et vérifie
 /// son CRC. Lecture du catalogue central du zip, aucune dépendance en plus.
-fn extract(z: &[u8], suffix: &str) -> Result<Vec<u8>, String> {
+pub(crate) fn extract(z: &[u8], suffix: &str) -> Result<Vec<u8>, String> {
     let bad = || "Archive ffmpeg invalide. Réessaie.".to_string();
     // Fin du catalogue central (EOCD), cherchée depuis la fin.
     let mut i = z.len().checked_sub(22).ok_or_else(bad)?;
