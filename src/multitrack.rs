@@ -15,6 +15,17 @@ use std::{
 use windows::Win32::Foundation::{HWND, RECT};
 
 const HIDDEN: u32 = 0x0800_0000;
+
+fn tool_button(ui: &mut Ui, p: &mut P, idn: Id, b: R, icon: Ic, label: &str, enabled: bool) -> bool {
+    if enabled { return ui.button(p, idn, b, Some(icon), label, Btn::Plain); }
+    p.fill(b, 10.0, well());
+    p.stroke(b, 10.0, 1.0, hair());
+    let tw = p.width(label, 14.0, 600);
+    let x = b.mid().0 - (tw + 28.0) / 2.0;
+    p.icon(icon, (if label.is_empty() { b.mid().0 } else { x + 8.0 }, b.mid().1), 17.0, soft());
+    if !label.is_empty() { p.text(label, r(x + 24.0, b.y, tw + 4.0, b.h), 14.0, 600, Al::L, soft()); }
+    false
+}
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
 pub enum Kind {
     Video,
@@ -624,6 +635,7 @@ struct Drag {
     original: Item,
     before: Project,
     x: f32,
+    y: f32,
     edge: i8,
 }
 struct RenderJob {
@@ -696,8 +708,10 @@ impl Panel {
             "export_menu": self.export_menu,
             "media": self.media.len(), "menu": self.project_menu,
             "thumbnails": self.thumbs.len(),
+            "thumbnail_paths": self.thumbs.keys().collect::<Vec<_>>(),
             "media_paths": self.media.iter().map(|m| &m.path).collect::<Vec<_>>(),
             "preview": self.player.is_some(), "export": self.export.is_some(),
+            "preview_end": self.preview_end,
             "message": self.message, "path": self.path
         }).to_string();
         thread_local! { static LAST: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) }; }
@@ -795,13 +809,8 @@ impl Panel {
                 self.track_scroll = 0;
                 self.prop_scroll = 0.0;
                 self.revision += 1;
-                if self.project.items.len() == 1 {
-                    let item = &self.project.items[0];
-                    if item.kind == Kind::Video && item.start == 0.0 && item.offset == 0.0 && item.speed == 1.0 && item.fade_in == 0.0 && item.fade_out == 0.0 && self.project.aspect == 0 {
-                        self.initial_preview = Some(item.path.clone());
-                    }
-                }
                 self.message.clear();
+                self.refresh_preview();
             }
             Err(e) => self.message = format!("Projet illisible : {e}"),
         }
@@ -840,7 +849,7 @@ impl Panel {
         let codec = project.codec.min(2);
         let project_name = Input::of(&project.name);
         let (thumb_tx, thumb_rx) = mpsc::channel();
-        Self {
+        let mut panel = Self {
             media,
             imported,
             imports: None,
@@ -891,7 +900,9 @@ impl Panel {
             thumb_rx,
             thumb_pending: Default::default(),
             bad_thumbs: Default::default(),
-        }
+        };
+        panel.refresh_preview();
+        panel
     }
     fn checkpoint(&mut self, before: Project) {
         self.undo.push(before);
@@ -906,20 +917,42 @@ impl Panel {
         self.video_tracks = self.project.video_tracks.clamp(2, 32).max(self.project.items.iter().filter(|i| i.track < 32).map(|i| i.track + 1).max().unwrap_or(2));
         self.audio_tracks = self.project.audio_tracks.clamp(2, 32).max(self.project.items.iter().filter(|i| i.track >= 32).map(|i| i.track - 31).max().unwrap_or(2));
         self.revision += 1;
-        self.changed = (self.preview_enabled && !self.project.items.is_empty()).then(Instant::now);
-        self.autoplay = false;
-        self.playing = false;
-        if let Some(p) = &self.player {
-            p.pause(true);
-        }
+        self.refresh_preview();
         if let Err(e) = save(&self.project, &self.path) {
             self.message = format!("Sauvegarde impossible : {e}");
         }
         self.files = projects();
     }
+
+    /// Invalide le lecteur précédent dès que le montage change.
+    fn refresh_preview(&mut self) {
+        self.message.clear();
+        self.player = None;
+        self.initial_preview = None;
+        self.changed = None;
+        self.preview_offset = 0.0;
+        self.preview_end = None;
+        self.library_preview = false;
+        self.autoplay = false;
+        self.playing = false;
+        self.playhead = self.playhead.min(self.project.duration());
+        self.preview_enabled = !self.project.items.is_empty();
+        if !self.preview_enabled { return; }
+        if let [i] = self.project.items.as_slice() {
+            if i.kind == Kind::Video && self.project.aspect == 0 && i.start == 0.0
+                && i.offset == 0.0 && i.speed == 1.0 && i.fade_in == 0.0
+                && i.fade_out == 0.0 && i.volume == 1.0 && (i.length - i.source_length).abs() < 0.01 {
+                self.initial_preview = Some(i.path.clone());
+                return;
+            }
+        }
+        if crate::ffmpeg::ready() {
+            self.changed = Some(Instant::now());
+        } else {
+            self.message = "Clique sur Lecture pour activer l’aperçu du montage avec FFmpeg.".into();
+        }
+    }
     fn add(&mut self, path: PathBuf, kind: Kind, duration: f64, track: usize, start: f64) {
-        let first = self.project.items.is_empty();
-        let initial = (first && kind == Kind::Video && start == 0.0 && self.project.aspect == 0).then(|| path.clone());
         let before = self.project.clone();
         let track = if kind == Kind::Audio {
             track.max(32)
@@ -934,16 +967,7 @@ impl Panel {
         self.selected = Some(i.id);
         self.text = Input::of(&i.text);
         self.project.items.push(i);
-        if first {
-            self.preview_offset = 0.0;
-            self.preview_end = None;
-            self.preview_enabled = true;
-            self.initial_preview = initial;
-        }
         self.checkpoint(before);
-        if self.initial_preview.is_some() {
-            self.changed = None;
-        }
     }
     fn append(&mut self, n: usize) {
         if let Some(m) = self.media.get(n).cloned() {
@@ -989,7 +1013,10 @@ impl Panel {
                 }
                 Ok(path) => {
                     let _ = std::fs::remove_file(path);
-                    if self.preview_enabled && self.changed.is_none() { self.changed = Some(Instant::now()); }
+                    if self.preview_enabled && self.changed.is_none() && self.initial_preview.is_none()
+                        && (self.player.is_none() || self.preview_end.is_some()) && crate::ffmpeg::ready() {
+                        self.changed = Some(Instant::now());
+                    }
                 }
                 Err(e) if rev == self.revision => { self.message = e; self.autoplay = false; }
                 Err(_) => (),
@@ -1062,13 +1089,19 @@ impl Panel {
 
     fn seek_to(&mut self, time: f64) {
         self.playhead = time.clamp(0.0, self.project.duration());
-        if self.library_preview || self.preview_end.is_some_and(|end| self.playhead < self.preview_offset || self.playhead >= end) {
+        if self.initial_preview.is_some() { return; }
+        if self.library_preview || self.player.is_none() || self.preview_end.is_some_and(|end| self.playhead < self.preview_offset || self.playhead >= end) {
             self.player = None;
             self.library_preview = false;
             self.preview_enabled = true;
             self.autoplay = self.playing;
             self.playing = false;
-            self.changed = Some(Instant::now() - std::time::Duration::from_secs(1));
+            if crate::ffmpeg::ready() {
+                self.changed = Some(Instant::now() - std::time::Duration::from_secs(1));
+            } else {
+                self.changed = None;
+                self.message = "Clique sur Lecture pour activer l’aperçu du montage avec FFmpeg.".into();
+            }
         } else if let Some(p) = &self.player {
             p.seek((self.playhead - self.preview_offset).max(0.0));
         }
@@ -1222,10 +1255,10 @@ impl Panel {
         }
         let scale = dpi / 96.0;
         let top = 94.0;
-        let side = ((w - 32.0) / 2.0).clamp(190.0, 900.0);
+        let side = ((w - 32.0) * 0.36).clamp(190.0, 520.0);
         let props = 0.0;
         let midw = (w - side - props - 32.0).max(100.0);
-        let bottom = (h * 0.40).clamp(220.0, 420.0);
+        let bottom = (h * 0.40).clamp(220.0, 270.0);
         let timeline_y = h - bottom - 8.0;
         let workspace_h = (timeline_y - top - 8.0).max(80.0);
         let mid = if self.fullscreen {
@@ -1245,24 +1278,42 @@ impl Panel {
             self.player = crate::player::Player::open(hwnd, &path, rect);
             if let Some(player) = &self.player {
                 player.pause(true);
+                player.seek(self.playhead);
                 self.preview_enabled = true;
             } else {
                 self.message = "Aperçu indisponible : installe le lecteur vidéo dans Vidéos.".into();
             }
         }
         self.poll(hwnd, rect);
+        if let Some(pl) = &self.player {
+            pl.place(rect);
+            let st = pl.state();
+            if st.failed {
+                self.playing = false;
+                self.message = "Impossible de démarrer le lecteur vidéo.".into();
+            } else if self.playing && !self.library_preview {
+                self.playhead = (st.pos + self.preview_offset).min(self.project.duration());
+            }
+            if st.ended && (self.library_preview || self.preview_end.is_none_or(|end| end >= self.project.duration() - 0.08)) {
+                self.playing = false;
+            }
+        }
+        if !self.library_preview && self.preview_end.is_some_and(|end| self.playhead >= end - 0.08 && end < self.project.duration() - 0.08) && self.playing {
+            self.seek_to(self.preview_end.unwrap());
+        }
         p.fill(r(0.0, 0.0, w, h), 0.0, well());
         ui.block(r(0.0, 0.0, w, h), id("multi-bg"));
         p.fill(r(0.0, 40.0, w, 46.0), 0.0, card());
         p.fill(r(0.0, 86.0, w, 1.0), 0.0, hair());
         p.text(
-            "Montage multipiste",
+            if self.fullscreen { "Aperçu en plein écran" } else { "Montage multipiste" },
             r(18.0, 46.0, 200.0, 38.0),
             20.0,
             700,
             Al::L,
             fg(),
         );
+        if !self.fullscreen {
         if ui.button(
             p,
             id("multi-close"),
@@ -1296,28 +1347,16 @@ impl Panel {
             self.project_scroll = 0.0;
         }
         let compact_header = w < 900.0;
-        if ui.button(
-            p,
-            id("multi-undo"),
-            r(416.0, 47.0, if compact_header { 36.0 } else { 90.0 }, 36.0),
-            Some(Ic::Undo),
-            if compact_header { "" } else { "Annuler" },
-            Btn::Plain,
-        ) {
+        if tool_button(ui, p, id("multi-undo"), r(416.0, 47.0, if compact_header { 36.0 } else { 90.0 }, 36.0),
+            Ic::Undo, if compact_header { "" } else { "Annuler" }, !self.undo.is_empty()) {
             if let Some(prev) = self.undo.pop() {
                 self.redo.push(std::mem::replace(&mut self.project, prev));
                 self.selected = None;
                 self.commit();
             }
         }
-        if ui.button(
-            p,
-            id("multi-redo"),
-            r(if compact_header { 456.0 } else { 510.0 }, 47.0, if compact_header { 36.0 } else { 96.0 }, 36.0),
-            Some(Ic::Redo),
-            if compact_header { "" } else { "Rétablir" },
-            Btn::Plain,
-        ) {
+        if tool_button(ui, p, id("multi-redo"), r(if compact_header { 456.0 } else { 510.0 }, 47.0, if compact_header { 36.0 } else { 96.0 }, 36.0),
+            Ic::Redo, if compact_header { "" } else { "Rétablir" }, !self.redo.is_empty()) {
             if let Some(next) = self.redo.pop() {
                 self.undo.push(std::mem::replace(&mut self.project, next));
                 self.selected = None;
@@ -1337,17 +1376,24 @@ impl Panel {
             self.playing = false;
             if let Some(player) = &self.player { player.pause(true); }
         }
+        }
         if self.fullscreen && !self.export_menu {
             p.fill(frame, 8.0, card());
             if ui.button(
                 p,
                 id("multi-full-back"),
-                r(w - 362.0, 49.0, 110.0, 32.0),
+                r(w - 154.0, 47.0, 140.0, 36.0),
                 Some(Ic::Collapse),
-                "Réduire",
+                "Quitter le plein écran",
                 Btn::Plain,
             ) {
                 self.fullscreen = false;
+            }
+            if ui.button(p, id("multi-full-play"), r(w / 2.0 - 20.0, 49.0, 40.0, 32.0), Some(if self.playing { Ic::Pause } else { Ic::Play }), "", Btn::Plain) {
+                if let Some(player) = &self.player {
+                    self.playing = !self.playing;
+                    player.pause(!self.playing);
+                }
             }
             if let Some(pl) = &self.player {
                 pl.place(rect);
@@ -1488,20 +1534,6 @@ impl Panel {
             let (cx, cy) = frame.mid();
             p.icon(Ic::Film, (cx, cy - 15.0), 32.0, soft());
             p.text("Aperçu du montage", r(frame.x + 8.0, cy + 10.0, frame.w - 16.0, 26.0), 14.0, 600, Al::M, soft());
-        }
-        if let Some(pl) = &self.player {
-            pl.place(rect);
-            let st = pl.state();
-            if self.playing {
-                if !self.library_preview {
-                    self.playhead = st.pos + self.preview_offset;
-                }
-                if st.ended && (self.library_preview || self.preview_end.is_none_or(|end| end >= self.project.duration() - 0.08)) { self.playing = false; }
-            }
-        }
-        if !self.library_preview && self.preview_end.is_some_and(|end| self.playhead >= end - 0.08 && end < self.project.duration() - 0.08) && self.playing {
-            let end = self.preview_end.unwrap();
-            self.seek_to(end);
         }
         let controls_y = mid.bottom() + 2.0;
         let transport = mid.mid().0 - 115.0;
@@ -1925,14 +1957,11 @@ impl Panel {
             ("Supprimer", Ic::Trash, 2),
             ("Texte", Ic::Text, 3),
         ] {
-            if ui.button(
-                p,
-                sub(id("multi-tool"), action),
-                r(x, y, if b.w >= 700.0 { 104.0 } else { 34.0 }, 30.0),
-                Some(ic),
-                if b.w >= 700.0 { name } else { "" },
-                Btn::Plain,
-            ) {
+            let enabled = action == 3 || self.selected.is_some_and(|id| self.project.items.iter().any(|i| {
+                i.id == id && (action != 0 || (self.playhead > i.start + 0.04 && self.playhead < i.end() - 0.04))
+            }));
+            if tool_button(ui, p, sub(id("multi-tool"), action), r(x, y, if b.w >= 700.0 { 104.0 } else { 34.0 }, 30.0),
+                ic, if b.w >= 700.0 { name } else { "" }, enabled) {
                 let old = self.project.clone();
                 match action {
                     0 => {
@@ -2195,6 +2224,7 @@ impl Panel {
                         original: item.clone(),
                         before: self.project.clone(),
                         x: ui.mouse.0,
+                        y: ui.mouse.1,
                         edge,
                     });
                 }
@@ -2205,15 +2235,20 @@ impl Panel {
         ui.set_clip(None);
         if let Some(d) = &self.drag {
             let dx = (ui.mouse.0 - d.x) as f64 / self.zoom as f64;
+            let dragging = (ui.mouse.0 - d.x).abs() > 3.0 || (ui.mouse.1 - d.y).abs() > 3.0;
             let orig = d.original.clone();
             let edge = d.edge;
             let idn = d.id;
-            let snapped = if edge == 1 {
+            let snapped = if edge == 1 && (!dragging || dx.abs() < 0.001) { orig.end() } else if !dragging { orig.start } else if edge == 1 {
                 self.snapped(orig.end() + dx, idn)
+            } else if dx.abs() < 0.001 {
+                orig.start
             } else {
                 self.snapped(orig.start + dx, idn)
             };
             if let Some(i) = self.project.items.iter_mut().find(|i| i.id == idn) {
+                if !dragging { *i = orig.clone(); }
+                else {
                 match edge {
                     -1 => {
                         let end = orig.end();
@@ -2243,11 +2278,19 @@ impl Panel {
                         }
                     }
                 }
+                }
             }
             if ui.active == 0 {
                 let d = self.drag.take().unwrap();
-                if (ui.mouse.0 - d.x).abs() > 1.0 {
+                let moved = self.project.items.iter().find(|i| i.id == d.id)
+                    .is_some_and(|i| i.track != d.original.track || (i.start - d.original.start).abs() > 0.001
+                        || (i.length - d.original.length).abs() > 0.001 || (i.offset - d.original.offset).abs() > 0.001);
+                if moved {
                     self.checkpoint(d.before);
+                } else {
+                    let at = (self.time_scroll + ((ui.mouse.0 - origin) / self.zoom as f32) as f64)
+                        .clamp(d.original.start, d.original.end());
+                    self.seek_to(at);
                 }
             }
         }
@@ -2345,6 +2388,35 @@ mod tests {
     fn audio_speed_filters() {
         assert_eq!(tempo(0.25), "atempo=0.5,atempo=0.500000");
         assert_eq!(tempo(4.0), "atempo=2,atempo=2.000000");
+    }
+
+    #[test]
+    fn timeline_video_visible_aux_bonnes_positions() {
+        let ff = std::env::var_os("ZONSHOT_TEST_FFMPEG").map(PathBuf::from).unwrap_or_else(crate::ffmpeg::path);
+        if !ff.is_file() { return; }
+        let dir = std::env::temp_dir().join(format!("zonshot-positions-{}", now_id()));
+        std::fs::create_dir(&dir).unwrap();
+        let mut p = Project::default();
+        for (n, color) in ["red", "blue"].iter().enumerate() {
+            let src = dir.join(format!("source-{n}.mp4"));
+            let status = Command::new(&ff).args(["-v", "error", "-f", "lavfi", "-i", &format!("color=c={color}:s=160x90:r=30:d=2"), "-c:v", "libx264", "-threads", "2", "-pix_fmt", "yuv420p"])
+                .arg(&src).creation_flags(HIDDEN).status().unwrap();
+            assert!(status.success());
+            p.items.push(Item::new(n as u64 + 1, src, Kind::Video, n, if n == 0 { 0.0 } else { 0.5 }, if n == 0 { 2.0 } else { 0.75 }));
+        }
+        let out = dir.join("out.mp4");
+        let a = args(&ff, &p, &out, &dir, true, "libx264").unwrap();
+        let result = Command::new(&ff).args(a).current_dir(&dir).creation_flags(HIDDEN).output().unwrap();
+        assert!(result.status.success(), "{}", String::from_utf8_lossy(&result.stderr));
+        for (time, blue) in [(0.2, false), (0.8, true), (1.6, false)] {
+            let frame = Command::new(&ff).args(["-v", "error", "-ss", &time.to_string(), "-i"]).arg(&out)
+                .args(["-frames:v", "1", "-vf", "scale=1:1", "-pix_fmt", "rgb24", "-f", "rawvideo", "pipe:1"])
+                .creation_flags(HIDDEN).output().unwrap();
+            assert!(frame.status.success() && frame.stdout.len() == 3);
+            let rgb = frame.stdout;
+            assert!(if blue { rgb[2] > rgb[0] + 60 } else { rgb[0] > rgb[2] + 60 }, "{time}: {rgb:?}");
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
     #[test]
     fn real_ffmpeg_composite() {

@@ -1,6 +1,6 @@
 [package]
 name = "zonshot-installateur"
-version = "1.32.7"
+version = "1.32.8"
 edition = "2021"
 description = "Installateur de Zonshot"
 

@@ -1,5 +1,12 @@
 # Changements
 
+## Version 1.32.8
+
+1. La sélection d’un clip positionne l’aperçu au temps choisi. Les aperçus sont actualisés après modification et à la réouverture d’un projet.
+2. Les déplacements entre pistes sont enregistrés même sans déplacement horizontal. Les commandes indisponibles sont grisées.
+3. La bibliothèque et la timeline occupent moins d’espace inutile. Le plein écran dispose de commandes dédiées et masque les notifications de transfert.
+4. Les essais vidéo vérifient les couleurs réellement rendues aux différents instants d’un montage multipiste.
+
 ## Version 1.32.7
 
 1. Les commandes de lecture sont regroupées sous l’aperçu. Les actions du montage et de l’historique sont mieux espacées et identifiées.

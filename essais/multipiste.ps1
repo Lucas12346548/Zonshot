@@ -63,7 +63,7 @@ function Remplacer($texte) {
     [MultiTest.Win]::keybd_event(0x11,0,2,$zero)
     Coller $texte
 }
-function Glisser([double]$x, [double]$y, [double]$dx) {
+function Glisser([double]$x, [double]$y, [double]$dx, [double]$dy = 0) {
     $pt = New-Object MultiTest.Win+POINT
     $pt.X = [int]($x * $scale); $pt.Y = [int]($y * $scale)
     [void][MultiTest.Win]::ClientToScreen($ui,[ref]$pt)
@@ -72,7 +72,7 @@ function Glisser([double]$x, [double]$y, [double]$dx) {
     [MultiTest.Win]::mouse_event(2,0,0,0,$zero)
     Start-Sleep -Milliseconds 150
     foreach ($n in 1..12) {
-        [void][MultiTest.Win]::SetCursorPos(($pt.X + [int]($dx * $scale * $n / 12)),$pt.Y)
+        [void][MultiTest.Win]::SetCursorPos(($pt.X + [int]($dx * $scale * $n / 12)),($pt.Y + [int]($dy * $scale * $n / 12)))
         Start-Sleep -Milliseconds 35
     }
     [MultiTest.Win]::mouse_event(4,0,0,0,$zero)
@@ -119,9 +119,9 @@ try {
     [void][MultiTest.Win]::GetClientRect($ui,[ref]$rc)
     $scale = [MultiTest.Win]::GetDpiForWindow($ui) / 96.0
     $w = $rc.R / $scale; $h = $rc.B / $scale
-    $side = [Math]::Clamp(($w - 32)/2,190,900)
+    $side = [Math]::Clamp(($w - 32)*.36,190,520)
     $props = 0
-    $bottom = [Math]::Clamp($h * .40,220,420)
+    $bottom = [Math]::Clamp($h * .40,220,270)
     $ty = $h - $bottom - 8
     $bx = ($w - 410)/2
     $by = ($h - 390)/2
@@ -134,6 +134,7 @@ try {
     Coller ('"' + $image + '" "' + $sound + '"')
     Touche 0x0D
     Attendre 'import image et son' 45 { (Etat).media -ge 3 }
+    Attendre 'miniature image importée' 45 { (Etat).thumbnail_paths -contains $image }
     foreach ($f in @($image, $sound)) {
         $i = [array]::IndexOf((Etat).media_paths, $f)
         if ($i -lt 0) { throw "Média absent : $f" }
@@ -187,7 +188,7 @@ try {
     Attendre 'image précédente' 10 { (Etat).playhead -le $before }
     Clic ($transport + 212) $controls
     Attendre 'plein écran' 10 { (Etat).fullscreen -eq $true }
-    Clic ($w - 305) 65
+    Clic ($w - 84) 65
     Attendre 'sortie plein écran' 10 { (Etat).fullscreen -eq $false }
     # Sélection, coupe, duplication, suppression et texte.
     Clic ($origin + 30) ($ty + 102)
@@ -258,6 +259,27 @@ try {
     Attendre 'menu projets réouvert' 10 { (Etat).menu -eq $true }
     Touche 0x1B
     Attendre 'fermeture menu projets' 10 { (Etat).menu -eq $false }
+    # Deux vidéos distinctes sur deux pistes, déplacement et aperçu recomposé.
+    Clic 262 65
+    Attendre 'nouveau montage multipiste' 10 { (Etat).project.items.Count -eq 0 }
+    $other = Join-Path $dir 'seconde.mp4'
+    & $ff -v error -y -f lavfi -i 'color=c=blue:s=640x360:r=30:d=6' -c:v libx264 -threads 2 -pix_fmt yuv420p $other
+    if ($LASTEXITCODE) { throw 'Création seconde vidéo impossible' }
+    Clic (8 + $side/2) 225
+    Attendre 'dialogue seconde vidéo' 20 { [MultiTest.Win]::FindWindowW([NullString]::Value,'Importer des médias') -ne [IntPtr]::Zero }
+    Coller ('"' + $other + '"'); Touche 0x0D
+    Attendre 'seconde vidéo importée' 45 { (Etat).media_paths -contains $other }
+    $i = [array]::IndexOf((Etat).media_paths, $src)
+    Clic ($side - 40) (276 + 64 * $i)
+    Attendre 'première vidéo sur piste' 15 { (Etat).project.items | Where-Object { $_.path -eq $src -and $_.track -eq 0 } }
+    Clic (8 + $side/2) 151
+    Remplacer 'seconde'
+    Start-Sleep -Milliseconds 600
+    $fromY = 276
+    Glisser (8 + $side/2) $fromY (($origin + 60) - (8 + $side/2)) (($ty + 140) - $fromY)
+    Attendre 'seconde vidéo déposée sur piste 2' 20 { (Etat).project.items | Where-Object { $_.path -eq $other -and $_.track -eq 1 } }
+    Clic ($origin + 90) ($ty + 77)
+    Attendre 'aperçu vidéo multipiste recomposé' 120 { (Etat).preview -eq $true -and $null -ne (Etat).preview_end }
     Clic ($w - 62) 65
     Write-Output 'Essai multipiste terminé.'
 } catch {

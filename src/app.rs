@@ -1003,7 +1003,9 @@ impl App {
         }
         self.welcome(ui, p, g, w, h);
         self.editor(ui, p, w, h);
-        self.transfers.draw(ui, p, w, h);
+        if self.multi.is_none() {
+            self.transfers.draw(ui, p, w, h);
+        }
         self.window_buttons(ui, p, w);
         self.menu(ui, p, w, h);
         self.dialog(ui, p, w, h);
