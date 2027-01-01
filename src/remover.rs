@@ -10,7 +10,7 @@ use crate::{
 use std::{
     fs,
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, atomic::{AtomicBool, Ordering}},
 };
 
 const REV: &str = "aac41a2f9b42a1a43b6b386f938c8dfbad41e91f";
@@ -33,10 +33,16 @@ fn cuda_ready() -> bool {
         .all(|name| dirs.iter().any(|dir| dir.join(name).is_file()))
 }
 
-fn install(root: &Path) -> Rst<PathBuf> {
+fn check_cancel(cancel: &AtomicBool) -> Rst<()> {
+    if cancel.load(Ordering::Relaxed) { Err("Traitement annulé.".into()) } else { Ok(()) }
+}
+
+fn install(root: &Path, cancel: &AtomicBool) -> Rst<PathBuf> {
+    check_cancel(cancel)?;
     fs::create_dir_all(root).map_err(|e| sys::why(&e))?;
     let hub = format!("/ZhengPeng7/BiRefNet-V2-DIS5K/resolve/{REV}");
     for name in ["LICENSE", "LICENSE-DINOv3.md", "onnx/model.onnx"] {
+        check_cancel(cancel)?;
         let target = root.join(name.rsplit('/').next().unwrap());
         if target.is_file() {
             continue;
@@ -45,12 +51,13 @@ fn install(root: &Path) -> Rst<PathBuf> {
         if model {
             worker::post(Msg::MaskStatus("Téléchargement de BiRefNet-V2 · 1,25 Go"));
         }
-        crate::update::fetch_file(
+        crate::update::fetch_file_cancel(
             "huggingface.co",
             &format!("{hub}/{name}"),
             &target,
             if model { 1251744247 } else { 65536 },
             model.then_some(HASH),
+            Some(cancel),
         )
         .ok_or("Téléchargement du modèle ou de sa licence impossible.")?;
     }
@@ -67,7 +74,7 @@ fn install(root: &Path) -> Rst<PathBuf> {
         };
         let archive = root.join("ort.zip");
         if !archive.exists() {
-            crate::update::fetch_file("github.com", &path, &archive, 300000000, Some(hash))
+            crate::update::fetch_file_cancel("github.com", &path, &archive, 300000000, Some(hash), Some(cancel))
                 .ok_or("Téléchargement d’ONNX Runtime impossible.")?;
         }
         let zip = fs::read(&archive).map_err(|e| sys::why(&e))?;
@@ -96,8 +103,9 @@ fn install(root: &Path) -> Rst<PathBuf> {
     Ok(dll)
 }
 
-fn session(root: &Path, gpu: bool) -> Rst<ort::session::Session> {
-    let dll = install(root)?;
+fn session(root: &Path, gpu: bool, cancel: &AtomicBool) -> Rst<ort::session::Session> {
+    let dll = install(root, cancel)?;
+    check_cancel(cancel)?;
     ort::init_from(dll).map_err(|e| e.to_string())?.commit();
     let mut builder = ort::session::Session::builder()
         .map_err(|e| e.to_string())?
@@ -107,7 +115,7 @@ fn session(root: &Path, gpu: bool) -> Rst<ort::session::Session> {
         .map_err(|e| e.to_string())?
         .with_config_entry("session.intra_op.allow_spinning", "0")
         .map_err(|e| e.to_string())?
-        .with_intra_threads(4)
+        .with_intra_threads(2)
         .map_err(|e| e.to_string())?;
     if gpu {
         builder = builder
@@ -121,6 +129,7 @@ fn session(root: &Path, gpu: bool) -> Rst<ort::session::Session> {
 
 fn predict(
     session: &mut ort::session::Session,
+    options: &ort::session::RunOptions,
     input: &Pixels,
     x: usize,
     y: usize,
@@ -157,7 +166,7 @@ fn predict(
     let tensor = ort::value::Tensor::from_array(([1usize, 3, SIDE, SIDE], data))
         .map_err(|e| e.to_string())?;
     let output = session
-        .run(ort::inputs![tensor])
+        .run_with_options(ort::inputs![tensor], options)
         .map_err(|e| e.to_string())?;
     let (_, logits) = output[0]
         .try_extract_tensor::<f32>()
@@ -178,12 +187,28 @@ fn sample(mask: &[f32], x: usize, y: usize, w: usize, h: usize) -> f32 {
         + (at(a, b + 1) * (1.0 - dx) + at(a + 1, b + 1) * dx) * dy
 }
 
-fn segment(input: &Pixels, root: &Path, gpu: bool) -> Rst<Vec<u8>> {
-    let mut session = session(root, gpu)?;
+fn segment(input: &Pixels, root: &Path, gpu: bool, cancel: &AtomicBool) -> Rst<Vec<u8>> {
+    check_cancel(cancel)?;
+    let mut session = session(root, gpu, cancel)?;
+    check_cancel(cancel)?;
+    let options = ort::session::RunOptions::new().map_err(|e| e.to_string())?;
+    // Interrompt aussi une inférence ONNX déjà en cours lorsque l'utilisateur annule.
+    let done = AtomicBool::new(false);
+    std::thread::scope(|scope| {
+        let done_ref = &done;
+        let opts = &options;
+        let watcher = scope.spawn(move || {
+            while !done_ref.load(Ordering::Relaxed) {
+                if cancel.load(Ordering::Relaxed) { let _ = opts.terminate(); break; }
+                std::thread::park_timeout(std::time::Duration::from_millis(50));
+            }
+        });
+        let result = (|| {
     let (w, h) = (input.w as usize, input.h as usize);
-    let global = predict(&mut session, input, 0, 0, w, h)?;
+    let global = predict(&mut session, &options, input, 0, 0, w, h)?;
     let mut alpha = vec![0u8; w * h];
     for y in 0..h {
+        if y % 64 == 0 { check_cancel(cancel)?; }
         for x in 0..w {
             alpha[y * w + x] = (sample(&global, x, y, w, h) * 255.0).round() as u8;
         }
@@ -193,10 +218,12 @@ fn segment(input: &Pixels, root: &Path, gpu: bool) -> Rst<Vec<u8>> {
     }
     // Raffinement local uniquement près des contours. Le masque global reste
     // la référence aux bords des tuiles, pour conserver le contexte du sujet.
-    let mut sums = vec![0u16; w * h];
+    // Une seule carte de poids en plus du masque global. Les tuiles sont
+    // fusionnées au fur et à mesure pour limiter la mémoire des images 4K.
     let mut weights = vec![0u8; w * h];
     for y in (0..h).step_by(768) {
         for x in (0..w).step_by(768) {
+            check_cancel(cancel)?;
             let tw = (w - x).min(SIDE);
             let th = (h - y).min(SIDE);
             let edge = (0..th).step_by(8).any(|j| {
@@ -207,22 +234,26 @@ fn segment(input: &Pixels, root: &Path, gpu: bool) -> Rst<Vec<u8>> {
             if !edge {
                 continue;
             }
-            let tile = predict(&mut session, input, x, y, tw, th)?;
+            let tile = predict(&mut session, &options, input, x, y, tw, th)?;
             for j in 0..th {
                 for i in 0..tw {
                     let k = (y + j) * w + x + i;
                     let weight = (i.min(j).min(tw - i - 1).min(th - j - 1).min(128) / 16) as u8;
-                    sums[k] += weight as u16 * (sample(&tile, i, j, tw, th) * 255.0) as u16;
+                    if weight == 0 { continue; }
+                    let prior = 8 + weights[k] as u16;
+                    let value = (sample(&tile, i, j, tw, th) * 255.0).round() as u16;
+                    alpha[k] = ((alpha[k] as u16 * prior + value * weight as u16) / (prior + weight as u16)) as u8;
                     weights[k] += weight;
                 }
             }
         }
     }
-    for k in 0..alpha.len() {
-        let weight = weights[k] as u16;
-        alpha[k] = ((alpha[k] as u16 * 8 + sums[k]) / (8 + weight)) as u8;
-    }
     Ok(alpha)
+        })();
+        done.store(true, Ordering::Relaxed);
+        watcher.thread().unpark();
+        result
+    })
 }
 
 pub struct ResultImage {
@@ -238,8 +269,8 @@ fn render(px: &Pixels, alpha: &[u8], softness: u32, background: Option<u32>) -> 
     let w = px.w as usize;
     let h = px.h as usize;
     let r = softness as usize;
-    let mut tmp = vec![0u8; alpha.len()];
-    for y in 0..h {
+    let mut tmp = if r == 0 { Vec::new() } else { vec![0u8; alpha.len()] };
+    if r > 0 { for y in 0..h {
         let row = &alpha[y * w..(y + 1) * w];
         let mut sum: u32 = row[..(r + 1).min(w)].iter().map(|&a| a as u32).sum();
         for x in 0..w {
@@ -252,8 +283,10 @@ fn render(px: &Pixels, alpha: &[u8], softness: u32, background: Option<u32>) -> 
             }
         }
     }
+    }
+    let blurred: &[u8] = if r == 0 {alpha} else {&tmp};
     for x in 0..w {
-        let mut sum: u32 = (0..(r + 1).min(h)).map(|j| tmp[j * w + x] as u32).sum();
+        let mut sum: u32 = (0..(r + 1).min(h)).map(|j| blurred[j * w + x] as u32).sum();
         for y in 0..h {
             let k = y * w + x;
             let a = (sum / (1 + (h - 1 - y).min(r) + y.min(r)) as u32).min(255);
@@ -280,10 +313,10 @@ fn render(px: &Pixels, alpha: &[u8], softness: u32, background: Option<u32>) -> 
             }
             out.px[4 * k + 3] = if background.is_some() { 255 } else { a as u8 };
             if y >= r {
-                sum -= tmp[(y - r) * w + x] as u32;
+                sum -= blurred[(y - r) * w + x] as u32;
             }
             if y + r + 1 < h {
-                sum += tmp[(y + r + 1) * w + x] as u32;
+                sum += blurred[(y + r + 1) * w + x] as u32;
             }
         }
     }
@@ -302,16 +335,23 @@ fn display_preview(px: &Pixels) -> Pixels {
 }
 
 fn process(source: PathBuf, root: &Path) -> Rst<ResultImage> {
+    process_cancel(source, root, &AtomicBool::new(false))
+}
+
+fn process_cancel(source: PathBuf, root: &Path, cancel: &AtomicBool) -> Rst<ResultImage> {
+    check_cancel(cancel)?;
     let input = crate::format::decode_file(&source, None, false)
         .map_err(|_| "Image illisible ou trop grande.")?;
+    check_cancel(cancel)?;
     let preview = imaging::preview(&input, 1024, 1024);
     worker::post(Msg::MaskPreview(display_preview(&preview)));
     worker::post(Msg::MaskStatus("Détourage local en cours…"));
     let alpha = if crate::screens::has_gpu("VEN_10DE") && cuda_ready() {
-        segment(&input, root, true).or_else(|_| segment(&input, root, false))?
+        segment(&input, root, true, cancel).or_else(|_| segment(&input, root, false, cancel))?
     } else {
-        segment(&input, root, false)?
+        segment(&input, root, false, cancel)?
     };
+    check_cancel(cancel)?;
     let mut mask = Vec::with_capacity((preview.w * preview.h) as usize);
     for y in 0..preview.h {
         for x in 0..preview.w {
@@ -368,6 +408,7 @@ pub struct Panel {
     center: Option<(f32, f32)>,
     pub status: String,
     busy: bool,
+    cancel: Option<Arc<AtomicBool>>,
     result: Option<Arc<ResultImage>>,
     softness: u32,
     color: Option<u32>,
@@ -383,6 +424,12 @@ impl Panel {
     pub fn release_graphics(&mut self) {
         self.bitmaps = Default::default();
         self.checker = None;
+    }
+    pub fn cancel(&mut self) {
+        if let Some(cancel) = &self.cancel {
+            cancel.store(true, Ordering::Relaxed);
+            self.status = "Annulation en cours…".into();
+        }
     }
     pub fn start(&mut self, path: PathBuf) {
         if self.busy {
@@ -400,13 +447,23 @@ impl Panel {
         self.center = None;
         self.strokes.clear();
         self.tool = 0;
+        let cancel = Arc::new(AtomicBool::new(false));
+        self.cancel = Some(cancel.clone());
         worker::spawn(move || {
-            let result = process(path, &base());
+            let result = process_cancel(path, &base(), &cancel);
             worker::post(Msg::Mask(result));
         });
     }
     pub fn finish(&mut self, r: Rst<ResultImage>) {
+        let cancelled = self.cancel.take().is_some_and(|c| c.load(Ordering::Relaxed));
         self.busy = false;
+        if cancelled {
+            self.pending = None;
+            self.result = None;
+            self.bitmaps = Default::default();
+            self.status = "Traitement annulé.".into();
+            return;
+        }
         self.pending = None;
         self.bitmaps = Default::default();
         self.completed = Some(std::time::Instant::now());
@@ -448,14 +505,18 @@ impl Panel {
             Al::L,
             fg(),
         );
-        if ui.button(
+        if self.busy && ui.button(
+            p, id("mask-cancel"), r(right - 150.0, 54.0, 150.0, 38.0),
+            Some(Ic::Close), "Annuler", Btn::Plain,
+        ) { self.cancel(); }
+        if !self.busy && ui.button(
             p,
             id("mask-open"),
             r(right - 170.0, 54.0, 170.0, 38.0),
             Some(Ic::Folder),
             "Choisir une image",
             Btn::Plain,
-        ) && !self.busy
+        )
         {
             if let Some(path) = crate::drop::pick(hwnd).into_iter().next() {
                 self.start(path);
@@ -831,6 +892,14 @@ impl Panel {
 mod tests {
     use super::*;
     #[test]
+    fn cancellation_is_checked() {
+        let cancel=AtomicBool::new(false);
+        assert!(check_cancel(&cancel).is_ok());
+        cancel.store(true, Ordering::Relaxed);
+        assert!(check_cancel(&cancel).is_err());
+        assert!(process_cancel(PathBuf::from("absent.png"), Path::new("."), &cancel).is_err());
+    }
+    #[test]
     fn alpha_preserves_dimensions() {
         let px = Pixels {
             w: 2,
@@ -874,7 +943,7 @@ mod tests {
                 }
             }
             println!("{file}: transparent={transparent} solid={solid} partial={partial}");
-            fs::write(root.join(format!("{file}.png")), png).unwrap();
+
         }
     }
 }
