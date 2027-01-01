@@ -1,5 +1,9 @@
 # Changements
 
+## Version 1.32.11
+
+1. Le texte d’aide superposé à la timeline du montage est retiré.
+
 ## Version 1.32.10
 
 1. Le bouton trombone est retiré de la barre supérieure. Les transferts apparaissent en bas à droite pendant leur activité.

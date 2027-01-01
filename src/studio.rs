@@ -1024,10 +1024,8 @@ fn studio_msg(p: &mut P, s: &mut Studio, w: f32, h: f32) {
     if s.msg.as_ref().is_some_and(|m| m.2.elapsed().as_secs() >= 8) {
         s.msg = None;
     }
-    match &s.msg {
-        Some((text, err, _)) => p.text(text, b, 13.0, 600, Al::M, if *err { danger() } else { fg() }),
-        None if s.clips.len() == 1 => p.text("Coupe avec le ciseau. Tire les bords pour raccourcir.", b, 12.5, 400, Al::M, soft()),
-        None => p.text("Glisse un morceau pour le déplacer. Tire ses bords pour l'ajuster.", b, 12.5, 400, Al::M, soft()),
+    if let Some((text, err, _)) = &s.msg {
+        p.text(text, b, 13.0, 600, Al::M, if *err { danger() } else { fg() });
     }
 }
 
