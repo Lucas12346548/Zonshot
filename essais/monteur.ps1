@@ -107,7 +107,7 @@ Attendre 'monteur simple' 60 { $null -ne (Lecteur) }
 Start-Sleep 2
 Mesurer 'montage'
 if ($Mesures) { Get-Process zonshot -ErrorAction SilentlyContinue | Stop-Process -Force; exit 0 }
-$bas = 720 - 8 - 196
+$bas = 720 - 8 - 244
 $l0 = 28; $lw = 964
 function X($s) { [int]($l0 + $lw * $s / 10) }
 function Tete($s) { Clic (X $s) ($bas + 134) }

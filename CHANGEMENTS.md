@@ -1,5 +1,9 @@
 # Changements
 
+## Version 1.32.12
+
+1. Les pistes du montage sont remontées pour laisser une marge sous la piste micro.
+
 ## Version 1.32.11
 
 1. Le texte d’aide superposé à la timeline du montage est retiré.

@@ -533,7 +533,8 @@ impl App {
         ui.block(r(0.0, 0.0, w, h), id("mo-bg"));
         let k = self.dpi / 96.0;
         let top = 60.0;
-        let foot = 196.0 + s.lanes.len() as f32 * LANE_H;
+        // Réserve une marge sous la dernière piste pour les messages et le bas de fenêtre.
+        let foot = 244.0 + s.lanes.len() as f32 * LANE_H;
         let pv = r(0.0, top, w, (h - top - foot).max(0.0));
 
         // L'aperçu prend la forme du format choisi : on voit tout de suite
