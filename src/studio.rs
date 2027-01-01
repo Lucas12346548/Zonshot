@@ -142,8 +142,7 @@ pub struct Studio {
     wake: Instant,
     /// Pistes son sous la vidéo. Vide : le son reste avec l'image.
     lanes: Vec<Lane>,
-    split_pending: bool,
-    split_since: Instant,
+    split_pending: Option<Receiver<Result<usize, String>>>,
     wave_cancel: Arc<std::sync::atomic::AtomicBool>,
     waves: Option<Receiver<(usize, Vec<u8>)>>,
     /// Piste choisie : 0 pour la vidéo, puis les sons.
@@ -180,8 +179,7 @@ impl Studio {
             filled: false,
             wake: Instant::now(),
             lanes: Vec::new(),
-            split_pending: false,
-            split_since: Instant::now(),
+            split_pending: None,
             waves: None,
             wave_cancel:Default::default(),
             row: 0,
@@ -332,18 +330,21 @@ impl Studio {
             (self.row, self.waves) = (0, None);
             return;
         }
-        let Some(st) = self.player.as_ref().map(|p| p.state()) else {
-            self.say("Il faut l'aperçu pour séparer le son.", true);
-            return;
-        };
-        if st.dur <= 0.0 {
-            self.split_pending = true;
-            self.split_since = Instant::now();
-            trace("split waiting for media");
+        if self.split_pending.is_some() {
             return;
         }
-        self.split_pending = false;
-        let n = st.sounds;
+        // Le fichier source garde ses pistes même lorsque l'aperçu lit une liste de morceaux.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let src = self.src.clone();
+        self.split_pending = Some(rx);
+        crate::worker::spawn(move || {
+            let result = crate::ffmpeg::ensure().map(|ff| monteur::sounds(&ff, &src).len());
+            let _ = tx.send(result);
+            crate::worker::post(crate::worker::Msg::WaveReady);
+        });
+    }
+
+    fn show_sounds(&mut self, n: usize) {
         trace(&format!("split ready sounds={n}"));
         if n == 0 {
             self.say("Cette vidéo n'a pas de son.", true);
@@ -526,6 +527,7 @@ impl App {
         // Fin d'un travail de fond.
         if let Some(r) = s.job.as_ref().and_then(|j| j.rx.try_recv().ok()) {
             s.job = None;
+            trace("studio job completed");
             match r {
                 Ok(m) => s.say(&m, false),
                 Err(m) => s.say(&format!("Échec : {m}"), true),
@@ -589,14 +591,14 @@ impl App {
             }
             ui.moving |= st.playing;
         }
-        if s.split_pending {
+        if s.split_pending.is_some() {
             ui.moving = true;
-            if s.split_since.elapsed().as_secs() > 30 {
-                s.split_pending = false;
-                s.say("Le lecteur n'a pas pu détecter les pistes son.", true);
-            } else if s.player.as_ref().is_none_or(|p| p.state().dur > 0.0) {
-                s.split_pending = false;
-                s.split_sound();
+            if let Some(result) = s.split_pending.as_ref().and_then(|rx| rx.try_recv().ok()) {
+                s.split_pending = None;
+                match result {
+                    Ok(n) => s.show_sounds(n),
+                    Err(e) => s.say(&format!("Impossible de détecter les pistes : {e}"), true),
+                }
             }
         }
         // Un seul ordre quand la souris lâche le volume, pas un par point.
@@ -667,7 +669,9 @@ impl App {
         let sep = r(ex.x - 168.0, 11.0, 160.0, 38.0);
         p.with(if busy { 0.5 } else { 1.0 }, |p| {
             let apart = !s.lanes.is_empty();
-            if ui.button(p, id("mo-sep"), sep, Some(Ic::Sound), if apart { "Ranger les pistes" } else if s.split_pending { "Chargement…" } else { "Séparer le son" }, Btn::Plain) && !busy && !s.split_pending {
+            let clicked = ui.button(p, id("mo-sep"), sep, Some(Ic::Sound), if apart { "Ranger les pistes" } else if s.split_pending.is_some() { "Chargement…" } else { "Séparer le son" }, Btn::Plain);
+            if clicked { trace(&format!("split clicked busy={busy} pending={}", s.split_pending.is_some())); }
+            if clicked && !busy && s.split_pending.is_none() {
                 s.split_sound();
             }
             // Les pistes en fichiers, pour un autre logiciel.

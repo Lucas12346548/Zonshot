@@ -38,7 +38,7 @@ function Clic($x, $y) {
 function Touche([byte]$k) { [W.M]::keybd_event($k, 0, 0, [UIntPtr]::Zero); [W.M]::keybd_event($k, 0, 2, [UIntPtr]::Zero); Start-Sleep -Milliseconds 400 }
 function Attendre($quoi, $secs, [scriptblock]$si) {
     $fin = (Get-Date).AddSeconds($secs)
-    while (-not (& $si)) { if ((Get-Date) -gt $fin) { Photo "rate-$quoi"; throw "$quoi : rien après $secs s" }; Start-Sleep -Milliseconds 300 }
+    while (-not (& $si)) { if ((Get-Date) -gt $fin) { Photo "rate-$quoi"; if ($env:ZONSHOT_STUDIO_TRACE -and (Test-Path -LiteralPath $env:ZONSHOT_STUDIO_TRACE)) { Get-Content -LiteralPath $env:ZONSHOT_STUDIO_TRACE | Select-Object -Last 40 | Write-Output }; throw "$quoi : rien après $secs s" }; Start-Sleep -Milliseconds 300 }
 }
 function Info($f) {
     $t = (& $ff -hide_banner -i $f 2>&1 | Out-String)
@@ -162,6 +162,7 @@ sys.exit(v != [7, 9, 1])
 python ou.py $ff $src (Get-Item "$videos\* montage short.mp4").FullName
 if ($LASTEXITCODE) { throw 'les morceaux ne sont pas dans le bon ordre' }
 '=== séparer le son : une piste pour le bureau, une pour le micro'
+Attendre 'fin export dans le monteur' 60 { (Get-Content -LiteralPath $env:ZONSHOT_STUDIO_TRACE -Raw -ErrorAction SilentlyContinue) -match 'studio job completed' }
 Clic (1020 - 132 - 152 - 88) 30; Start-Sleep 4; Photo 'm10b-pistes'
 Attendre 'pistes audio' 40 { (Get-Content -LiteralPath $env:ZONSHOT_STUDIO_TRACE -Raw -ErrorAction SilentlyContinue) -match 'split ready sounds=3' }
 Start-Sleep -Seconds 1

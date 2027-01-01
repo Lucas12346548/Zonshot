@@ -172,7 +172,7 @@ fn export_args(input: &Path, keep: &[(f64, f64)], lanes: &[Lane], fmt: Fmt, enc:
 
 /// Le codec de chaque piste son, dans l'ordre. ffmpeg décrit les flux sur sa
 /// sortie d'erreur ; pas besoin de ffprobe.
-fn sounds(ff: &Path, input: &Path) -> Vec<String> {
+pub(crate) fn sounds(ff: &Path, input: &Path) -> Vec<String> {
     let o = Command::new(ff).args(["-hide_banner", "-i"]).arg(input).creation_flags(NO_WINDOW).output();
     o.map(|o| codecs(&String::from_utf8_lossy(&o.stderr))).unwrap_or_default()
 }
