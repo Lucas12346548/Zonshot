@@ -1,5 +1,11 @@
 # Changements
 
+## Version 1.32.6
+
+1. Les pages Vidéos, Liens, Statistiques, Paramètres, Apparence, Guide et YouTube utilisent la largeur disponible.
+2. La fenêtre accepte des tailles plus petites. La navigation latérale se resserre et les collections s’effacent si la hauteur manque.
+3. Les essais Windows vérifient la navigation à plusieurs tailles de fenêtre.
+
 ## Version 1.32.5
 
 1. La bibliothèque et la prévisualisation occupent deux panneaux équilibrés. La timeline dispose de davantage d’espace.

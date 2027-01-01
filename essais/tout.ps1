@@ -14,6 +14,8 @@ Add-Type -Namespace W -Name T -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
 [DllImport("user32.dll")] public static extern bool IsZoomed(IntPtr h);
 [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
+[DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h, out RECT r);
+public struct RECT { public int L,T,R,B; }
 '@
 [void][W.T]::SetProcessDPIAware()
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
@@ -88,6 +90,32 @@ Start-Process $exe; Start-Sleep 6; Ouvrir
 '=== pages'
 $pages = [ordered]@{ accueil = 146; galerie = 180; favoris = 214; epinglees = 248; liens = 282; videos = 316; statistiques = 350; youtube = 540; corbeille = 574; apparence = 608; parametres = 642 }
 foreach ($p in $pages.GetEnumerator()) { Essai "page $($p.Key)" { Ouvrir; Clic 90 $p.Value; Start-Sleep 1; Photo "p-$($p.Key)" } }
+Essai 'navigation aux tailles de fenêtre différentes' {
+    function EmpreintePage {
+        $bmp = New-Object System.Drawing.Bitmap 480,300
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.CopyFromScreen(250,110,0,0,$bmp.Size)
+        $stream = New-Object IO.MemoryStream
+        $bmp.Save($stream, [Drawing.Imaging.ImageFormat]::Bmp)
+        $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream.ToArray()))
+        $stream.Dispose(); $g.Dispose(); $bmp.Dispose()
+        $hash
+    }
+    try {
+        foreach ($size in @(@(800,540), @(900,600), @(1200,800))) {
+            [void][W.T]::MoveWindow((Fenetre),0,0,$size[0],$size[1],$true)
+            Start-Sleep 1
+            $rc = New-Object W.T+RECT
+            [void][W.T]::GetClientRect((Fenetre),[ref]$rc)
+            $rh = if ($rc.B -lt 580) { 24 } elseif ($rc.B -lt 640) { 28 } elseif ($rc.B -lt 720) { 32 } else { 38 }
+            $y = 130 + 6 * $rh + [int]($rh/2) + 8
+            Clic 90 $y; Start-Sleep 2
+            $stats = EmpreintePage
+            Clic 90 (130 + 4 * $rh + [int]($rh/2) + 8); Start-Sleep 2
+            Vrai ((EmpreintePage) -ne $stats) "navigation inactive en $($size[0]) x $($size[1])"
+        }
+    } finally { Ouvrir }
+}
 Essai 'page guide' { Clic 75 676; Start-Sleep 1; Photo 'p-guide' }
 Essai 'page a propos' { Clic 175 676; Start-Sleep 1; Photo 'p-apropos' }
 

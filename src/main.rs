@@ -2345,7 +2345,7 @@ extern "system" fn main_proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT
             }
             WM_GETMINMAXINFO => {
                 let k = GetDpiForWindow(h).max(96) as f32 / 96.0;
-                let (mut mw, mut mh) = ((900.0 * k) as i32, (580.0 * k) as i32);
+                let (mut mw, mut mh) = ((800.0 * k) as i32, (520.0 * k) as i32);
                 // Jamais plus grand que l'écran courant : la fenêtre reste
                 // réductible et utilisable même sur une petite résolution.
                 use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST};

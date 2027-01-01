@@ -1171,7 +1171,7 @@ impl App {
             (Ic::Edit, "Background Remover", 0),
         ];
         // Une petite fenêtre resserre les lignes plutôt que de cacher les collections.
-        let rh = if h < 640.0 { 28.0 } else if h < 720.0 { 32.0 } else { 38.0 };
+        let rh = if h < 580.0 { 24.0 } else if h < 640.0 { 28.0 } else if h < 720.0 { 32.0 } else { 38.0 };
         let top = y + 56.0;
         let low = panel.bottom() - 8.0 - 5.0 * rh;
         let at = |i: usize| match i {
@@ -1182,7 +1182,7 @@ impl App {
             _ => r(x + (i - 11) as f32 * (w * 0.45), low + 4.0 * rh, if i == 11 { w * 0.45 - 2.0 } else { w * 0.55 }, rh - 3.0),
         };
         let head = top + 9.0 * rh + 6.0;
-        let zone = r(panel.x, head + 32.0, panel.w, low - 8.0 - head - 32.0);
+        let zone = r(panel.x, head + 32.0, panel.w, (low - 8.0 - head - 32.0).max(32.0));
         let cols = self.lib.cols.clone();
         let cur_col = match self.view {
             View::Col(c) if self.page == Page::Gallery => cols.iter().position(|x| x.0 == c),
@@ -1243,6 +1243,7 @@ impl App {
             }
         }
 
+        if low < head + 64.0 { return; }
         p.fill(r(x + 10.0, head - 4.0, w - 20.0, 1.0), 0.0, hair());
         p.text("Collections", r(x + 12.0, head, 120.0, 30.0), 13.0, 600, Al::L, soft());
         if ui.icon_button(p, id("col-new"), r(x + w - 32.0, head + 1.0, 28.0, 28.0), Ic::Plus, soft(), false) {
@@ -1985,7 +1986,7 @@ impl App {
         let view = r(a.x, 112.0, a.w, a.h - 112.0);
         let on = self.dialog.is_none();
         p.text("Paramètres", r(a.x + PAD, 54.0, 300.0, 40.0), 28.0, 700, Al::L, fg());
-        let w = (a.w - 2.0 * PAD).min(780.0);
+        let w = (a.w - 2.0 * PAD).max(1.0);
         let x = a.x + PAD;
         if let Some(i) = ui.segment(p, id("set-tab"), r(x + w - 220.0, 56.0, 220.0, 38.0), &["Général", "Vidéo"], self.video.tab as usize) {
             self.recording = false;
@@ -2364,7 +2365,7 @@ impl App {
 
     fn links_page(&mut self, ui: &mut Ui, p: &mut P, a: R, oy: f32) {
         let x = a.x + PAD;
-        let w = (a.w - 2.0 * PAD).min(1100.0);
+        let w = (a.w - 2.0 * PAD).max(1.0);
         p.text("Liens", r(x, 54.0, 200.0, 40.0), 28.0, 700, Al::L, fg());
         if let Some(i) = ui.segment(p, id("links-tab"), r(x + w - 230.0, 56.0, 230.0, 38.0), &["Envoyer", "Photos"], self.photos as usize) {
             self.photos = i == 1;
@@ -2597,7 +2598,7 @@ impl App {
         let view = r(a.x, 112.0, a.w, a.h - 112.0);
         let on = !self.overlay_open();
         p.text("Guide des formats", r(a.x + PAD, 54.0, 500.0, 40.0), 28.0, 700, Al::L, fg());
-        let w = (a.w - 2.0 * PAD).min(1000.0);
+        let w = (a.w - 2.0 * PAD).max(1.0);
         let x = a.x + PAD;
         let cols = if w >= 720.0 { 2 } else { 1 };
         const GAP: f32 = 16.0;
@@ -2790,7 +2791,7 @@ impl App {
         let view = r(a.x, y + 56.0, a.w, (a.h - y - 56.0).max(0.0));
         // Côte à côte si la place le permet, sinon les nouveautés d'abord.
         let two = w > 860.0;
-        let nw = if two { (w - 460.0 - 20.0).min(620.0) } else { w.min(760.0) };
+        let nw = if two { (w - 460.0 - 20.0).max(1.0) } else { w };
         let kw = if two { 460.0 } else { nw };
         let kh = rows.len() as f32 * 31.0 + 58.0;
         let nh = self.scroll_h;

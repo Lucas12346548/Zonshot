@@ -298,7 +298,7 @@ impl App {
 
     pub(crate) fn stats_page(&mut self, ui: &mut Ui, p: &mut P, a: R, oy: f32) {
         let x = a.x + PAD;
-        let w = (a.w - 2.0 * PAD).min(1240.0);
+        let w = (a.w - 2.0 * PAD).max(1.0);
         p.text("Statistiques", r(x, 50.0, 400.0, 40.0), 28.0, 700, Al::L, fg());
         if !self.scanned {
             return;
@@ -571,7 +571,7 @@ impl App {
 
     pub(crate) fn look_page(&mut self, ui: &mut Ui, p: &mut P, a: R, oy: f32) {
         let x = a.x + PAD;
-        let w = (a.w - 2.0 * PAD).min(980.0);
+        let w = (a.w - 2.0 * PAD).max(1.0);
         p.text("Apparence", r(x, 50.0, 400.0, 40.0), 28.0, 700, Al::L, fg());
         let view = r(a.x, 104.0, a.w, a.h - 104.0);
         let on = !self.overlay_open();

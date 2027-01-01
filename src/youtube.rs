@@ -405,7 +405,7 @@ impl Tube {
 impl App {
     pub(crate) fn tube_page(&mut self, ui: &mut Ui, p: &mut P, a: R, oy: f32) {
         let x = a.x + PAD;
-        let w = (a.w - 2.0 * PAD).min(820.0);
+        let w = (a.w - 2.0 * PAD).max(1.0);
         let mut t = std::mem::take(&mut self.tube);
         if let Some(i) = ui.segment(p,id("platform"),r(x,54.0,224.0,40.0),&["YouTube","TikTok"],t.platform) {
             if !t.busy() { t.platform = i; t.fail.clear(); }
