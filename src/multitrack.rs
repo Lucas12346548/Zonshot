@@ -1236,7 +1236,9 @@ impl Panel {
             "",
             Btn::Plain,
         ) {
-            if self.player.is_none() {
+            if self.player.is_none() && self.project.items.is_empty() {
+                self.message = "Ajoute un média à la timeline.".into();
+            } else if self.player.is_none() {
                 if !allow_ffmpeg(hwnd) {
                     return false;
                 }
