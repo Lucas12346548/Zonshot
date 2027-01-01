@@ -1,5 +1,11 @@
 # Changements
 
+## Version 1.32.9
+
+1. Le bouton « Montage multipiste » est retiré. Le clap sur chaque vidéo ouvre le monteur simple.
+2. Le monteur conserve la découpe et la séparation du son. L’enregistrement utilise le format original.
+3. Les transferts distinguent « Fichier trop gros », l’espace insuffisant et une connexion interrompue.
+
 ## Version 1.32.8
 
 1. La sélection d’un clip positionne l’aperçu au temps choisi. Les aperçus sont actualisés après modification et à la réouverture d’un projet.

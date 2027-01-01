@@ -407,46 +407,10 @@ impl App {
 
     // ---------------------------------------------------------------- page Vidéos
 
-    pub(crate) fn open_multi(&mut self, selected: Option<std::path::PathBuf>) {
-        use crate::multitrack::{Kind, Media, Panel};
-        let mut media = Vec::new();
-        if let Some(info) = &self.video.info {
-            for c in info.list.iter().chain(info.gallery.iter()) {
-                if !media.iter().any(|m: &Media| m.path == c.shot.path) {
-                    media.push(Media {
-                        path: c.shot.path.clone(),
-                        kind: Kind::Video,
-                        duration: (c.secs as f64).max(0.04),
-                        date: c.shot.created,
-                    });
-                }
-            }
-        }
-        for s in &self.shots {
-            if !media.iter().any(|m| m.path == s.path) {
-                media.push(Media { path: s.path.clone(), kind: Kind::Image, duration: 5.0, date: s.created });
-            }
-        }
-        self.multi = Some(match selected {
-            Some(path) => {
-                if !media.iter().any(|m| m.path == path) {
-                    let seconds = duration(&path).unwrap_or(1) as f64;
-                    media.push(Media { path: path.clone(), kind: Kind::Video, duration: seconds, date: 0 });
-                }
-                Panel::for_video(media, &path)
-            }
-            None => Panel::new(media),
-        });
-    }
-
     pub(crate) fn videos_page(&mut self, ui: &mut Ui, p: &mut P, a: R, oy: f32) {
         let x = a.x + PAD;
         let w = (a.w - 2.0 * PAD).max(1.0);
         p.text("Vidéos", r(x, 50.0, (w - 310.0).clamp(100.0, 300.0), 40.0), 28.0, 700, Al::L, fg());
-        if ui.button(p,id("v-multi"),r(x+w-300.0,52.0,170.0,38.0),Some(Ic::Clapper),"Montage multipiste",Btn::Main) {
-            self.open_multi(None);
-            return;
-        }
         if self.video_ready() && ui.button(p, id("v-set"), r(x + w - 120.0, 52.0, 120.0, 38.0), Some(Ic::Sliders), "Réglages", Btn::Plain) {
             self.open_video_settings();
         }

@@ -96,6 +96,23 @@ struct Row {
     end: Option<(Instant, bool)>,
     error: Option<String>,
 }
+
+fn failure_label(error: Option<&str>) -> &'static str {
+    let text = error.unwrap_or_default().to_lowercase();
+    if text.contains("trop volumineux") || text.contains("trop gros") {
+        "Fichier trop gros"
+    } else if text.contains("espace insuffisant") {
+        "Espace insuffisant"
+    } else if text.contains("réseau") {
+        "Connexion interrompue"
+    } else if text.contains("pas connecté") {
+        "Service déconnecté"
+    } else if text.contains("refusé") {
+        "Envoi refusé"
+    } else {
+        "Erreur de transfert"
+    }
+}
 #[derive(Default)]
 pub struct Panel {
     seq: u64,
@@ -229,11 +246,7 @@ impl Panel {
             };
             let state = match row.end {
                 Some((_, true)) => "Terminé".into(),
-                Some((_, false)) => match row.error.as_deref() {
-                    Some(e) if e.contains("trop volumineux") => "Fichier trop volumineux".into(),
-                    Some(e) if e.contains("Espace insuffisant") => "Espace insuffisant".into(),
-                    _ => "Erreur de transfert".into(),
-                },
+                Some((_, false)) => failure_label(row.error.as_deref()).into(),
                 None if !row.started => "En attente".into(),
                 None if row.sent == row.total => "Validation en cours".into(),
                 None => format!(
@@ -292,6 +305,18 @@ impl Panel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn notification_distingue_taille_quota_et_reseau() {
+        for service in ["Google Drive", "OneDrive", "Dropbox"] {
+            let error = crate::cloud::upload_error(service, 413, "");
+            assert_eq!(failure_label(Some(&error)), "Fichier trop gros");
+            let quota = crate::cloud::upload_error(service, 507, "");
+            assert_eq!(failure_label(Some(&quota)), "Espace insuffisant");
+        }
+        assert_eq!(failure_label(Some("Problème réseau. Vérifie ta connexion.")), "Connexion interrompue");
+        assert_eq!(failure_label(None), "Erreur de transfert");
+    }
     #[test]
     fn confirmed_only_after_response() {
         let mut panel = Panel::default();

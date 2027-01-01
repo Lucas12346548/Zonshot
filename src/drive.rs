@@ -280,7 +280,7 @@ pub fn upload(live: &mut Live, path: &Path) -> R<Sent> {
             crate::transfers::chunk(offset, total);
             let end = offset + bytes.len() as u64 - 1;
             let head = format!("Authorization: Bearer {token}\r\nContent-Type: {mime}\r\nContent-Range: bytes {offset}-{end}/{total}\r\n");
-            let (code, reply) = crate::cloud::http(w!("PUT"), &host, &route, &head, &bytes).map_err(|_| Err_::Net)?;
+            let (code, reply) = crate::cloud::http_upload_chunk(w!("PUT"), &host, &route, &head, &bytes).map_err(|_| Err_::Net)?;
             match code {
                 200 | 201 if end + 1 == total => final_reply = Some(reply),
                 308 if end + 1 < total => (),

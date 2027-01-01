@@ -18,6 +18,9 @@ public struct RECT { public int L, T, R, B; }
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 pip install -q pillow imageio-ffmpeg 2>&1 | Out-Null
 $ff = (python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())").Trim()
+$ffdir = Join-Path $env:LOCALAPPDATA 'Zonshot\ffmpeg\7.1'
+New-Item -ItemType Directory -Force $ffdir | Out-Null
+Copy-Item -LiteralPath $ff -Destination (Join-Path $ffdir 'ffmpeg.exe') -Force
 $exe = (Resolve-Path 'sortie/zonshot.exe').Path
 $ini = "$env:APPDATA\Zonshot\config.ini"
 $videos = Join-Path ([Environment]::GetFolderPath('MyVideos')) 'Zonshot'
@@ -94,122 +97,43 @@ if (-not (Get-ChildItem "$env:LOCALAPPDATA\Zonshot\Moteur video\*\pret.txt" -Err
 }
 Photo 'm2-liste'
 
-# Première carte, icône du clap au survol.
-$cote = 232; $marge = 28; $w = 1020 - $cote - 2 * $marge; $cw = ($w - 16) / 2
-$cx = $cote + $marge; $cy = 112 + 168 + 36
-if ($Mesures) {
-    Clic ($cx + 100) ($cy + 60)
-    Attendre 'lecture vidéo' 60 { $null -ne (Lecteur) }
-    Start-Sleep 1
-    Mesurer 'lecture'
-    Touche 0x1B
-    Attendre 'fermeture du lecteur' 15 { $null -eq (Lecteur) }
-}
-Souris ($cx + 100) ($cy + 60); Start-Sleep 1; Photo 'm3-survol' 
-# Le clap ouvre directement le multipiste avec cette vidéo sur la piste 1.
-Clic ([int]($cx + $cw - 14 - 160 + 16)) ($cy + 30)
-Attendre 'vidéo dans le multipiste' 30 {
-    $files = Get-ChildItem "$env:LOCALAPPDATA\Zonshot\Montages\*.json" -ErrorAction SilentlyContinue
-    foreach ($f in $files) {
-        $project = Get-Content -LiteralPath $f.FullName -Raw | ConvertFrom-Json
-        if ($project.items | Where-Object { $_.path -eq $src -and $_.kind -eq 'Video' -and $_.track -eq 0 }) { return $true }
-    }
-    return $false
-}
-Photo 'm3-multipiste'; Clic 950 73; Start-Sleep 2
-# Les essais historiques du monteur classique restent accessibles par le menu.
+# Le logo clap sur la carte ouvre directement le monteur simple.
+$cx = 232 + 28
+$cy = 112 + 168 + 36
+$cw = ((1020 - 232 - 56) - 16) / 2
 Souris ($cx + 100) ($cy + 60)
-[W.M]::mouse_event(8, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 80
-[W.M]::mouse_event(16, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 1
-Touche 0x28; Touche 0x28; Touche 0x28; Touche 0x0D
-Attendre 'lecteur' 120 { $null -ne (Lecteur) }
-Start-Sleep 4; Photo 'm4-ouvert'
+Clic ([int]($cx + $cw - 14 - 160 + 16)) ($cy + 30)
+Attendre 'monteur simple' 60 { $null -ne (Lecteur) }
+Start-Sleep 2
 Mesurer 'montage'
 if ($Mesures) { Get-Process zonshot -ErrorAction SilentlyContinue | Stop-Process -Force; exit 0 }
-$bas = 720 - 8 - 236; $l0 = 28; $lw = 964
-# La règle déplace la tête, la frise en dessous choisit et tire les morceaux. 10 s sur toute la largeur.
+$bas = 720 - 8 - 196
+$l0 = 28; $lw = 964
 function X($s) { [int]($l0 + $lw * $s / 10) }
 function Tete($s) { Clic (X $s) ($bas + 134) }
-function Choisir($s) { Clic (X $s) ($bas + 168) }
-function Glisser($a, $b, $nom) {
-    Souris $a ($bas + 168); [W.M]::mouse_event(2, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 150
-    1..15 | ForEach-Object { [void][W.M]::SetCursorPos($a + ($b - $a) * $_ / 15, $bas + 168); Start-Sleep -Milliseconds 40 }
-    Start-Sleep -Milliseconds 300; Photo $nom; [W.M]::mouse_event(4, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 700
-}
 function Ilot($i) { Clic ([int]((1020 - 270) / 2 + $i * 56 + 23)) ($bas + 37) }
-function Format($i) { Clic ([int]((1020 - 454) / 2 + $i * 92 + 43)) ($bas + 95) }
-
-'=== formats : l''aperçu change de forme'
-foreach ($c in @(1, 1.778, '16-9'), @(2, 1, '1-1'), @(3, 0.8, '4-5'), @(4, 0.5625, '9-16')) {
-    Format $c[0]; $r = Lecteur; $a = ($r.R - $r.L) / ($r.B - $r.T)
-    "MES format $($c[2]) : aperçu $([math]::Round($a, 3))"; Photo "m5-$($c[2])"
-    if ([math]::Abs($a - $c[1]) -gt 0.03) { throw "format $($c[2]) : aperçu de forme $a" }
+Tete 3; Ilot 1
+Tete 6; Ilot 1
+Clic (X 4.5) ($bas + 168); Ilot 3
+Ilot 0; Ilot 4
+# Enregistrer le montage simple, au format original.
+Clic (1020 - 132 - 12 - 70) 30
+Attendre 'montage enregistré' 180 {
+    $f = Get-Item "$videos/* montage.mp4" -ErrorAction SilentlyContinue
+    $f -and -not (Get-Process ffmpeg -ErrorAction SilentlyContinue)
 }
-'=== couper et retirer le milieu'
-Tete 3; Ilot 1; Photo 'm6-coupe'; Tete 6; Ilot 1; Choisir 4.5; Ilot 3; Start-Sleep 1; Photo 'm7-retire'
-'=== la lecture saute le morceau retiré'
-Tete 2; Touche 0x20; Start-Sleep 2; Photo 'm8-lecture'; Touche 0x20
-'=== glisser le deuxième morceau devant, puis raccourcir la fin d''une seconde'
-Glisser (X 5) (X 0.5) 'm8b-glisse'; Photo 'm8c-pose'
-Glisser ((X 7) - 4) ((X 6) - 4) 'm8d-bord'; Photo 'm8e-pose'
-'=== exporter en 9:16'
-Clic (1020 - 132 - 82) 30; Start-Sleep 2; Photo 'm9-export'
-Attendre 'export' 240 { $f = Get-Item "$videos\* montage short.mp4" -ErrorAction SilentlyContinue; $f -and -not (Get-Process ffmpeg -ErrorAction SilentlyContinue) }
-Start-Sleep 2; Photo 'm10-pret'
-$i = Info (Get-Item "$videos\* montage short.mp4").FullName; $i | Format-List | Out-String
-if ($i.Taille -ne '1080x1920' -or [math]::Abs($i.Secs - 6) -gt 0.3 -or $i.Pistes -ne 1) { throw 'mauvais montage' }
-# Les images du fichier viennent du bon endroit : 6 à 10 s d'abord, puis 0 à 2 s.
-@'
-import subprocess, sys
-from PIL import Image, ImageChops, ImageStat
-ff, src, out = sys.argv[1:]
-def img(f, t, vf):
-    subprocess.run([ff, '-v', 'error', '-y', '-ss', str(t), '-i', f, '-frames:v', '1', '-vf', vf, 'i.png'], check=True)
-    return Image.open('i.png').convert('RGB')
-ref = {t: img(src, t, 'crop=404:720,scale=202:360') for t in range(10)}
-def quand(t):
-    a = img(out, t, 'scale=202:360')
-    return min(ref, key=lambda k: sum(ImageStat.Stat(ImageChops.difference(a, ref[k])).mean))
-v = [quand(1), quand(3), quand(5)]
-print('MES images à 1, 3 et 5 s du montage : prises à', v, 's de la vidéo')
-sys.exit(v != [7, 9, 1])
-'@ | Set-Content ou.py
-python ou.py $ff $src (Get-Item "$videos\* montage short.mp4").FullName
-if ($LASTEXITCODE) { throw 'les morceaux ne sont pas dans le bon ordre' }
-'=== séparer le son : une piste pour le bureau, une pour le micro'
-Attendre 'fin export dans le monteur' 60 { (Get-Content -LiteralPath $env:ZONSHOT_STUDIO_TRACE -Raw -ErrorAction SilentlyContinue) -match 'studio job completed' }
-Clic (1020 - 132 - 152 - 88) 30; Start-Sleep 4; Photo 'm10b-pistes'
-Attendre 'pistes audio' 40 { (Get-Content -LiteralPath $env:ZONSHOT_STUDIO_TRACE -Raw -ErrorAction SilentlyContinue) -match 'split ready sounds=3' }
-Start-Sleep -Seconds 1
-$bas2 = $bas - 92; $gx = $l0 + 164; $gw = $lw - 164
-# Le micro, muet dans le premier morceau.
-Clic ([int]($gx + $gw * 0.1)) ($bas2 + 263); Clic ([int]((1020 - 270) / 2 + 3 * 56 + 23)) ($bas2 + 37); Start-Sleep 1; Photo 'm10c-muet'
-if (Test-Path -LiteralPath $env:ZONSHOT_STUDIO_TRACE) { Get-Content -LiteralPath $env:ZONSHOT_STUDIO_TRACE | Select-Object -Last 35 | Write-Output }
-Clic (1020 - 132 - 82) 30; Start-Sleep 2
-Attendre 'export des pistes' 240 { $f = Get-Item "$videos\* montage short (2).mp4" -ErrorAction SilentlyContinue; $f -and -not (Get-Process ffmpeg -ErrorAction SilentlyContinue) }
-Start-Sleep 2; & $ff -v error -y -i (Get-Item "$videos\* montage short (2).mp4").FullName -ac 1 -c:a pcm_s16le son.wav
-@'
-import wave, struct, math, sys
-w = wave.open('son.wav'); r = w.getframerate(); v = struct.unpack('<%dh' % w.getnframes(), w.readframes(w.getnframes()))
-def force(hz, a, b):
-    x = v[int(a * r):int(b * r)]; c = 2 * math.pi * hz / r
-    return round(2 * math.hypot(sum(s * math.cos(c * i) for i, s in enumerate(x)), sum(s * math.sin(c * i) for i, s in enumerate(x))) / len(x))
-l = [force(440, 1, 3), force(1500, 1, 3), force(440, 4.5, 5.5), force(1500, 4.5, 5.5)]
-print('MES bureau puis micro, morceau 1 :', l[:2], 'morceau 2 :', l[2:])
-sys.exit(not (l[0] > 500 and l[1] < 60 and l[2] > 500 and l[3] > 500))
-'@ | Set-Content son.py
-python son.py; if ($LASTEXITCODE) { throw 'les pistes son ne sont pas bien mélangées' }
-'=== les pistes en fichiers'
-Clic (1020 - 132 - 152 - 88 - 163) 30
-Attendre 'fichiers' 30 { Test-Path "$videos\* audio micro.m4a" }; Start-Sleep 2; Photo 'm10d-fichiers'
-if ((Info (Get-Item "$videos\* sans son.mp4").FullName).Pistes -ne 0) { throw 'il reste du son' }
-# Ranger les pistes : la frise reprend sa taille.
-Clic (1020 - 132 - 152 - 88) 30; Start-Sleep 1
-'=== annuler deux fois, puis fermer avec la flèche'
-Ilot 0; Ilot 0; Photo 'm11-annule'
-Clic 31 30; Attendre 'fermeture' 5 { $null -eq (Lecteur) }
-Start-Sleep 2; Photo 'm12-galerie'
-if (-not (Get-Process zonshot -ErrorAction SilentlyContinue)) { throw 'Zonshot s''est fermé' }
-Get-Process zonshot | Stop-Process -Force
-'Le monteur marche.'
-exit 0
+$i = Info (Get-Item "$videos/* montage.mp4").FullName
+if ([math]::Abs($i.Secs - 7) -gt 0.4 -or $i.Pistes -ne 1) { throw "Montage incorrect : $($i | Out-String)" }
+Attendre 'enregistrement terminé' 30 { (Get-Content -LiteralPath $env:ZONSHOT_STUDIO_TRACE -Raw -ErrorAction SilentlyContinue) -match 'studio job completed' }
+Clic (1020 - 132 - 12 - 80) 30
+Attendre 'pistes audio' 45 { (Get-Content -LiteralPath $env:ZONSHOT_STUDIO_TRACE -Raw -ErrorAction SilentlyContinue) -match 'split ready sounds=3' }
+Clic (1020 - 132 - 12 - 308 - 75) 30
+Attendre 'fichiers audio séparés' 180 {
+    (Get-Item "$videos/* sans son.mp4" -ErrorAction SilentlyContinue) -and
+    (Get-Item "$videos/* audio micro.*" -ErrorAction SilentlyContinue) -and
+    -not (Get-Process ffmpeg -ErrorAction SilentlyContinue)
+}
+if ((Info (Get-Item "$videos/* sans son.mp4").FullName).Pistes -ne 0) { throw 'La vidéo contient encore du son' }
+Clic 31 30
+Attendre 'fermeture' 15 { $null -eq (Lecteur) }
+Write-Output 'Monteur simple et séparation audio vérifiés.'

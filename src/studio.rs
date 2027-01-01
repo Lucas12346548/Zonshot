@@ -15,14 +15,6 @@ use std::sync::Arc;
 use std::time::Instant;
 use windows::Win32::Foundation::RECT;
 
-const FORMATS: [(Fmt, &str); 5] = [
-    (Fmt::Original, "Original"),
-    (Fmt::Landscape, "16:9"),
-    (Fmt::Square, "1:1"),
-    (Fmt::Portrait, "4:5"),
-    (Fmt::Short, "9:16"),
-];
-
 /// Le rectangle au format voulu, centré et au plus grand dans `outer`. Sans
 /// format (Original), on remplit tout `outer`.
 fn fit(outer: R, aspect: Option<(u32, u32)>) -> R {
@@ -541,7 +533,7 @@ impl App {
         ui.block(r(0.0, 0.0, w, h), id("mo-bg"));
         let k = self.dpi / 96.0;
         let top = 60.0;
-        let foot = 236.0 + s.lanes.len() as f32 * LANE_H;
+        let foot = 196.0 + s.lanes.len() as f32 * LANE_H;
         let pv = r(0.0, top, w, (h - top - foot).max(0.0));
 
         // L'aperçu prend la forme du format choisi : on voit tout de suite
@@ -632,7 +624,6 @@ impl App {
             }
             self.studio_top(ui, p, &mut s, w);
             self.studio_island(ui, p, &mut s, w, h, foot);
-            self.studio_formats(ui, p, &mut s, w, h, foot);
             self.studio_timeline(ui, p, &mut s, w, h, foot);
             studio_msg(p, &mut s, w, h);
         });
@@ -649,36 +640,31 @@ impl App {
         }
         p.icon(Ic::Clapper, (74.0, 30.0), 20.0, accent());
         let name = s.src.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        p.text(&name, r(92.0, 9.0, (w - 92.0 - 344.0 - crate::app::WIN_W - if s.lanes.is_empty() { 0.0 } else { 158.0 }).max(120.0), 22.0), 14.0, 600, Al::L, fg());
+        let show_save = !s.undo.is_empty() || !s.lanes.is_empty();
+        let buttons = 160.0 + if show_save { 148.0 } else { 0.0 } + if s.lanes.is_empty() { 0.0 } else { 158.0 };
+        let title_w = (w - crate::app::WIN_W - 12.0 - buttons - 104.0).max(0.0);
+        if title_w > 42.0 { p.text(if title_w < 120.0 { "Montage" } else { &name }, r(92.0, 9.0, title_w, 22.0), 14.0, 600, Al::L, fg()); }
         let sub = match s.fmt.size() {
             Some((a, b)) => format!("Monteur, {} en {a} × {b}", s.fmt.label()),
-            None => "Monteur, format d'origine".into(),
+            None => "Monteur vidéo".into(),
         };
-        p.text(&sub, r(92.0, 30.0, (w - 92.0 - 344.0 - crate::app::WIN_W - if s.lanes.is_empty() { 0.0 } else { 158.0 }).max(120.0), 18.0), 12.0, 400, Al::L, soft());
+        if title_w >= 100.0 { p.text(&sub, r(92.0, 30.0, title_w, 18.0), 12.0, 400, Al::L, soft()); }
 
-        // Exporter (accent) à droite, Séparer le son (discret) juste avant.
         let busy = s.busy();
-        // À gauche des boutons réduire, agrandir et fermer de la fenêtre.
-        let ex = r(w - crate::app::WIN_W - 152.0, 11.0, 140.0, 38.0);
-        let label = if busy { "En cours" } else { "Exporter" };
-        p.with(if busy { 0.5 } else { 1.0 }, |p| {
-            if ui.button(p, id("mo-export"), ex, Some(Ic::Down), label, Btn::Main) && !busy {
-                s.job = Some(spawn(s.src.clone(), Some(s.fmt), s.parts()));
-            }
-        });
-        let sep = r(ex.x - 168.0, 11.0, 160.0, 38.0);
-        p.with(if busy { 0.5 } else { 1.0 }, |p| {
-            let apart = !s.lanes.is_empty();
-            let clicked = ui.button(p, id("mo-sep"), sep, Some(Ic::Sound), if apart { "Ranger les pistes" } else if s.split_pending.is_some() { "Chargement…" } else { "Séparer le son" }, Btn::Plain);
-            if clicked { trace(&format!("split clicked busy={busy} pending={}", s.split_pending.is_some())); }
-            if clicked && !busy && s.split_pending.is_none() {
-                s.split_sound();
-            }
-            // Les pistes en fichiers, pour un autre logiciel.
-            if apart && ui.button(p, id("mo-files"), r(sep.x - 158.0, 11.0, 150.0, 38.0), Some(Ic::Down), "Sons en fichiers", Btn::Plain) && !busy {
-                s.job = Some(spawn(s.src.clone(), None, Default::default()));
-            }
-        });
+        let right = w - crate::app::WIN_W - 12.0;
+        let save = r(right - 140.0, 11.0, 140.0, 38.0);
+        if show_save && ui.button(p, id("mo-export"), save, Some(Ic::Down), if busy { "En cours" } else { "Enregistrer" }, Btn::Main) && !busy {
+            s.job = Some(spawn(s.src.clone(), Some(Fmt::Original), s.parts()));
+        }
+        let sep = r(right - if show_save { 308.0 } else { 160.0 }, 11.0, 160.0, 38.0);
+        let apart = !s.lanes.is_empty();
+        if ui.button(p, id("mo-sep"), sep, Some(Ic::Sound), if apart { "Ranger les pistes" } else if s.split_pending.is_some() { "Chargement…" } else { "Séparer le son" }, Btn::Plain)
+            && !busy && s.split_pending.is_none() {
+            s.split_sound();
+        }
+        if apart && ui.button(p, id("mo-files"), r(sep.x - 158.0, 11.0, 150.0, 38.0), Some(Ic::Down), "Fichiers audio", Btn::Plain) && !busy {
+            s.job = Some(spawn(s.src.clone(), None, Default::default()));
+        }
     }
 
     /// Îlot flottant : undo, ciseaux, lecture, poubelle, redo.
@@ -723,25 +709,6 @@ impl App {
                 s.redo();
             }
         });
-    }
-
-    fn studio_formats(&mut self, ui: &mut Ui, p: &mut P, s: &mut Studio, w: f32, h: f32, foot: f32) {
-        let y = h - foot + 80.0;
-        let bw = 86.0;
-        let gap = 6.0;
-        let total = bw * FORMATS.len() as f32 + gap * (FORMATS.len() as f32 - 1.0);
-        let mut x = (w - total) / 2.0;
-        for (i, (f, label)) in FORMATS.iter().enumerate() {
-            let b = r(x, y, bw, 30.0);
-            let on = s.fmt == *f;
-            let q = ui.zone(b, sub(id("mo-fmt"), i as u64), false);
-            p.fill(b, 8.0, if on { accent() } else { blend(card(), card_hi(), q.hover as u8 as f32) });
-            p.text(label, b, 13.0, 600, Al::M, if on { white() } else { soft() });
-            if q.clicked {
-                s.fmt = *f;
-            }
-            x += bw + gap;
-        }
     }
 
     fn studio_timeline(&mut self, ui: &mut Ui, p: &mut P, s: &mut Studio, w: f32, h: f32, foot: f32) {

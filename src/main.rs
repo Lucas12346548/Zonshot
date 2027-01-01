@@ -17,7 +17,6 @@ mod ocr;
 mod keyviz;
 mod convert;
 mod monteur;
-mod multitrack;
 mod ffmpeg;
 mod fileinfo;
 mod shellmenu;
@@ -395,14 +394,6 @@ unsafe fn run() -> windows::core::Result<()> {
         });
     }
     after();
-    #[cfg(feature = "e2e")]
-    if let Some(p) = std::env::var_os("ZONSHOT_MULTITRACK_ESSAI") {
-        with(|a| {
-            a.welcome = None;
-            a.open_multi(Some(std::path::PathBuf::from(p)));
-        });
-        repaint(false);
-    }
     // Essais : ouvre tout de suite le lecteur sur une vidéo, pour la capture d'écran.
     #[cfg(feature = "e2e")]
     if let Some(p) = std::env::var_os("ZONSHOT_AUTOPLAY") {
@@ -876,12 +867,8 @@ fn exec(c: Cmd) {
         Cmd::Trash(p) => trash(p),
         Cmd::Play(p) => video(clips::Do::Play(p)),
         Cmd::CopyFile(p) => video(clips::Do::CopyFile(p)),
-        Cmd::Montage(p) => {
-            with(|a| a.open_multi(Some(p)));
-            repaint(false);
-        }
-        Cmd::MontageClassique(p) if mpv::on_disk() => open_studio(p),
-        Cmd::MontageClassique(p) => fetch_player(p, true),
+        Cmd::Montage(p) if mpv::on_disk() => open_studio(p),
+        Cmd::Montage(p) => fetch_player(p, true),
         Cmd::Restore(p) => restore(p),
         Cmd::Purge(p) => {
             let r = with(|a| a.lib.purge(&p));

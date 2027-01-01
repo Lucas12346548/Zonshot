@@ -153,13 +153,18 @@ fn ok(h: *mut c_void) -> Result<H, ()> {
 /// Requête HTTPS avec en-têtes libres. Renvoie (code, corps), ou `Err(())` en cas d'erreur réseau.
 /// Le corps de la réponse tient en mémoire (coupé à 4 Mo).
 pub fn http(verb: PCWSTR, host: &str, path: &str, headers: &str, body: &[u8]) -> Result<(u32, String), ()> {
-    request(verb,host,path,headers,body,body.len() as u64,None)
+    request(verb,host,path,headers,body,body.len() as u64,None,false)
+}
+
+/// Les sessions Google utilisent 308 pour signaler un envoi incomplet.
+pub fn http_upload_chunk(verb: PCWSTR, host: &str, path: &str, headers: &str, body: &[u8]) -> Result<(u32, String), ()> {
+    request(verb,host,path,headers,body,body.len() as u64,None,true)
 }
 
 /// Récupère aussi l'adresse de session retournée par Google Drive.
 pub fn http_location(verb: PCWSTR, host: &str, path: &str, headers: &str, body: &[u8]) -> Result<(u32, String, String), ()> {
     let mut location = String::new();
-    let (code, reply) = request(verb, host, path, headers, body, body.len() as u64, Some(&mut location))?;
+    let (code, reply) = request(verb, host, path, headers, body, body.len() as u64, Some(&mut location), false)?;
     Ok((code, reply, location))
 }
 
@@ -200,7 +205,9 @@ pub fn session_url(url: &str, domains: &[&str]) -> Option<(String, String)> {
 
 pub fn upload_error(service: &str, code: u32, reply: &str) -> String {
     let s = reply.to_ascii_lowercase();
-    if code == 413 || ["filetoolarge", "filetoobig", "too_large", "too large", "filesizelimitexceeded", "maximum file size"].iter().any(|v| s.contains(v)) {
+    let size_rejected = code == 413 || ["filetoolarge", "filetoobig", "too_large", "too large", "filesizelimitexceeded", "maximum file size", "maxfilesizeexceeded", "file_size_exceeded", "request entity too large"].iter().any(|v| s.contains(v))
+        || ((s.contains("file size") || s.contains("file_size")) && (s.contains("exceed") || s.contains("limit")));
+    if size_rejected {
         return format!("Fichier trop volumineux pour être transféré vers {service}.");
     }
     if code == 507 || ["storagequotaexceeded", "insufficient_space", "insufficientstorage", "quotalimitreached", "insufficient storage", "not_enough_space"].iter().any(|v| s.contains(v)) {
@@ -220,7 +227,7 @@ pub fn upload_file(verb:PCWSTR, host:&str, route:&str, headers:&str, path:&std::
     if size>limit{return Err(())}
     crate::transfers::begin(prefix.len() as u64,size);
     let body=prefix.chain(file.take(size)).chain(suffix);
-    request(verb,host,route,headers,body,prefix.len() as u64+size+suffix.len() as u64,None)
+    request(verb,host,route,headers,body,prefix.len() as u64+size+suffix.len() as u64,None,false)
 }
 
 fn pump(mut body:impl std::io::Read, size:u64,mut write:impl FnMut(&[u8])->Result<usize,()>)->Result<(),()> {
@@ -240,12 +247,15 @@ fn pump(mut body:impl std::io::Read, size:u64,mut write:impl FnMut(&[u8])->Resul
     Ok(())
 }
 
-fn request(verb:PCWSTR,host:&str,path:&str,headers:&str,body:impl std::io::Read,size:u64,location:Option<&mut String>)->Result<(u32,String),()> {
+fn request(verb:PCWSTR,host:&str,path:&str,headers:&str,body:impl std::io::Read,size:u64,location:Option<&mut String>,no_redirect:bool)->Result<(u32,String),()> {
     unsafe {
         let s = ok(WinHttpOpen(w!("Zonshot/1.0"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
         let _ = WinHttpSetTimeouts(s.0, 8_000, 8_000, 30_000, 120_000);
         let c = ok(WinHttpConnect(s.0, &HSTRING::from(host), 443, 0))?;
         let r = ok(WinHttpOpenRequest(c.0, verb, &HSTRING::from(path), None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
+        if no_redirect {
+            WinHttpSetOption(Some(r.0), WINHTTP_OPTION_DISABLE_FEATURE, Some(&WINHTTP_DISABLE_REDIRECTS.to_ne_bytes())).map_err(|_| ())?;
+        }
         let head: Vec<u16> = headers.encode_utf16().collect();
         let hopt = (!head.is_empty()).then_some(head.as_slice());
         let size32=u32::try_from(size).map_err(|_|())?;
@@ -292,6 +302,9 @@ mod tests {
             assert!(session_url(url, &["1drv.com"]).is_none());
         }
         assert!(upload_error("Dropbox", 413, "").contains("trop volumineux"));
+        assert!(upload_error("Google Drive", 403, r#"{"error":{"message":"File size exceeds the limit"}}"#).contains("trop volumineux"));
+        assert!(upload_error("OneDrive", 400, r#"{"error":{"code":"maxFileSizeExceeded"}}"#).contains("trop volumineux"));
+        assert!(!upload_error("Google Drive", 403, r#"{"reason":"storageQuotaExceeded"}"#).contains("trop volumineux"));
         assert!(upload_error("Google Drive", 403, r#"{"reason":"storageQuotaExceeded"}"#).contains("Espace insuffisant"));
         assert!(upload_error("OneDrive", 507, "").contains("Espace insuffisant"));
         assert!(upload_error("Dropbox", 401, "").contains("code 401"));
