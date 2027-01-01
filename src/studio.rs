@@ -739,6 +739,15 @@ impl App {
 
         let q = ui.zone(r(ruler.x - 10.0, ruler.y, ruler.w + 20.0, bottom - ruler.y + 4.0), id("mo-track"), false);
         let mx = ui.mouse.0;
+        // Un clic très court peut être reçu entre deux images de l'interface.
+        // Dans ce cas, sélectionner aussi la piste au relâchement.
+        if q.clicked && s.grab.is_none() {
+            if !matches!(under(s, ui.mouse), Grab::Head) {
+                s.row = (((ui.mouse.1 - track.bottom()) / LANE_H).ceil().max(0.0) as usize).min(s.lanes.len());
+                s.sel = s.at(t_of(mx));
+            }
+            s.seek(t_of(mx));
+        }
         if q.down {
             let ready = s.wake.elapsed().as_millis() > 90;
             let mut g = s.grab.unwrap_or_else(|| under(s, ui.mouse));
