@@ -605,6 +605,7 @@ pub struct Panel {
     preview_path: Option<PathBuf>,
     fullscreen: bool,
     playing: bool,
+    autoplay: bool,
     thumbs: std::collections::HashMap<PathBuf, windows::Win32::Graphics::Direct2D::ID2D1Bitmap>,
     thumb_tx: mpsc::Sender<(PathBuf, Option<crate::imaging::Pixels>)>,
     thumb_rx: mpsc::Receiver<(PathBuf, Option<crate::imaging::Pixels>)>,
@@ -676,6 +677,7 @@ impl Panel {
             preview_path: None,
             fullscreen: false,
             playing: false,
+            autoplay: false,
             thumbs: Default::default(),
             thumb_tx,
             thumb_rx,
@@ -693,7 +695,8 @@ impl Panel {
     }
     fn commit(&mut self) {
         self.revision += 1;
-        self.changed = Some(Instant::now());
+        self.changed = (self.preview_enabled && !self.project.items.is_empty()).then(Instant::now);
+        self.autoplay = false;
         self.playing = false;
         if let Some(p) = &self.player {
             p.pause(true);
@@ -750,8 +753,10 @@ impl Panel {
                     self.library_preview = false;
                     self.player = crate::player::Player::open(hwnd, &path, rect);
                     if let Some(p) = &self.player {
-                        p.pause(true);
+                        p.pause(!self.autoplay);
                         p.seek(self.playhead);
+                        self.playing = self.autoplay;
+                        self.autoplay = false;
                     } else {
                         self.message = "Lecteur mpv indisponible pour l’aperçu.".into();
                     }
@@ -762,7 +767,11 @@ impl Panel {
                 Err(e) => self.message = e,
             }
         }
-        if let Some(r) = self.export.as_ref().and_then(|j| j.rx.try_recv().ok()) {
+        if let Some(r) = self.export.as_ref().and_then(|j| match j.rx.try_recv() {
+            Ok(r) => Some(r),
+            Err(mpsc::TryRecvError::Disconnected) => Some(Err("Export interrompu.".into())),
+            _ => None,
+        }) {
             self.export = None;
             self.message = match r {
                 Ok(p) => format!("Export terminé : {}", p.display()),
@@ -1232,6 +1241,7 @@ impl Panel {
                     return false;
                 }
                 self.preview_enabled = true;
+                self.autoplay = true;
                 self.changed = Some(Instant::now() - std::time::Duration::from_secs(1));
             } else if let Some(pl) = &self.player {
                 self.playing = !self.playing;
