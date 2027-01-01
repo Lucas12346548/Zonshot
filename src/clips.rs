@@ -309,23 +309,88 @@ pub fn look(dir: &Path, gallery: &Path) -> Info {
 
 /// Miniature d'une vidéo, faite par Windows.
 pub fn thumb(p: &Path, max: (u32, u32)) -> windows::core::Result<crate::imaging::Pixels> {
-    // Certains codecs n'ont pas d'extension de miniature Windows.
-    // Le moteur déjà installé permet alors de lire une seule image du fichier.
-    if let Some(px) = video_thumb(p, max) {
+    let scale = (512.0 / max.0.max(max.1).max(1) as f32).min(1.0);
+    let max = ((max.0 as f32 * scale).max(1.0) as u32, (max.1 as f32 * scale).max(1.0) as u32);
+    let cache = thumb_cache_path(p, max);
+    if let Some(px) = cache.as_deref().and_then(read_thumb_cache) {
         return Ok(px);
     }
-    shell_thumb(p, max)
+    let px = shell_thumb(p, max, true).or_else(|_| {
+        video_thumb(p, max).ok_or_else(|| windows::core::Error::from(windows::Win32::Foundation::E_FAIL))
+    }).or_else(|_| shell_thumb(p, max, false))?;
+    // Un fichier en cours d'enregistrement ne doit pas laisser une miniature périmée.
+    if cache == thumb_cache_path(p, max) {
+        if let Some(cache) = cache { save_thumb_cache(&cache, &px); }
+    }
+    Ok(px)
+}
+
+fn thumb_cache_path(p: &Path, size: (u32, u32)) -> Option<PathBuf> {
+    use std::hash::{Hash, Hasher};
+    let metadata = p.metadata().ok()?;
+    let mut hash = std::collections::hash_map::DefaultHasher::new();
+    p.hash(&mut hash);
+    metadata.len().hash(&mut hash);
+    metadata.modified().ok()?.hash(&mut hash);
+    size.hash(&mut hash);
+    Some(crate::sys::local_dir().join("miniatures-video-v1").join(format!("{:016x}.bgra", hash.finish())))
+}
+
+fn read_thumb_cache(p: &Path) -> Option<crate::imaging::Pixels> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(p).ok()?;
+    let mut header = [0; 8];
+    f.read_exact(&mut header).ok()?;
+    let w = u32::from_le_bytes(header[..4].try_into().ok()?);
+    let h = u32::from_le_bytes(header[4..].try_into().ok()?);
+    if w == 0 || h == 0 || w > 1024 || h > 1024 { return None; }
+    let len = (w * h * 4) as usize;
+    if f.metadata().ok()?.len() != len as u64 + 8 { return None; }
+    let mut px = vec![0; len];
+    f.read_exact(&mut px).ok()?;
+    Some(crate::imaging::Pixels { w, h, px })
+}
+
+fn save_thumb_cache(p: &Path, px: &crate::imaging::Pixels) {
+    use std::io::Write;
+    let Some(dir) = p.parent() else { return };
+    if px.w > 1024 || px.h > 1024 || std::fs::create_dir_all(dir).is_err() { return; }
+    let tmp = p.with_extension("tmp");
+    let write = || -> std::io::Result<()> {
+        let mut f = std::fs::File::create(&tmp)?;
+        f.write_all(&px.w.to_le_bytes())?;
+        f.write_all(&px.h.to_le_bytes())?;
+        f.write_all(&px.px)?;
+        drop(f);
+        std::fs::rename(&tmp, p)
+    };
+    if write().is_err() { let _ = std::fs::remove_file(&tmp); }
+    // Seules nos miniatures sont supprimées, des plus anciennes aux plus récentes.
+    let mut files: Vec<_> = std::fs::read_dir(dir).into_iter().flatten().flatten()
+        .filter(|e| e.path().extension().is_some_and(|x| x == "bgra"))
+        .filter_map(|e| { let m = e.metadata().ok()?; Some((m.modified().ok()?, m.len(), e.path())) }).collect();
+    files.sort_by_key(|e| e.0);
+    let mut bytes: u64 = files.iter().map(|e| e.1).sum();
+    let mut count = files.len();
+    for (_, size, path) in files {
+        if count <= 256 && bytes <= 64 * 1024 * 1024 { break; }
+        if std::fs::remove_file(path).is_ok() { count -= 1; bytes = bytes.saturating_sub(size); }
+    }
 }
 
 fn video_thumb(p: &Path, max: (u32, u32)) -> Option<crate::imaging::Pixels> {
-    use std::os::windows::process::CommandExt;
     if !crate::ffmpeg::ready() || max.0 == 0 || max.1 == 0 || max.0 > 512 || max.1 > 512 {
         return None;
     }
+    extract_thumb(p, max, &crate::ffmpeg::path())
+}
+
+fn extract_thumb(p: &Path, max: (u32, u32), ffmpeg: &Path) -> Option<crate::imaging::Pixels> {
+    use std::os::windows::process::CommandExt;
     let (w, h) = max;
     let filter = format!("scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}");
     for seek in ["1", "0"] {
-        let out = std::process::Command::new(crate::ffmpeg::path())
+        let out = std::process::Command::new(ffmpeg)
             .args(["-v", "error", "-nostdin", "-threads", "1", "-ss", seek, "-i"])
             .arg(p)
             .args(["-frames:v", "1", "-vf", &filter, "-threads", "1", "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"])
@@ -340,7 +405,7 @@ fn video_thumb(p: &Path, max: (u32, u32)) -> Option<crate::imaging::Pixels> {
     None
 }
 
-fn shell_thumb(p: &Path, max: (u32, u32)) -> windows::core::Result<crate::imaging::Pixels> {
+fn shell_thumb(p: &Path, max: (u32, u32), cached: bool) -> windows::core::Result<crate::imaging::Pixels> {
     use windows::Win32::Foundation::{E_FAIL, SIZE};
     use windows::Win32::Graphics::Gdi::*;
     use windows::Win32::UI::Shell::*;
@@ -353,10 +418,15 @@ fn shell_thumb(p: &Path, max: (u32, u32)) -> windows::core::Result<crate::imagin
         let f: IShellItemImageFactory = SHCreateItemFromParsingName(&windows::core::HSTRING::from(p.as_os_str()), None)?;
         // Assez grand pour remplir la carte, quel que soit le format de l'écran filmé.
         let side = max.0.max(max.1 * 16 / 9) as i32;
-        let h = f.GetImage(SIZE { cx: side, cy: side }, SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK)?;
+        let flags = SIIGBF_THUMBNAILONLY | SIIGBF_BIGGERSIZEOK;
+        let h = f.GetImage(SIZE { cx: side, cy: side }, if cached { flags | SIIGBF_INCACHEONLY } else { flags })?;
         let mut b = BITMAP::default();
         GetObjectW(h.into(), std::mem::size_of::<BITMAP>() as i32, Some(&mut b as *mut _ as *mut _));
         let (w, z) = (b.bmWidth, b.bmHeight.abs());
+        if w <= 0 || z <= 0 || w > 1024 || z > 1024 {
+            let _ = DeleteObject(h.into());
+            return Err(E_FAIL.into());
+        }
         let mut px = vec![0u8; (w.max(0) * z * 4) as usize];
         let mut bi = BITMAPINFO {
             bmiHeader: BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -z, biPlanes: 1, biBitCount: 32, ..Default::default() },
@@ -1053,6 +1123,50 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn miniature_video_reelle_et_relecture() {
+        let ff = std::env::var_os("ZONSHOT_TEST_FFMPEG").map(PathBuf::from).unwrap_or_else(crate::ffmpeg::path);
+        assert!(ff.is_file(), "Définir ZONSHOT_TEST_FFMPEG pour le test vidéo");
+        let dir = std::env::temp_dir().join(format!("zonshot-thumb-video-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("video.mp4");
+        assert!(std::process::Command::new(&ff).args(["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=320x180:rate=5:duration=2", "-c:v", "libx264"]).arg(&source).status().unwrap().success());
+        let started = Instant::now();
+        let px = extract_thumb(&source, (340, 210), &ff).unwrap();
+        let cold = started.elapsed();
+        assert_eq!((px.w, px.h, px.px.len()), (340, 210, 340 * 210 * 4));
+        assert!(px.px.chunks_exact(4).any(|p| p[0] > 100));
+        let cached = dir.join("thumb.bgra");
+        save_thumb_cache(&cached, &px);
+        let started = Instant::now();
+        for _ in 0..10 { assert_eq!(read_thumb_cache(&cached).unwrap().px, px.px); }
+        eprintln!("Miniature 340x210, génération {:?}, cache moyen {:?}", cold, started.elapsed() / 10);
+        std::fs::remove_file(cached).unwrap();
+        std::fs::remove_file(source).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
+    #[test]
+    fn miniature_cache_persistant_et_invalidation() {
+        let dir = std::env::temp_dir().join(format!("zonshot-thumb-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let source = dir.join("video.mp4");
+        let cached = dir.join("thumb.bgra");
+        std::fs::write(&source, b"source").unwrap();
+        let key = thumb_cache_path(&source, (340, 210)).unwrap();
+        assert_ne!(Some(key.clone()), thumb_cache_path(&source, (512, 316)));
+        std::fs::write(&source, b"source modifiee").unwrap();
+        assert_ne!(Some(key), thumb_cache_path(&source, (340, 210)));
+        let px = crate::imaging::Pixels { w: 2, h: 1, px: vec![10, 20, 30, 255, 40, 50, 60, 255] };
+        save_thumb_cache(&cached, &px);
+        assert_eq!(read_thumb_cache(&cached).unwrap().px, px.px);
+        std::fs::write(&cached, [255; 8]).unwrap();
+        assert!(read_thumb_cache(&cached).is_none());
+        std::fs::write(&cached, [2, 0, 0, 0, 1, 0, 0, 0]).unwrap();
+        assert!(read_thumb_cache(&cached).is_none());
+        std::fs::remove_file(cached).unwrap();
+        std::fs::remove_file(source).unwrap();
+        std::fs::remove_dir(dir).unwrap();
+    }
     #[test]
     fn reads_length() {
         let bx = |t: &[u8; 4], d: Vec<u8>| [&(d.len() as u32 + 8).to_be_bytes()[..], t, &d].concat();

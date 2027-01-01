@@ -1,5 +1,10 @@
 # Changements
 
+## Version 1.32.13
+
+1. Les miniatures vidéo restent en cache local après un redémarrage. Le cache est limité à 64 Mo et se renouvelle lorsque les fichiers changent.
+2. Deux miniatures visibles peuvent se charger simultanément, sans répéter les demandes déjà en cours.
+
 ## Version 1.32.12
 
 1. Les pistes du montage sont remontées pour laisser une marge sous la piste micro.

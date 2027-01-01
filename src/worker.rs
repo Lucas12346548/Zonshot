@@ -1,4 +1,4 @@
-//! Travail en arrière-plan. Un seul fil décode les miniatures, et il s'arrête quand la fenêtre est masquée.
+//! Travail en arrière-plan. Deux fils chargent les miniatures visibles.
 use crate::imaging::Pixels;
 use crate::library::{self, Binned};
 use crate::store::{self, Shot};
@@ -179,7 +179,7 @@ pub fn scan(n: u64, dir: PathBuf, known: HashMap<PathBuf, Shot>, bin: Vec<Binned
 struct Queue {
     full: Option<(PathBuf, Option<(u32, u32)>)>,
     thumbs: Vec<PathBuf>, // déjà dans l'ordre d'affichage, à l'envers
-    busy: Option<PathBuf>,
+    busy: std::collections::HashSet<PathBuf>,
     size: (u32, u32),
     stop: bool,
 }
@@ -191,8 +191,9 @@ pub struct Decoder {
 impl Decoder {
     pub fn start() -> Decoder {
         let q: Arc<(Mutex<Queue>, Condvar)> = Default::default();
-        let qq = q.clone();
-        spawn(move || loop {
+        for _ in 0..2 {
+          let qq = q.clone();
+          spawn(move || loop {
             let (path, full, size) = {
                 let mut g = qq.0.lock().unwrap();
                 loop {
@@ -203,14 +204,16 @@ impl Decoder {
                         break (p, true, size);
                     }
                     if let Some(p) = g.thumbs.pop() {
-                        g.busy = Some(p.clone());
+                        if !g.busy.insert(p.clone()) { continue; }
                         break (p, false, Some(g.size));
                     }
                     g = qq.1.wait(g).unwrap();
                 }
             };
             let px = {
-                let _g = one();
+                // Les vidéos ne chargent qu'une image réduite. Les images entières
+                // restent sérialisées pour limiter leur consommation mémoire.
+                let _g = if !full && crate::clips::is_video(&path) { None } else { Some(one()) };
                 match size {
                     Some(s) if !full => crate::format::decode_thumb(&path, s),
                     _ => crate::format::decode_file(&path, size, true),
@@ -218,7 +221,8 @@ impl Decoder {
                 .ok()
             };
             post(if full { Msg::Full(path, px) } else { Msg::Thumb(path, px) });
-        });
+          });
+        }
         Decoder { q }
     }
 
@@ -226,39 +230,54 @@ impl Decoder {
     pub fn want(&self, mut v: Vec<PathBuf>, size: (u32, u32)) {
         v.reverse();
         let mut g = self.q.0.lock().unwrap();
-        if let Some(b) = &g.busy {
-            v.retain(|p| p != b);
-        }
+        v.retain(|p| !g.busy.contains(p));
         if g.thumbs != v || g.size != size {
             g.thumbs = v;
             g.size = size;
-            self.q.1.notify_one();
+            self.q.1.notify_all();
         }
     }
 
     /// Plus rien en attente : on peut l'arrêter sans perdre une demande.
     pub fn idle(&self) -> bool {
         let g = self.q.0.lock().unwrap();
-        g.full.is_none() && g.thumbs.is_empty()
+        g.full.is_none() && g.thumbs.is_empty() && g.busy.is_empty()
     }
 
     pub fn done(&self, p: &PathBuf) {
         let mut g = self.q.0.lock().unwrap();
-        if g.busy.as_ref() == Some(p) {
-            g.busy = None;
-        }
+        g.busy.remove(p);
     }
 
     /// Image entière, réduite à `size` si elle n'est pas affichée en grand.
     pub fn full(&self, p: PathBuf, size: Option<(u32, u32)>) {
         self.q.0.lock().unwrap().full = Some((p, size));
-        self.q.1.notify_one();
+        self.q.1.notify_all();
     }
 }
 
 impl Drop for Decoder {
     fn drop(&mut self) {
         self.q.0.lock().unwrap().stop = true;
-        self.q.1.notify_one();
+        self.q.1.notify_all();
+    }
+}
+
+#[cfg(test)]
+mod decoder_tests {
+    use super::*;
+
+    #[test]
+    fn les_miniatures_en_cours_ne_sont_pas_redemandees() {
+        let decoder = Decoder { q: Default::default() };
+        let first = PathBuf::from("premier.mp4");
+        let second = PathBuf::from("second.mp4");
+        decoder.q.0.lock().unwrap().busy.insert(first.clone());
+        decoder.want(vec![first.clone(), second.clone()], (340, 210));
+        assert_eq!(decoder.q.0.lock().unwrap().thumbs, vec![second]);
+        decoder.want(vec![], (340, 210));
+        assert!(!decoder.idle());
+        decoder.done(&first);
+        assert!(decoder.idle());
     }
 }
