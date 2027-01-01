@@ -14,8 +14,11 @@ pub const WM_WORK: u32 = WM_APP + 1;
 
 pub enum Msg {
     MaskSaved(Result<PathBuf,String>),
+    FileInfo(u64, crate::fileinfo::Report),
+    MaskPreview(Pixels),
     MaskStatus(&'static str),
     Mask(Result<crate::remover::ResultImage,String>),
+    WaveReady,
     ShareUpdate,
     Transfer(crate::transfers::Event),
     /// Numéro de lecture, captures, corbeille.

@@ -39,9 +39,20 @@ jobs:
           name: ZonShot-Portable
           path: dist/ZonShot-Portable.zip
           if-no-files-found: error
-      - name: MSIX non signé
+      - name: Vérifier la signature de test sur le runner éphémère
+        if: env.ZONSHOT_MSIX_NAME == ''
+        shell: pwsh
+        run: |
+          $cert = Import-Certificate -FilePath dist/ZonShot-Test.cer -CertStoreLocation Cert:/LocalMachine/TrustedPeople
+          try {
+            $sig = Get-AuthenticodeSignature dist/ZonShot.msix
+            if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Thumbprint -ne $cert.Thumbprint) { throw 'Signature de test invalide.' }
+          } finally { Remove-Item -LiteralPath "Cert:/LocalMachine/TrustedPeople/$($cert.Thumbprint)" }
+      - name: Package MSIX
         uses: actions/upload-artifact@v4
         with:
-          name: ZonShot-MSIX-non-signe
-          path: dist/ZonShot.msix
+          name: ${{ env.ZONSHOT_MSIX_NAME == '' && 'ZonShot-MSIX-Test-signe' || 'ZonShot-MSIX-Partner-Center' }}
+          path: |
+            dist/ZonShot.msix
+            dist/ZonShot-Test.cer
           if-no-files-found: error

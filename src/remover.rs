@@ -9,13 +9,8 @@ use crate::{
 };
 use std::{
     fs,
-    io::Write,
     path::{Path, PathBuf},
     sync::Arc,
-};
-use windows::{
-    core::{w, HSTRING, PCWSTR},
-    Win32::Networking::WinHttp::*,
 };
 
 const REV: &str = "aac41a2f9b42a1a43b6b386f938c8dfbad41e91f";
@@ -25,70 +20,6 @@ type Rst<T> = Result<T, String>;
 
 fn base() -> PathBuf {
     sys::local_dir().join("BiRefNet-V2")
-}
-
-fn fetch(host: &str, path: &str, output: &Path, limit: u64, hash: Option<&str>) -> Option<()> {
-    use crate::update::{Handle, Sha};
-    let checked = |h: *mut core::ffi::c_void| (!h.is_null()).then(|| Handle(h));
-    unsafe {
-        let net = checked(WinHttpOpen(
-            w!("Zonshot"),
-            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
-            None,
-            None,
-            0,
-        ))?;
-        WinHttpSetTimeouts(net.0, 10000, 10000, 30000, 90000).ok()?;
-        let conn = checked(WinHttpConnect(net.0, &HSTRING::from(host), 443, 0))?;
-        let req = checked(WinHttpOpenRequest(
-            conn.0,
-            w!("GET"),
-            &HSTRING::from(path),
-            None,
-            None,
-            std::ptr::null(),
-            WINHTTP_FLAG_SECURE,
-        ))?;
-        WinHttpSendRequest(req.0, None, None, 0, 0, 0).ok()?;
-        WinHttpReceiveResponse(req.0, std::ptr::null_mut()).ok()?;
-        let mut status = 0u32;
-        let mut len = 4;
-        WinHttpQueryHeaders(
-            req.0,
-            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
-            PCWSTR::null(),
-            Some((&mut status as *mut u32).cast()),
-            &mut len,
-            std::ptr::null_mut(),
-        )
-        .ok()?;
-        if status != 200 {
-            return None;
-        }
-        let mut tmp = output.as_os_str().to_os_string();
-        tmp.push(".part");
-        let mut file = fs::File::create(&tmp).ok()?;
-        let mut digest = Sha::new()?;
-        let mut buf = vec![0; 256 * 1024];
-        let mut total = 0;
-        loop {
-            let mut n = 0;
-            WinHttpReadData(req.0, buf.as_mut_ptr().cast(), buf.len() as u32, &mut n).ok()?;
-            if n == 0 {
-                break;
-            }
-            total += n as u64;
-            if total > limit || !digest.add(&buf[..n as usize]) {
-                return None;
-            }
-            file.write_all(&buf[..n as usize]).ok()?;
-        }
-        if total == 0 || hash.is_some_and(|s| digest.done() != crate::update::hex(s)) {
-            return None;
-        }
-        drop(file);
-        sys::move_new(Path::new(&tmp), output).ok()
-    }
 }
 
 fn cuda_ready() -> bool {
@@ -114,7 +45,7 @@ fn install(root: &Path) -> Rst<PathBuf> {
         if model {
             worker::post(Msg::MaskStatus("Téléchargement de BiRefNet-V2 · 1,25 Go"));
         }
-        fetch(
+        crate::update::fetch_file(
             "huggingface.co",
             &format!("{hub}/{name}"),
             &target,
@@ -136,7 +67,7 @@ fn install(root: &Path) -> Rst<PathBuf> {
         };
         let archive = root.join("ort.zip");
         if !archive.exists() {
-            fetch("github.com", &path, &archive, 300000000, Some(hash))
+            crate::update::fetch_file("github.com", &path, &archive, 300000000, Some(hash))
                 .ok_or("Téléchargement d’ONNX Runtime impossible.")?;
         }
         let zip = fs::read(&archive).map_err(|e| sys::why(&e))?;
@@ -173,6 +104,8 @@ fn session(root: &Path, gpu: bool) -> Rst<ort::session::Session> {
         .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Level1)
         .map_err(|e| e.to_string())?
         .with_config_entry("session.disable_prepacking", "1")
+        .map_err(|e| e.to_string())?
+        .with_config_entry("session.intra_op.allow_spinning", "0")
         .map_err(|e| e.to_string())?
         .with_intra_threads(4)
         .map_err(|e| e.to_string())?;
@@ -357,16 +290,28 @@ fn render(px: &Pixels, alpha: &[u8], softness: u32, background: Option<u32>) -> 
     out
 }
 
+fn display_preview(px: &Pixels) -> Pixels {
+    let mut image = px.clone();
+    for c in image.px.chunks_exact_mut(4) {
+        let alpha = c[3] as u16;
+        for v in &mut c[..3] {
+            *v = ((*v as u16 * alpha + 127) / 255) as u8;
+        }
+    }
+    image
+}
+
 fn process(source: PathBuf, root: &Path) -> Rst<ResultImage> {
-    let input = imaging::decode_file(&source, None, false)
+    let input = crate::format::decode_file(&source, None, false)
         .map_err(|_| "Image illisible ou trop grande.")?;
-    worker::post(Msg::MaskStatus("Analyse des contours…"));
+    let preview = imaging::preview(&input, 1024, 1024);
+    worker::post(Msg::MaskPreview(display_preview(&preview)));
+    worker::post(Msg::MaskStatus("Détourage local en cours…"));
     let alpha = if crate::screens::has_gpu("VEN_10DE") && cuda_ready() {
         segment(&input, root, true).or_else(|_| segment(&input, root, false))?
     } else {
         segment(&input, root, false)?
     };
-    let preview = imaging::preview(&input, 1024, 1024);
     let mut mask = Vec::with_capacity((preview.w * preview.h) as usize);
     for y in 0..preview.h {
         for x in 0..preview.w {
@@ -411,31 +356,46 @@ fn correct(mask: &mut [u8], w: usize, h: usize, strokes: &[Stroke]) {
 #[derive(Default)]
 pub struct Panel {
     bitmaps: [Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap>; 2],
+    checker: Option<windows::Win32::Graphics::Direct2D::ID2D1Bitmap>,
+    pending: Option<Pixels>,
+    started: Option<std::time::Instant>,
+    completed: Option<std::time::Instant>,
+    duration: f32,
+    split: f32,
+    installed: Option<bool>,
     tool: usize,
     strokes: Vec<Stroke>,
     center: Option<(f32, f32)>,
     pub status: String,
     busy: bool,
     result: Option<Arc<ResultImage>>,
-    preview: Option<Pixels>,
     softness: u32,
     color: Option<u32>,
     zoom: u32,
 }
 impl Panel {
+    pub fn animating(&self) -> bool {
+        self.busy
+    }
+    pub fn set_pending(&mut self, px: Pixels) {
+        self.pending = Some(px);
+    }
     pub fn release_graphics(&mut self) {
         self.bitmaps = Default::default();
-        self.preview = None;
+        self.checker = None;
     }
     pub fn start(&mut self, path: PathBuf) {
         if self.busy {
             return;
         }
         self.busy = true;
+        self.pending = None;
+        self.started = Some(std::time::Instant::now());
+        self.split = 0.5;
+        self.completed = None;
         self.status = "Préparation de l’image…".into();
         self.result = None;
         self.bitmaps = Default::default();
-        self.preview = None;
         self.zoom = 1;
         self.center = None;
         self.strokes.clear();
@@ -447,11 +407,25 @@ impl Panel {
     }
     pub fn finish(&mut self, r: Rst<ResultImage>) {
         self.busy = false;
+        self.pending = None;
+        self.bitmaps = Default::default();
+        self.completed = Some(std::time::Instant::now());
+        self.duration = self.started.map_or(0.0, |t| t.elapsed().as_secs_f32());
+        self.installed = None;
         match r {
             Ok(image) => {
-                self.status = format!("{} × {} px · PNG", image.input.w, image.input.h);
+                self.status = format!(
+                    "{}   ·   {} × {} px   ·   {:.1} s",
+                    image
+                        .source
+                        .file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy(),
+                    image.input.w,
+                    image.input.h,
+                    self.duration
+                );
                 self.result = Some(Arc::new(image));
-                self.preview = None;
             }
             Err(e) => self.status = e,
         }
@@ -487,16 +461,99 @@ impl Panel {
                 self.start(path);
             }
         }
-        let status = if self.status.is_empty() {
-            "Glisse une image ici · Premier usage : téléchargement du modèle local (1,25 Go)"
+        let installed = *self.installed.get_or_insert_with(|| {
+            let root = base();
+            root.join("onnxruntime.dll").is_file()
+                && root
+                    .join("model.onnx")
+                    .metadata()
+                    .is_ok_and(|m| m.len() == 1251744247)
+        });
+        let subtitle = if self.status.is_empty() {
+            if installed {
+                "Moteur installé sur ce PC"
+            } else {
+                "Premier détourage · téléchargement unique du modèle (1,25 Go)"
+            }
         } else {
             &self.status
         };
-        p.text(status, r(x, 104.0, w, 30.0), 14.0, 400, Al::L, soft());
-        let Some(image) = &self.result else { return };
-        let footer = area.bottom() - 68.0;
-        let width = (w - 14.0) * 0.5;
-        let height = (footer - 224.0).max(1.0);
+        p.text(subtitle, r(x, 100.0, w, 26.0), 14.0, 400, Al::L, soft());
+        let Some(image) = self.result.clone() else {
+            let hero = r(x, 142.0, w, (area.bottom() - 166.0).max(64.0));
+            p.fill_grad(hero, 20.0, [rgb(0x0b1325), rgb(0x10213e), rgb(0x172b52)]);
+            p.stroke(hero, 20.0, 1.0, hair());
+            let (cx, cy) = hero.mid();
+            if let Some(px) = &self.pending {
+                if self.bitmaps[0].is_none() {
+                    self.bitmaps[0] = p.bitmap(px).ok();
+                }
+                let space = r(
+                    hero.x + 18.0,
+                    hero.y + 16.0,
+                    hero.w - 36.0,
+                    (hero.h - 84.0).max(8.0),
+                );
+                let k = (space.w / px.w as f32).min(space.h / px.h as f32);
+                let (iw, ih) = (px.w as f32 * k, px.h as f32 * k);
+                let at = r(cx - iw / 2.0, space.mid().1 - ih / 2.0, iw, ih);
+                if let Some(bmp) = &self.bitmaps[0] {
+                    p.image(bmp, at, space, 8.0, 0.86);
+                }
+                if !ui.still {
+                    let t = self.started.map_or(0.0, |t| t.elapsed().as_secs_f32());
+                    let scan = at.y + at.h * (0.5 + 0.48 * (t * 2.0).sin());
+                    p.line((at.x, scan), (at.right(), scan), 2.0, accent());
+                }
+                p.text(
+                    subtitle,
+                    r(x, hero.bottom() - 58.0, w, 40.0),
+                    16.0,
+                    600,
+                    Al::M,
+                    fg(),
+                );
+            } else {
+                p.icon(Ic::Gallery, (cx, cy - 74.0), 68.0, accent());
+                p.text(
+                    "Supprimez votre arrière-plan",
+                    r(x, cy - 26.0, w, 44.0),
+                    25.0,
+                    700,
+                    Al::M,
+                    fg(),
+                );
+                p.text(
+                    if self.busy {
+                        subtitle
+                    } else {
+                        "Glissez-déposez une image ici"
+                    },
+                    r(x, cy + 18.0, w, 30.0),
+                    15.0,
+                    500,
+                    Al::M,
+                    soft(),
+                );
+                if !self.busy
+                    && ui.button(
+                        p,
+                        id("mask-pick"),
+                        r(cx - 105.0, cy + 63.0, 210.0, 44.0),
+                        Some(Ic::Folder),
+                        "Sélectionner une image",
+                        Btn::Main,
+                    )
+                {
+                    if let Some(path) = crate::drop::pick(hwnd).into_iter().next() {
+                        self.start(path);
+                    }
+                }
+            }
+            return;
+        };
+        let footer = area.bottom() - 62.0;
+        let frame = r(x, 142.0, w, (footer - 238.0).max(1.0));
         let mut changed = false;
         if let Some(i) = ui.segment(
             p,
@@ -532,60 +589,111 @@ impl Panel {
             changed = true;
         }
         p.text("Douceur", r(x, footer, 100.0, 34.0), 14.0, 500, Al::L, fg());
-        if ui.button(
+        if let Some(i) = ui.segment(
             p,
-            id("mask-color"),
-            r(x + 240.0, footer, 106.0, 40.0),
-            None,
-            "Fond",
-            Btn::Plain,
+            id("mask-back"),
+            r(x + 236.0, footer, (w - 236.0).min(362.0), 36.0),
+            &["Transparent", "Blanc", "Noir", "Couleur"],
+            match self.color {
+                None => 0,
+                Some(0xffffff) => 1,
+                Some(0) => 2,
+                _ => 3,
+            },
         ) {
-            if self.color.is_some() {
-                self.color = None;
-            } else {
-                self.color = sys::pick_color(hwnd, 0xffffff);
-            }
+            self.color = match i {
+                0 => None,
+                1 => Some(0xffffff),
+                2 => Some(0),
+                _ => sys::pick_color(hwnd, self.color.unwrap_or(0xffffff)).or(self.color),
+            };
             changed = true;
         }
-        if ui.button(
-            p,
-            id("mask-save"),
-            r(right - 204.0, footer, 204.0, 42.0),
-            Some(Ic::Down),
-            "Télécharger en PNG",
-            Btn::Main,
-        ) {
-            let folder = image.source.parent().unwrap_or(Path::new("."));
-            if let Some(dir) = sys::pick_folder(hwnd, "Enregistrer le PNG", folder) {
-                let src = image.clone();
-                let (soft, color) = (self.softness, self.color);
-                let strokes = self.strokes.clone();
-                worker::spawn(move || {
-                    let mut alpha = src.alpha.clone();
-                    correct(
-                        &mut alpha,
-                        src.input.w as usize,
-                        src.input.h as usize,
-                        &strokes,
-                    );
-                    let out = render(&src.input, &alpha, soft, color);
-                    let result = imaging::encode_png(&out)
-                        .map_err(|e| e.to_string())
-                        .and_then(|png| {
-                            let stem = src.source.file_stem().unwrap_or_default().to_string_lossy();
-                            crate::store::save_unique(
-                                &dir,
-                                &format!("{stem} - détouré"),
-                                "png",
-                                &png,
-                            )
-                            .map_err(|e| sys::why(&e))
-                        });
-                    worker::post(Msg::MaskSaved(result));
-                });
+        let row = frame.bottom() + 7.0;
+        let step = (w / 4.0).min(175.0);
+        for (i, label) in ["PNG transparent", "JPG", "Copier", "Recommencer"]
+            .iter()
+            .enumerate()
+        {
+            if !ui.button(
+                p,
+                sub(id("mask-output"), i as u64),
+                r(x + i as f32 * step, row, step - 5.0, 34.0),
+                None,
+                label,
+                if i == 0 { Btn::Main } else { Btn::Plain },
+            ) {
+                continue;
             }
+            if i == 3 {
+                self.start(image.source.clone());
+                return;
+            }
+            let dir = if i == 2 {
+                None
+            } else {
+                let Some(dir) = sys::pick_folder(
+                    hwnd,
+                    "Enregistrer l’image",
+                    image.source.parent().unwrap_or(Path::new(".")),
+                ) else {
+                    continue;
+                };
+                Some(dir)
+            };
+            let src = image.clone();
+            let soft = self.softness;
+            let bg = if i == 1 {
+                Some(self.color.unwrap_or(0xffffff))
+            } else {
+                None
+            };
+            let strokes = self.strokes.clone();
+            worker::spawn(move || {
+                let owned;
+                let alpha = if strokes.is_empty() {
+                    &src.alpha
+                } else {
+                    owned = {
+                        let mut a = src.alpha.clone();
+                        correct(&mut a, src.input.w as usize, src.input.h as usize, &strokes);
+                        a
+                    };
+                    &owned
+                };
+                let pixels = render(&src.input, alpha, soft, bg);
+                let fmt = if i == 1 {
+                    crate::format::Format::Jpg
+                } else {
+                    crate::format::Format::Png
+                };
+                let Some(data) = crate::format::encode(&pixels, fmt, 100) else {
+                    worker::post(Msg::MaskSaved(Err("Encodage impossible.".into())));
+                    return;
+                };
+                if let Some(dir) = dir {
+                    let stem = src.source.file_stem().unwrap_or_default().to_string_lossy();
+                    worker::post(Msg::MaskSaved(
+                        crate::store::save_unique(
+                            &dir,
+                            &format!("{stem} - détouré"),
+                            fmt.ext(),
+                            &data,
+                        )
+                        .map_err(|e| sys::why(&e)),
+                    ));
+                } else {
+                    worker::post(Msg::ImageReady {
+                        px: pixels,
+                        png: data,
+                    });
+                }
+            });
         }
-        if self.preview.is_none() {
+        if self.bitmaps[0].is_none() {
+            self.bitmaps[0] = p.bitmap(&display_preview(&image.preview)).ok();
+        }
+        if self.bitmaps[1].is_none() {
             let mut mask = image.mask.clone();
             correct(
                 &mut mask,
@@ -593,26 +701,37 @@ impl Panel {
                 image.preview.h as usize,
                 &self.strokes,
             );
-            self.preview = Some(render(&image.preview, &mask, self.softness, self.color));
+            self.bitmaps[1] = p
+                .bitmap(&render(&image.preview, &mask, self.softness, self.color))
+                .ok();
         }
-        for (i, px) in [&image.preview, self.preview.as_ref().unwrap()]
-            .into_iter()
-            .enumerate()
-        {
-            let b = r(x + i as f32 * (width + 14.0), 152.0, width, height);
-            p.text(
-                if i == 0 { "Original" } else { "Résultat" },
-                r(b.x, 138.0, b.w, 26.0),
-                14.0,
-                600,
-                Al::L,
-                fg(),
-            );
-            let frame = r(b.x, b.y + 20.0, b.w, b.h);
-            debug_assert!(frame.bottom() <= footer - 38.0);
-            p.fill(frame, 10.0, card());
-            if frame.has(ui.mouse) && ui.wheel != 0.0 {
-                self.zoom = (self.zoom as i32 + ui.wheel.signum() as i32).clamp(1, 8) as u32;
+        if self.checker.is_none() {
+            let mut checker = Pixels {
+                w: 64,
+                h: 64,
+                px: Vec::with_capacity(64 * 64 * 4),
+            };
+            for y in 0..64 {
+                for x in 0..64 {
+                    let c = if (y + x) % 2 == 0 { 176 } else { 219 };
+                    checker.px.extend([c, c, c, 255]);
+                }
+            }
+            self.checker = p.bitmap(&checker).ok();
+        }
+        let px = &image.preview;
+        for i in 0..2 {
+            let cut = frame.x + self.split * frame.w;
+            let side = if i == 0 {
+                r(frame.x, frame.y, cut - frame.x, frame.h)
+            } else {
+                r(cut, frame.y, frame.right() - cut, frame.h)
+            };
+            if i == 0 {
+                p.fill(frame, 10.0, card());
+                if frame.has(ui.mouse) && ui.wheel != 0.0 {
+                    self.zoom = (self.zoom as i32 + ui.wheel.signum() as i32).clamp(1, 8) as u32;
+                }
             }
             let scale = (frame.w / px.w as f32).min(frame.h / px.h as f32) * self.zoom as f32;
             let (dw, dh) = (scale * px.w as f32, scale * px.h as f32);
@@ -629,8 +748,8 @@ impl Panel {
                 cy - dh / 2.0
             };
             let at = r(left, top, dw, dh);
-            let hit = ui.zone(frame, sub(id("mask-frame"), i as u64), false);
-            if frame.has(ui.mouse) && at.has(ui.mouse) {
+            let hit = ui.zone(side, sub(id("mask-frame"), i as u64), false);
+            if side.has(ui.mouse) && at.has(ui.mouse) {
                 let x = (ui.mouse.0 - at.x) / dw;
                 let y = (ui.mouse.1 - at.y) / dh;
                 if self.tool == 0 && hit.clicked {
@@ -651,38 +770,51 @@ impl Panel {
                     }
                 }
             }
-            p.clip(frame, |p| {
-                if i == 1 {
-                    for yy in 0..(frame.h / 16.0).ceil() as usize {
-                        for xx in 0..(frame.w / 16.0).ceil() as usize {
-                            p.fill(
-                                r(
-                                    frame.x + xx as f32 * 16.0,
-                                    frame.y + yy as f32 * 16.0,
-                                    16.0,
-                                    16.0,
-                                ),
-                                0.0,
-                                rgb(if (yy + xx) % 2 == 0 {
-                                    0xaaaaaa
-                                } else {
-                                    0xdddddd
-                                }),
-                            );
+            p.clip(side, |p| {
+                if i == 1 && self.color.is_none() {
+                    if let Some(checker) = &self.checker {
+                        p.image_plain(checker, r(frame.x, frame.y, 1024., 1024.), 1., true);
+                        if frame.w > 1024. || frame.h > 1024. {
+                            for y in 0..(frame.h / 1024.).ceil() as usize {
+                                for x in 0..(frame.w / 1024.).ceil() as usize {
+                                    if x + y > 0 {
+                                        p.image_plain(
+                                            checker,
+                                            r(
+                                                frame.x + x as f32 * 1024.,
+                                                frame.y + y as f32 * 1024.,
+                                                1024.,
+                                                1024.,
+                                            ),
+                                            1.,
+                                            true,
+                                        );
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-                if self.bitmaps[i].is_none() {
-                    self.bitmaps[i] = p.bitmap(px).ok();
-                }
                 if let Some(bmp) = &self.bitmaps[i] {
-                    p.image(bmp, at, frame, 0.0, 1.0);
+                    let fade = self.completed.map_or(1.0, |t| ui.since(t, 0.0, 200.0));
+                    p.image(bmp, at, side, 0.0, fade);
                 }
             });
         }
+        let cut = frame.x + self.split * frame.w;
+        let slider = ui.zone(
+            r(cut - 13.0, frame.y, 26.0, frame.h),
+            id("mask-divider"),
+            false,
+        );
+        if slider.down || slider.clicked {
+            self.split = ((ui.mouse.0 - frame.x) / frame.w).clamp(0.01, 0.99);
+            ui.moving = true;
+        }
+        p.line((cut, frame.y), (cut, frame.bottom()), 2.0, accent());
+        p.circle((cut, frame.mid().1), 12.0, None, accent());
         if changed {
             self.bitmaps[1] = None;
-            self.preview = None;
             ui.moving = true;
         }
         p.text(

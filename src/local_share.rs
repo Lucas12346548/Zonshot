@@ -71,6 +71,18 @@ fn mime(name: &str) -> &'static str {
     }
 }
 
+fn ascii_filename(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
 fn page(name: &str, size: u64) -> String {
     let escaped = name
         .replace('&', "&amp;")
@@ -87,6 +99,7 @@ fn page(name: &str, size: u64) -> String {
     include_str!("../assets/share.html")
         .replace("PREVIEW_SLOT", preview)
         .replace("SIZE_SLOT", &sys::pretty_size(size))
+        .replace("FILE_URL", &format!("./download/{}", cloud::esc(name)))
         .replace("NAME_SLOT", &escaped)
 }
 
@@ -120,6 +133,7 @@ fn serve(
     state: &Status,
     expiry: Instant,
 ) -> std::io::Result<bool> {
+    stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     stream.set_write_timeout(Some(Duration::from_secs(12)))?;
     let mut request = [0; 8192];
@@ -143,8 +157,10 @@ fn serve(
         .strip_prefix('/')
         .and_then(|s| s.strip_prefix(token))
         .unwrap_or("-");
+    let file_route = format!("/download/{}", cloud::esc(name));
+    let download = route == file_route || route == "/download";
     if !matches!(method, "GET" | "HEAD")
-        || !matches!(route, "" | "/" | "/logo" | "/preview" | "/download")
+        || !(download || matches!(route, "" | "/" | "/logo" | "/preview"))
     {
         stream.write_all(
             b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -182,7 +198,7 @@ fn serve(
         write!(stream,"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{size}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
         return Ok(false);
     };
-    let download = route == "/download";
+    let fallback = if route == "/download" { format!("; filename=\"{}\"",ascii_filename(name)) } else {String::new()};
     let disposition = if download { "attachment" } else { "inline" };
     let kind = mime(name);
     let name = cloud::esc(name);
@@ -195,7 +211,7 @@ fn serve(
     } else {
         stream.write_all(b"HTTP/1.1 200 OK\r\n")?
     }
-    write!(stream,"Content-Type: {kind}\r\nContent-Disposition: {disposition}; filename*=UTF-8''{name}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",end-start)?;
+    write!(stream,"Content-Type: {kind}\r\nContent-Disposition: {disposition}{fallback}; filename*=UTF-8''{name}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",end-start)?;
     if head {
         return Ok(false);
     }
@@ -210,7 +226,7 @@ fn serve(
         worker::post(Msg::ShareUpdate);
     }
     while sent < end {
-        if state.stop.load(Ordering::Acquire) || Instant::now() >= expiry {
+        if state.stop.load(Ordering::Acquire) {
             return Ok(false);
         }
         let n = (end - sent).min(buf.len() as u64) as usize;
@@ -225,7 +241,7 @@ fn serve(
             }
         }
     }
-    Ok(download && end == size)
+    Ok(download && start == 0 && end == size)
 }
 
 fn start(path: PathBuf, ip: Ipv4Addr) -> Option<Share> {
@@ -480,10 +496,26 @@ mod tests {
         out
     }
     #[test]
+    #[ignore = "Serveur temporaire pour les tests WebKit et Chromium"]
+    fn mobile_browser_fixture() {
+        let path = PathBuf::from(std::env::var_os("ZONSHOT_TEST_SHARE_FILE").unwrap());
+        let share = start(path, Ipv4Addr::LOCALHOST).unwrap();
+        println!("SHARE {}", share.url);
+        let deadline = Instant::now() + Duration::from_secs(90);
+        while Instant::now() < deadline && !share.status.done.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(
+            share.status.done.load(Ordering::Acquire),
+            "Aucun téléchargement reçu"
+        );
+        std::thread::sleep(Duration::from_secs(3));
+    }
+    #[test]
     fn two_files_and_invalid_token() {
         let dir = std::env::temp_dir().join(format!("zonshot-qr-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
-        let files = [dir.join("a.png"), dir.join("b.mp4")];
+        let files = [dir.join("été & photo.png"), dir.join("b.mp4")];
         fs::write(&files[0], b"image").unwrap();
         fs::write(&files[1], b"video").unwrap();
         let a = start(files[0].clone(), Ipv4Addr::LOCALHOST).unwrap();
@@ -494,7 +526,16 @@ mod tests {
         assert!(request(&format!("{}preview", a.url)).ends_with(b"image"));
         assert!(!a.status.done.load(Ordering::Acquire));
         assert!(request(&format!("{}download", b.url)).ends_with(b"video"));
-        assert!(request(&format!("{}download", a.url)).ends_with(b"image"));
+        for _ in 0..5 {
+            let response = request(&format!(
+                "{}download/%C3%A9t%C3%A9%20%26%20photo.png",
+                a.url
+            ));
+            let text = String::from_utf8_lossy(&response);
+            assert!(text.contains("Content-Disposition: attachment"));
+            assert!(text.contains("filename*=UTF-8''%C3%A9t%C3%A9%20%26%20photo.png"));
+            assert!(response.ends_with(b"image"));
+        }
         assert_eq!(range(Some("bytes=1-3"), 5), Some((1, 4)));
         assert_eq!(range(Some("bytes=-2"), 5), Some((3, 5)));
         assert_eq!(range(Some("bytes=5-"), 5), None);

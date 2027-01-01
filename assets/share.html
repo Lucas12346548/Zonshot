@@ -5,7 +5,7 @@
 *{box-sizing:border-box}body{margin:0;padding:24px 18px;font:16px system-ui,sans-serif;background:#0b1222;color:#f5f8ff}main{max-width:480px;margin:auto}header{display:flex;align-items:center;gap:12px;font-size:25px;font-weight:750}header img{width:44px;height:44px;border-radius:12px}article{margin-top:24px;padding:18px;border:1px solid #2a3551;border-radius:24px;background:#141e34}figure{margin:0;min-height:110px;display:grid;place-items:center;overflow:hidden;border-radius:16px;background:#09101d}figure img,video{display:block;width:100%;max-height:45vh;object-fit:contain}h1{font-size:18px;overflow-wrap:anywhere}p{color:#b4c3df;font-size:14px;line-height:1.55}a,button{display:block;width:100%;text-align:center;min-height:50px;border:0;border-radius:14px;padding:14px;font:600 16px system-ui;text-decoration:none;background:#66d9f3;color:#0b1830}button{margin-top:10px;background:#273756;color:white}button[hidden]{display:none}
 </style></head>
 <body><main><header><img src="./logo" alt="">Zonshot</header><article><figure>PREVIEW_SLOT</figure><h1>NAME_SLOT</h1><p>SIZE_SLOT · Partage local</p>
-<a href="./download" download>Télécharger dans Fichiers</a>
+<a href="FILE_URL" download="NAME_SLOT">Télécharger dans Fichiers</a>
 <button id="share" hidden>Enregistrer dans la galerie</button>
 <p id="info">Pour enregistrer dans Photos ou Galerie, ouvrez le fichier puis utilisez le menu de partage de votre téléphone.</p>
 </article></main>
@@ -16,7 +16,7 @@ if(navigator.share && navigator.canShare && window.isSecureContext){
  b.onclick=async()=>{
   b.disabled=true;
   try{
-   const response=await fetch('./download');
+   const response=await fetch(document.querySelector('a[download]').href);
    if(!response.ok)throw Error();
    const file=new File([await response.blob()],document.querySelector('h1').textContent,{type:response.headers.get('Content-Type')});
    if(!navigator.canShare({files:[file]}))throw Error();

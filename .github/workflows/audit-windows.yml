@@ -1,0 +1,38 @@
+name: Mesures Windows
+on:
+  pull_request:
+    paths: ['src/**', 'essais/**', '.github/workflows/audit-windows.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  comparer:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compiler la version à mesurer
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal --target x86_64-pc-windows-msvc --no-self-update
+          cargo +1.97.0 build --release --locked --target x86_64-pc-windows-msvc -p zonshot
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force sortie,mesures | Out-Null
+      - name: Comparer deux versions sur la même machine
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo Lucas12346548/Zonshot v1.30.0 --pattern 'Zonshot-1.30.0-sans-installation.exe' --dir mesures
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          foreach ($edition in 'avant','apres') {
+            $exe = if ($edition -eq 'avant') { 'mesures/Zonshot-1.30.0-sans-installation.exe' } else { 'target/x86_64-pc-windows-msvc/release/zonshot.exe' }
+            Copy-Item $exe sortie/zonshot.exe -Force
+            pwsh -NoProfile -File essais/monteur.ps1 -Mesures "mesures/$edition.csv"
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mesures-windows
+          path: mesures/*.csv

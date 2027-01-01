@@ -1,5 +1,11 @@
 # Changements
 
+## Version 1.31.0
+1. Le téléchargement local conserve le nom et l’extension du fichier sur mobile. Le menu de la galerie affiche « Partager en local ».
+2. Le détourage affiche l’image pendant le traitement et reconnaît le moteur déjà installé. Comparez le résultat avec un curseur, choisissez le fond, copiez l’image ou exportez-la en PNG transparent ou en JPG.
+3. « Informations complètes » ouvre les données techniques et les métadonnées locales des images et vidéos. La recherche et les exports TXT et JSON sont disponibles.
+4. Le lecteur réduit ses réveils en pause. Le monteur arrête le calcul des formes d’onde à la fermeture des pistes. Le package MSIX de test est signé.
+
 ## Version 1.30.0
 1. Background Remover laisse les boutons visibles sous les deux aperçus. Les miniatures du presse-papiers restent dans leur cadre.
 2. Le presse-papiers traite les copies rapides séparément de la compression et reconnaît aussi les fichiers image copiés depuis l'Explorateur.

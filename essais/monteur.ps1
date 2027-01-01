@@ -1,5 +1,5 @@
 # Essai du monteur sur un vrai Windows : vraie fenêtre, vrais clics, vrai export.
-param([switch]$Images)
+param([switch]$Images, [string]$Mesures)
 $ErrorActionPreference = 'Stop'
 Add-Type -Namespace W -Name M -MemberDefinition @'
 [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
@@ -51,7 +51,37 @@ function Lecteur { $h = [W.M]::FindWindowExW($ui, [IntPtr]::Zero, 'ZonshotVideo'
 $src = Join-Path $videos 'Zonshot_clip_2026-12-30_20-00-00.mp4'
 & $ff -v error -y -f lavfi -i 'testsrc=d=10:s=1280x720:r=30' -f lavfi -i 'sine=440:d=10' -f lavfi -i 'sine=1500:d=10' -filter_complex '[1][2]amix=normalize=0[m]' -map 0 -map '[m]' -map 1 -map 2 -c:v libx264 -pix_fmt yuv420p -g 300 -c:a aac $src
 "# Zonshot`nhotkey=0,119`ndir=$env:USERPROFILE\Pictures\Zonshot`nautostart=0`nstart_min=0`nwelcomed=1`nvideo_on=1" | Set-Content $ini
-Start-Process $exe; Start-Sleep 5
+function Mesurer([string]$Phase) {
+    if (!$Mesures) { return }
+    $process = Get-CimInstance Win32_Process -Filter "Name='zonshot.exe'" | Where-Object CommandLine -Match '\s--ui' | Select-Object -First 1
+    if (!$process) { throw 'Processus UI de mesure absent' }
+    $p = Get-Process -Id $process.ProcessId
+    $samples = @(1..5 | ForEach-Object {
+        $p.Refresh()
+        $cpu = $p.TotalProcessorTime
+        $watch = [Diagnostics.Stopwatch]::StartNew()
+        Start-Sleep -Milliseconds 500
+        $p.Refresh()
+        [pscustomobject]@{
+            phase=$Phase
+            working_set=$p.WorkingSet64
+            private_bytes=$p.PrivateMemorySize64
+            cpu_pct=[math]::Round(($p.TotalProcessorTime-$cpu).TotalSeconds*100/($watch.Elapsed.TotalSeconds*[Environment]::ProcessorCount),3)
+            handles=$p.HandleCount
+            threads=$p.Threads.Count
+            startup_ms=$startup
+        }
+    })
+    $samples | Export-Csv -NoTypeInformation -Append -LiteralPath $Mesures
+}
+$timer=[Diagnostics.Stopwatch]::StartNew()
+Start-Process $exe
+if ($Mesures) {
+    Attendre 'fenêtre' 45 { [W.M]::FindWindowW('ZonshotUi',[NullString]::Value) -ne [IntPtr]::Zero }
+}
+$startup=$timer.ElapsedMilliseconds
+Start-Sleep 5
+Mesurer 'repos' 
 $ui = [W.M]::FindWindowW('ZonshotUi', [NullString]::Value)
 [void][W.M]::MoveWindow($ui, 0, 0, 1020, 720, $true); [void][W.M]::SetForegroundWindow($ui); Start-Sleep 1
 Clic 80 316; Start-Sleep 3; Photo 'm1-videos'
@@ -65,10 +95,19 @@ Photo 'm2-liste'
 # Première carte, icône du clap au survol.
 $cote = 232; $marge = 28; $w = 1020 - $cote - 2 * $marge; $cw = ($w - 16) / 2
 $cx = $cote + $marge; $cy = 112 + 168 + 36
-Souris ($cx + 100) ($cy + 60); Start-Sleep 1; Photo 'm3-survol'
+if ($Mesures) {
+    Clic ($cx + 100) ($cy + 60)
+    Attendre 'lecture vidéo' 60 { $null -ne (Lecteur) }
+    Start-Sleep 1
+    Mesurer 'lecture'
+    Touche 0x1B
+    Attendre 'fermeture du lecteur' 15 { $null -eq (Lecteur) }
+}
+Souris ($cx + 100) ($cy + 60); Start-Sleep 1; Photo 'm3-survol' 
 Clic ([int]($cx + $cw - 14 - 160 + 16)) ($cy + 30)
 Attendre 'lecteur' 120 { $null -ne (Lecteur) }
 Start-Sleep 4; Photo 'm4-ouvert'
+Mesurer 'montage'
 $bas = 720 - 8 - 236; $l0 = 28; $lw = 964
 # La règle déplace la tête, la frise en dessous choisit et tire les morceaux. 10 s sur toute la largeur.
 function X($s) { [int]($l0 + $lw * $s / 10) }

@@ -14,7 +14,7 @@ pub fn wide(s: &str) -> Vec<u16> {
     s.encode_utf16().chain(std::iter::once(0)).collect()
 }
 
-fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
+pub(crate) fn known_folder(id: &windows::core::GUID) -> Option<PathBuf> {
     unsafe {
         let p: PWSTR = SHGetKnownFolderPath(id, KNOWN_FOLDER_FLAG(0), None).ok()?;
         let s = p.to_string().ok();
@@ -303,7 +303,7 @@ pub fn now_unix() -> i64 {
         .unwrap_or(0)
 }
 
-fn local(unix: i64) -> SYSTEMTIME {
+pub(crate) fn local(unix: i64) -> SYSTEMTIME {
     unsafe {
         let t = ((unix + 11_644_473_600) * 10_000_000) as u64;
         let ft = FILETIME { dwLowDateTime: t as u32, dwHighDateTime: (t >> 32) as u32 };
