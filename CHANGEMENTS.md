@@ -1,5 +1,9 @@
 # Changements
 
+## Version 1.32.10
+
+1. Le bouton trombone est retiré de la barre supérieure. Les transferts apparaissent en bas à droite pendant leur activité.
+
 ## Version 1.32.9
 
 1. Le bouton « Montage multipiste » est retiré. Le clap sur chaque vidéo ouvre le monteur simple.

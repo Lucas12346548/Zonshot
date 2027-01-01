@@ -180,17 +180,6 @@ impl Panel {
                 .is_none_or(|(t, ok)| t.elapsed().as_secs() < if ok { 5 } else { 12 })
         });
         let active = self.rows.iter().filter(|r| r.end.is_none()).count();
-        let icon = r(w - 205.0, 7.0, 66.0, 32.0);
-        if ui.button(
-            p,
-            id("transfers"),
-            icon,
-            Some(Ic::Link),
-            &active.to_string(),
-            Btn::Plain,
-        ) {
-            self.open ^= true;
-        }
         if self.rows.is_empty() {
             self.open = false;
             return;
@@ -199,6 +188,11 @@ impl Panel {
             ui.moving = true;
         }
         if !self.open {
+            // Le panneau réduit reste accessible tant que des transferts sont affichés.
+            if ui.button(p, id("transfers"), r(w - 190.0, h - 48.0, 172.0, 34.0),
+                None, &format!("Transferts · {active} en cours"), Btn::Plain) {
+                self.open = true;
+            }
             return;
         }
         let count = self.rows.len().min(3);
