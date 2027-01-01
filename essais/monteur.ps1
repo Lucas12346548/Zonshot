@@ -163,6 +163,8 @@ python ou.py $ff $src (Get-Item "$videos\* montage short.mp4").FullName
 if ($LASTEXITCODE) { throw 'les morceaux ne sont pas dans le bon ordre' }
 '=== séparer le son : une piste pour le bureau, une pour le micro'
 Clic (1020 - 132 - 152 - 88) 30; Start-Sleep 4; Photo 'm10b-pistes'
+Attendre 'pistes audio' 40 { (Get-Content -LiteralPath $env:ZONSHOT_STUDIO_TRACE -Raw -ErrorAction SilentlyContinue) -match 'split ready sounds=3' }
+Start-Sleep -Seconds 1
 $bas2 = $bas - 92; $gx = $l0 + 164; $gw = $lw - 164
 # Le micro, muet dans le premier morceau.
 Clic ([int]($gx + $gw * 0.1)) ($bas2 + 263); Clic ([int]((1020 - 270) / 2 + 3 * 56 + 23)) ($bas2 + 37); Start-Sleep 1; Photo 'm10c-muet'

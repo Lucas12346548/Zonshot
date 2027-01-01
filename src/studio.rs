@@ -142,6 +142,8 @@ pub struct Studio {
     wake: Instant,
     /// Pistes son sous la vidéo. Vide : le son reste avec l'image.
     lanes: Vec<Lane>,
+    split_pending: bool,
+    split_since: Instant,
     wave_cancel: Arc<std::sync::atomic::AtomicBool>,
     waves: Option<Receiver<(usize, Vec<u8>)>>,
     /// Piste choisie : 0 pour la vidéo, puis les sons.
@@ -178,6 +180,8 @@ impl Studio {
             filled: false,
             wake: Instant::now(),
             lanes: Vec::new(),
+            split_pending: false,
+            split_since: Instant::now(),
             waves: None,
             wave_cancel:Default::default(),
             row: 0,
@@ -328,10 +332,19 @@ impl Studio {
             (self.row, self.waves) = (0, None);
             return;
         }
-        let Some(n) = self.player.as_ref().map(|p| p.state().sounds) else {
+        let Some(st) = self.player.as_ref().map(|p| p.state()) else {
             self.say("Il faut l'aperçu pour séparer le son.", true);
             return;
         };
+        if st.dur <= 0.0 {
+            self.split_pending = true;
+            self.split_since = Instant::now();
+            trace("split waiting for media");
+            return;
+        }
+        self.split_pending = false;
+        let n = st.sounds;
+        trace(&format!("split ready sounds={n}"));
         if n == 0 {
             self.say("Cette vidéo n'a pas de son.", true);
             return;
@@ -576,6 +589,16 @@ impl App {
             }
             ui.moving |= st.playing;
         }
+        if s.split_pending {
+            ui.moving = true;
+            if s.split_since.elapsed().as_secs() > 30 {
+                s.split_pending = false;
+                s.say("Le lecteur n'a pas pu détecter les pistes son.", true);
+            } else if s.player.as_ref().is_none_or(|p| p.state().dur > 0.0) {
+                s.split_pending = false;
+                s.split_sound();
+            }
+        }
         // Un seul ordre quand la souris lâche le volume, pas un par point.
         if ui.active == 0 && s.grab.is_none() {
             let g = s.graph();
@@ -644,7 +667,7 @@ impl App {
         let sep = r(ex.x - 168.0, 11.0, 160.0, 38.0);
         p.with(if busy { 0.5 } else { 1.0 }, |p| {
             let apart = !s.lanes.is_empty();
-            if ui.button(p, id("mo-sep"), sep, Some(Ic::Sound), if apart { "Ranger les pistes" } else { "Séparer le son" }, Btn::Plain) && !busy {
+            if ui.button(p, id("mo-sep"), sep, Some(Ic::Sound), if apart { "Ranger les pistes" } else if s.split_pending { "Chargement…" } else { "Séparer le son" }, Btn::Plain) && !busy && !s.split_pending {
                 s.split_sound();
             }
             // Les pistes en fichiers, pour un autre logiciel.
