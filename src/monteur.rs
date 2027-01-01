@@ -212,9 +212,13 @@ fn run(ff: &Path, args: &[String], total: f64, done: &AtomicU32) -> Result<(), S
         .map_err(|e| crate::sys::why(&e))?;
     let mut err = p.stderr.take().unwrap();
     let why = std::thread::spawn(move || {
-        let mut s = Vec::new();
-        let _ = err.read_to_end(&mut s);
-        String::from_utf8_lossy(&s).into_owned()
+        let mut tail=std::collections::VecDeque::with_capacity(8192);
+        let mut buf=[0;4096];
+        while let Ok(n)=err.read(&mut buf) {
+            if n==0{break}
+            tail.drain(..(tail.len()+n).saturating_sub(8192));tail.extend(&buf[..n]);
+        }
+        String::from_utf8_lossy(tail.make_contiguous()).into_owned()
     });
     for l in std::io::BufReader::new(p.stdout.take().unwrap()).lines().map_while(Result::ok) {
         if let Some(us) = l.strip_prefix("out_time_us=").and_then(|v| v.parse::<f64>().ok()) {
@@ -253,7 +257,7 @@ pub fn make(ff: &Path, input: &Path, keep: &[(f64, f64)], lanes: &[Lane], fmt: F
 pub const WAVE: usize = 50;
 
 /// La forme du son d'une piste, `WAVE` valeurs de 0 à 128 par seconde.
-pub fn wave(ff: &Path, input: &Path, track: usize) -> Vec<u8> {
+pub fn wave(ff: &Path, input: &Path, track: usize, cancel: &std::sync::atomic::AtomicBool) -> Vec<u8> {
     let p = Command::new(ff)
         .args(["-v", "error", "-nostdin", "-i"])
         .arg(input)
@@ -268,6 +272,7 @@ pub fn wave(ff: &Path, input: &Path, track: usize) -> Vec<u8> {
     let mut r = std::io::BufReader::with_capacity(64 << 10, p.stdout.take().unwrap());
     let mut b = [0u8; 8000 / WAVE];
     while r.read_exact(&mut b).is_ok() {
+        if cancel.load(Relaxed) { let _=p.kill(); break; }
         out.push(b.iter().map(|v| (*v as i8).unsigned_abs()).max().unwrap_or(0));
     }
     let _ = p.wait();
@@ -431,7 +436,7 @@ mod tests {
         // Deux pistes, l'une muette dans le deuxième morceau.
         let lanes = [Lane { track: 1, gain: vec![1.0, 0.0] }, Lane { track: 2, gain: vec![0.0, 0.0] }];
         let out = make(&ff, &src, &[(0.0, 2.0), (3.0, 5.0)], &lanes, Fmt::Original, &done).expect("pistes");
-        let w = wave(&ff, &out, 0);
+        let w = wave(&ff, &out, 0, &false.into());
         assert!(w.len().abs_diff(4 * WAVE) < 8, "{} points", w.len());
         assert!(w[20..80].iter().all(|v| *v > 8) && w[110..180].iter().all(|v| *v < 3), "{w:?}");
         let made = split(&ff, &src, &done).expect("séparation");

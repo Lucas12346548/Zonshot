@@ -153,6 +153,37 @@ fn ok(h: *mut c_void) -> Result<H, ()> {
 /// Requête HTTPS avec en-têtes libres. Renvoie (code, corps), ou `Err(())` en cas d'erreur réseau.
 /// Le corps de la réponse tient en mémoire (coupé à 4 Mo).
 pub fn http(verb: PCWSTR, host: &str, path: &str, headers: &str, body: &[u8]) -> Result<(u32, String), ()> {
+    request(verb,host,path,headers,body,body.len() as u64)
+}
+
+pub fn upload_file(verb:PCWSTR, host:&str, route:&str, headers:&str, path:&std::path::Path, prefix:&[u8], suffix:&[u8], limit:u64)->Result<(u32,String),()> {
+    use std::io::Read;
+    let file=std::fs::File::open(path).map_err(|_|())?;
+    let size=file.metadata().map_err(|_|())?.len();
+    if size>limit{return Err(())}
+    crate::transfers::begin(prefix.len() as u64,size);
+    let body=prefix.chain(file.take(size)).chain(suffix);
+    request(verb,host,route,headers,body,prefix.len() as u64+size+suffix.len() as u64)
+}
+
+fn pump(mut body:impl std::io::Read, size:u64,mut write:impl FnMut(&[u8])->Result<usize,()>)->Result<(),()> {
+    let mut buffer=vec![0;size.min(128*1024) as usize];
+    let mut sent=0;
+    while sent<size {
+        let n=(size-sent).min(buffer.len() as u64) as usize;
+        body.read_exact(&mut buffer[..n]).map_err(|_|())?;
+        let mut at=0;
+        while at<n {
+            let count=write(&buffer[at..n])?;
+            if count==0 || count>n-at{return Err(())}
+            at+=count;sent+=count as u64;
+            crate::transfers::written(sent);
+        }
+    }
+    Ok(())
+}
+
+fn request(verb:PCWSTR,host:&str,path:&str,headers:&str,body:impl std::io::Read,size:u64)->Result<(u32,String),()> {
     unsafe {
         let s = ok(WinHttpOpen(w!("Zonshot/1.0"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
         let _ = WinHttpSetTimeouts(s.0, 8_000, 8_000, 30_000, 120_000);
@@ -160,19 +191,13 @@ pub fn http(verb: PCWSTR, host: &str, path: &str, headers: &str, body: &[u8]) ->
         let r = ok(WinHttpOpenRequest(c.0, verb, &HSTRING::from(path), None, None, std::ptr::null(), WINHTTP_FLAG_SECURE))?;
         let head: Vec<u16> = headers.encode_utf16().collect();
         let hopt = (!head.is_empty()).then_some(head.as_slice());
-        WinHttpSendRequest(r.0, hopt, None, 0, body.len() as u32, 0).map_err(|_| ())?;
-        if !body.is_empty() {
-            let mut sent = 0usize;
-            while sent < body.len() {
-                let mut n = 0u32;
-                WinHttpWriteData(r.0, Some(body[sent..].as_ptr() as *const _), (body.len() - sent).min(256 * 1024) as u32, &mut n).map_err(|_| ())?;
-                if n == 0 {
-                    return Err(());
-                }
-                sent += n as usize;
-                crate::transfers::written(sent as u64);
-            }
-        }
+        let size32=u32::try_from(size).map_err(|_|())?;
+        WinHttpSendRequest(r.0,hopt,None,0,size32,0).map_err(|_|())?;
+        pump(body,size,|chunk|{
+            let mut n=0;
+            WinHttpWriteData(r.0,Some(chunk.as_ptr().cast()),chunk.len() as u32,&mut n).map_err(|_|())?;
+            Ok(n as usize)
+        })?;
         WinHttpReceiveResponse(r.0, std::ptr::null_mut()).map_err(|_| ())?;
         let (mut code, mut len) = (0u32, 4u32);
         WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, PCWSTR::null(), Some(&mut code as *mut _ as *mut _), &mut len, std::ptr::null_mut()).map_err(|_| ())?;
@@ -196,6 +221,28 @@ pub fn http(verb: PCWSTR, host: &str, path: &str, headers: &str, body: &[u8]) ->
 mod tests {
     use super::*;
 
+    #[test]
+    fn concurrent_streams_preserve_bytes_and_bound_the_buffer() {
+        use std::io::Read;
+        std::thread::scope(|scope| {
+            for seed in 0..3 {
+                scope.spawn(move || {
+                    let bytes:Vec<u8>=(0..1_000_000).map(|i|(i%251+seed) as u8).collect();
+                    let expected=[b"prefix".as_slice(),&bytes,b"suffix"].concat();
+                    let input=b"prefix".as_slice().chain(bytes.as_slice()).chain(b"suffix".as_slice());
+                    let mut offset=0;
+                    super::pump(input,expected.len() as u64,|part|{
+                        assert!(part.len()<=128*1024);
+                        let len=part.len().min(3001);
+                        assert_eq!(&expected[offset..offset+len],&part[..len]);
+                        offset+=len; Ok(len)
+                    }).unwrap();
+                    assert_eq!(offset,expected.len());
+                });
+            }
+        });
+        assert!(super::pump(&b"a"[..],2,|b|Ok(b.len())).is_err());
+    }
     #[test]
     fn b64url_sans_remplissage() {
         assert_eq!(b64url(b""), "");

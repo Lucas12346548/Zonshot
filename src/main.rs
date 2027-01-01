@@ -18,6 +18,7 @@ mod keyviz;
 mod convert;
 mod monteur;
 mod ffmpeg;
+mod fileinfo;
 mod shellmenu;
 mod son;
 mod studio;
@@ -789,6 +790,10 @@ fn exec(c: Cmd) {
         Cmd::CopyLink(p) => {
             let Some(l) = with(|a| a.live_link(&p).cloned()).flatten() else { return };
             copy_link(p, l);
+        }
+        Cmd::FileInfo(path) => {
+            let panel=fileinfo::Panel::open(path);
+            with(|a| a.inspector=Some(panel));
         }
         Cmd::LocalShare(path) => { with(|a| a.shares.start(path)); }
         Cmd::DriveConnect => {
@@ -2186,9 +2191,11 @@ fn work(m: Msg) {
             repaint(false);
         }
         Msg::MaskSaved(r) => { with(|a| a.remover.status=r.map(|p|p.display().to_string()).unwrap_or_else(|e|e)); }
+        Msg::FileInfo(id, report) => { with(|a| if let Some(p)=a.inspector.as_mut().filter(|p| p.id==id) {p.report=Some(report);}); }
+        Msg::MaskPreview(px) => { with(|a| a.remover.set_pending(px)); }
         Msg::MaskStatus(s) => { with(|a| a.remover.status=s.into()); }
         Msg::Mask(r) => { with(|a| a.remover.finish(r)); }
-        Msg::ShareUpdate => { with(|a| a.touch()); }
+        Msg::WaveReady | Msg::ShareUpdate => { with(|a| a.touch()); }
         Msg::Transfer(event) => { with(|a| a.transfers.update(event)); }
         Msg::DriveSent(p, auto, res) => match res {
             Ok(link) => cloud_sent("gdrive", "Google Drive", auto, &link, clips::is_video(&p)),

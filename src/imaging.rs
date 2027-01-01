@@ -124,16 +124,16 @@ pub fn preview(p: &Pixels, mw: u32, mh: u32) -> Pixels {
         let (y0, y1) = (y * p.h as u64 / h as u64, ((y + 1) * p.h as u64 / h as u64).max(y * p.h as u64 / h as u64 + 1));
         for x in 0..w as u64 {
             let (x0, x1) = (x * p.w as u64 / w as u64, ((x + 1) * p.w as u64 / w as u64).max(x * p.w as u64 / w as u64 + 1));
-            let (mut s, mut n) = ([0u32; 3], 0);
+            let (mut s, mut n) = ([0u32; 4], 0);
             for yy in (y0..y1).step_by(((y1 - y0) / 4).max(1) as usize) {
                 for xx in (x0..x1).step_by(((x1 - x0) / 4).max(1) as usize) {
                     let i = ((yy * p.w as u64 + xx) * 4) as usize;
-                    (0..3).for_each(|c| s[c] += p.px[i + c] as u32);
+                    (0..4).for_each(|c| s[c] += p.px[i + c] as u32);
                     n += 1;
                 }
             }
             let o = ((y * w as u64 + x) * 4) as usize;
-            (0..3).for_each(|c| px[o + c] = (s[c] / n) as u8);
+            (0..4).for_each(|c| px[o + c] = (s[c] / n) as u8);
         }
     }
     Pixels { w, h, px }

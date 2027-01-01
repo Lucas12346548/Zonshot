@@ -22,10 +22,12 @@ macro_rules! api {
         impl Fns {
             unsafe fn load(dll: &Path) -> Option<Fns> {
                 let m = unsafe { LoadLibraryExW(&HSTRING::from(dll.as_os_str()), None, LOAD_LIBRARY_SEARCH_DLL_LOAD_DIR | LOAD_LIBRARY_SEARCH_SYSTEM32) }.ok()?;
-                Some(Fns { $($name: {
+                let result = (|| Some(Fns { $($name: {
                     let f = unsafe { GetProcAddress(m, PCSTR(concat!(stringify!($name), "\0").as_ptr())) }?;
                     unsafe { std::mem::transmute::<unsafe extern "system" fn() -> isize, unsafe extern "C" fn($($t),*) $(-> $r)?>(f) }
-                },)* })
+                },)* }))();
+                if result.is_none(){let _=unsafe{windows::Win32::Foundation::FreeLibrary(m)};}
+                result
             }
         }
     };
@@ -57,6 +59,9 @@ pub fn on_disk() -> bool {
 /// La bibliothèque, chargée dès qu'elle est présente. On réessaie tant qu'elle manque, puis on garde le résultat.
 fn fns() -> Option<&'static Fns> {
     static LIB: OnceLock<Fns> = OnceLock::new();
+    if let Some(api)=LIB.get(){return Some(api)}
+    static LOAD:std::sync::Mutex<()>=std::sync::Mutex::new(());
+    let _guard=LOAD.lock().ok()?;
     if LIB.get().is_none() {
         let loaded = unsafe {
             // Seulement celle que Zonshot a téléchargée et vérifiée. Chercher ailleurs laisserait
@@ -126,7 +131,7 @@ impl Mpv {
                 m.set_opt(k, v);
             }
             if (f.mpv_initialize)(h) < 0 {
-                (f.mpv_terminate_destroy)(h);
+                // Le propriétaire m détruit déjà ce handle à sa sortie.
                 return None;
             }
             Some(m)
@@ -324,7 +329,7 @@ mod tests {
                 m.set_opt(k, v);
             }
             if (f.mpv_initialize)(h) < 0 {
-                (f.mpv_terminate_destroy)(h);
+                // Le propriétaire m détruit déjà ce handle à sa sortie.
                 return None;
             }
             Some(m)

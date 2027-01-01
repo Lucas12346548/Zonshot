@@ -24,10 +24,31 @@ use windows::Win32::Foundation::HWND;
 #[derive(Default)]
 struct Status {
     bytes: AtomicU64,
+    ranges: std::sync::Mutex<Vec<(u64, u64)>>,
     opened: AtomicBool,
     stop: AtomicBool,
     done: AtomicBool,
     error: AtomicBool,
+}
+impl Status {
+    // Réunit les plages réellement écrites. Une reprise ne compte pas deux fois les mêmes octets.
+    fn delivered(&self, start: u64, end: u64, size: u64) -> bool {
+        let mut spans = self.ranges.lock().unwrap();
+        let first = spans.partition_point(|&(_, b)| b < start);
+        let last = spans.partition_point(|&(a, _)| a <= end);
+        if first == last && spans.len() >= 1024 {
+            return false;
+        }
+        let mut span = (start, end);
+        for &(a, b) in &spans[first..last] {
+            span.0 = span.0.min(a);
+            span.1 = span.1.max(b);
+        }
+        spans.splice(first..last, [span]);
+        let total = spans.iter().map(|(a, b)| b - a).sum();
+        self.bytes.store(total, Ordering::Release);
+        total == size
+    }
 }
 struct Share {
     name: String,
@@ -71,6 +92,18 @@ fn mime(name: &str) -> &'static str {
     }
 }
 
+fn ascii_filename(name: &str) -> String {
+    name.chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || matches!(c, '.' | '-' | '_' | ' ') {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect()
+}
+
 fn page(name: &str, size: u64) -> String {
     let escaped = name
         .replace('&', "&amp;")
@@ -87,6 +120,9 @@ fn page(name: &str, size: u64) -> String {
     include_str!("../assets/share.html")
         .replace("PREVIEW_SLOT", preview)
         .replace("SIZE_SLOT", &sys::pretty_size(size))
+        .replace("BYTES_SLOT", &size.to_string())
+        .replace("PREVIEW_URL", &format!("./preview/{}", cloud::esc(name)))
+        .replace("FILE_URL", &format!("./download/{}", cloud::esc(name)))
         .replace("NAME_SLOT", &escaped)
 }
 
@@ -113,13 +149,14 @@ fn range(header: Option<&str>, size: u64) -> Option<(u64, u64)> {
 
 fn serve(
     mut stream: TcpStream,
-    file: &mut File,
+    file: &std::sync::Mutex<File>,
     size: u64,
     token: &str,
     name: &str,
     state: &Status,
     expiry: Instant,
 ) -> std::io::Result<bool> {
+    stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(Duration::from_secs(3)))?;
     stream.set_write_timeout(Some(Duration::from_secs(12)))?;
     let mut request = [0; 8192];
@@ -143,8 +180,11 @@ fn serve(
         .strip_prefix('/')
         .and_then(|s| s.strip_prefix(token))
         .unwrap_or("-");
+    let file_route = format!("/download/{}", cloud::esc(name));
+    let download = route == file_route || route == "/download";
+    let preview = route == format!("/preview/{}", cloud::esc(name));
     if !matches!(method, "GET" | "HEAD")
-        || !matches!(route, "" | "/" | "/logo" | "/preview" | "/download")
+        || !(preview || download || matches!(route, "" | "/" | "/logo" | "/preview"))
     {
         stream.write_all(
             b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
@@ -182,7 +222,11 @@ fn serve(
         write!(stream,"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */{size}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")?;
         return Ok(false);
     };
-    let download = route == "/download";
+    let fallback = if route == "/download" {
+        format!("; filename=\"{}\"", ascii_filename(name))
+    } else {
+        String::new()
+    };
     let disposition = if download { "attachment" } else { "inline" };
     let kind = mime(name);
     let name = cloud::esc(name);
@@ -195,41 +239,47 @@ fn serve(
     } else {
         stream.write_all(b"HTTP/1.1 200 OK\r\n")?
     }
-    write!(stream,"Content-Type: {kind}\r\nContent-Disposition: {disposition}; filename*=UTF-8''{name}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",end-start)?;
+    write!(stream,"Content-Type: {kind}\r\nContent-Disposition: {disposition}{fallback}; filename*=UTF-8''{name}\r\nContent-Length: {}\r\nAccept-Ranges: bytes\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n",end-start)?;
     if head {
         return Ok(false);
     }
     use std::io::{Seek, SeekFrom};
-    file.seek(SeekFrom::Start(start))?;
     let mut buf = vec![0; 65536];
     let mut sent = start;
+    let mut marked = start;
     let mut last = Instant::now();
     if download {
         state.opened.store(true, Ordering::Release);
-        state.bytes.store(start, Ordering::Release);
         worker::post(Msg::ShareUpdate);
     }
     while sent < end {
-        if state.stop.load(Ordering::Acquire) || Instant::now() >= expiry {
+        if state.stop.load(Ordering::Acquire) {
             return Ok(false);
         }
         let n = (end - sent).min(buf.len() as u64) as usize;
-        file.read_exact(&mut buf[..n])?;
+        {
+            let mut file = file
+                .lock()
+                .map_err(|_| std::io::Error::other("Fichier indisponible"))?;
+            file.seek(SeekFrom::Start(sent))?;
+            file.read_exact(&mut buf[..n])?;
+        }
         stream.write_all(&buf[..n])?;
         sent += n as u64;
         if download {
-            state.bytes.store(sent, Ordering::Release);
             if last.elapsed() >= Duration::from_millis(100) {
+                state.delivered(marked, sent, size);
+                marked = sent;
                 worker::post(Msg::ShareUpdate);
                 last = Instant::now();
             }
         }
     }
-    Ok(download && end == size)
+    Ok(download && state.delivered(marked, end, size))
 }
 
 fn start(path: PathBuf, ip: Ipv4Addr) -> Option<Share> {
-    let mut file = File::open(&path).ok()?;
+    let file = File::open(&path).ok()?;
     let meta = file.metadata().ok()?;
     if !meta.is_file() {
         return None;
@@ -249,27 +299,40 @@ fn start(path: PathBuf, ip: Ipv4Addr) -> Option<Share> {
     let state = status.clone();
     let label = name.clone();
     worker::spawn(move || {
-        let mut expiry = Instant::now() + Duration::from_secs(300);
-        while !state.stop.load(Ordering::Acquire) && Instant::now() < expiry {
-            match listener.accept() {
-                Ok((s, _)) => match serve(s, &mut file, size, &token, &label, &state, expiry) {
-                    Ok(true) => {
-                        state.done.store(true, Ordering::Release);
-                        expiry = expiry.min(Instant::now() + Duration::from_secs(12));
-                        worker::post(Msg::ShareUpdate);
-                    }
-                    Ok(false) => (),
-                    Err(_) => {
-                        state.opened.store(false, Ordering::Release);
-                        worker::post(Msg::ShareUpdate);
-                    }
-                },
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    std::thread::sleep(Duration::from_millis(100))
+        let handle = std::sync::Mutex::new(file);
+        let clients = std::sync::atomic::AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            let mut expiry = Instant::now() + Duration::from_secs(300);
+            let mut closing = false;
+            while !state.stop.load(Ordering::Acquire) && Instant::now() < expiry {
+                if state.done.load(Ordering::Acquire) && !closing {
+                    closing = true;
+                    expiry = expiry.min(Instant::now() + Duration::from_secs(12));
                 }
-                Err(_) => break,
+                if clients.load(Ordering::Acquire) < 8 {
+                    match listener.accept() {
+                        Ok((socket, _)) => {
+                            clients.fetch_add(1, Ordering::AcqRel);
+                            let (file, clients, state, token, label) =
+                                (&handle, &clients, &state, &token, &label);
+                            scope.spawn(move || {
+                                if serve(socket, file, size, token, label, state, expiry)
+                                    .unwrap_or(false)
+                                {
+                                    state.done.store(true, Ordering::Release);
+                                    worker::post(Msg::ShareUpdate);
+                                }
+                                clients.fetch_sub(1, Ordering::AcqRel);
+                            });
+                            continue;
+                        }
+                        Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => (),
+                        Err(_) => break,
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(60));
             }
-        }
+        });
         if !state.done.load(Ordering::Acquire) {
             state.error.store(true, Ordering::Release);
         }
@@ -480,10 +543,35 @@ mod tests {
         out
     }
     #[test]
+    #[ignore = "Serveur temporaire pour les tests WebKit et Chromium"]
+    fn mobile_browser_fixture() {
+        let path = PathBuf::from(std::env::var_os("ZONSHOT_TEST_SHARE_FILE").unwrap());
+        let share = start(path, Ipv4Addr::LOCALHOST).unwrap();
+        println!("SHARE {}", share.url);
+        let deadline = Instant::now() + Duration::from_secs(90);
+        while Instant::now() < deadline && !share.status.done.load(Ordering::Acquire) {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        assert!(
+            share.status.done.load(Ordering::Acquire),
+            "Aucun téléchargement reçu"
+        );
+        std::thread::sleep(Duration::from_secs(3));
+    }
+    #[test]
+    fn resumed_ranges_do_not_report_early() {
+        let s = Status::default();
+        assert!(!s.delivered(9, 10, 10));
+        assert!(!s.delivered(0, 4, 10));
+        assert!(!s.delivered(2, 5, 10));
+        assert_eq!(s.bytes.load(Ordering::Acquire), 6);
+        assert!(s.delivered(5, 9, 10));
+    }
+    #[test]
     fn two_files_and_invalid_token() {
         let dir = std::env::temp_dir().join(format!("zonshot-qr-{}", std::process::id()));
         fs::create_dir(&dir).unwrap();
-        let files = [dir.join("a.png"), dir.join("b.mp4")];
+        let files = [dir.join("été & photo.png"), dir.join("b.mp4")];
         fs::write(&files[0], b"image").unwrap();
         fs::write(&files[1], b"video").unwrap();
         let a = start(files[0].clone(), Ipv4Addr::LOCALHOST).unwrap();
@@ -494,7 +582,16 @@ mod tests {
         assert!(request(&format!("{}preview", a.url)).ends_with(b"image"));
         assert!(!a.status.done.load(Ordering::Acquire));
         assert!(request(&format!("{}download", b.url)).ends_with(b"video"));
-        assert!(request(&format!("{}download", a.url)).ends_with(b"image"));
+        for _ in 0..5 {
+            let response = request(&format!(
+                "{}download/%C3%A9t%C3%A9%20%26%20photo.png",
+                a.url
+            ));
+            let text = String::from_utf8_lossy(&response);
+            assert!(text.contains("Content-Disposition: attachment"));
+            assert!(text.contains("filename*=UTF-8''%C3%A9t%C3%A9%20%26%20photo.png"));
+            assert!(response.ends_with(b"image"));
+        }
         assert_eq!(range(Some("bytes=1-3"), 5), Some((1, 4)));
         assert_eq!(range(Some("bytes=-2"), 5), Some((3, 5)));
         assert_eq!(range(Some("bytes=5-"), 5), None);

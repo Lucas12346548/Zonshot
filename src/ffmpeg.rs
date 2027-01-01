@@ -50,18 +50,30 @@ fn consent() -> bool {
 
 /// Sans question : quand le bouton cliqué dit déjà ce qui va se passer.
 pub(crate) fn install() -> Result<(), String> {
+    install_tool("ffmpeg.exe").map(|_| ())
+}
+
+pub fn probe() -> Result<PathBuf,String> {
+    install_tool("ffprobe.exe")
+}
+
+fn install_tool(name: &str) -> Result<PathBuf,String> {
+    static INSTALL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _guard = INSTALL.lock().map_err(|_| "Installation interrompue.")?;
+    let to = dir().join(name);
+    if to.metadata().is_ok_and(|m| m.len()>1_000_000) {return Ok(to)}
     let zip = fetch().ok_or("Le téléchargement de ffmpeg a échoué. Vérifie ta connexion, puis réessaie.")?;
     if crate::update::sha256(&zip) != crate::update::hex(SHA) {
         return Err("L'archive de ffmpeg reçue n'est pas celle attendue. Réessaie.".into());
     }
-    let exe = extract(&zip, "bin/ffmpeg.exe")?;
+    let exe = extract(&zip, &format!("bin/{name}"))?;
+    drop(zip);
     let base = dir();
     std::fs::create_dir_all(&base).map_err(|e| sys::why(&e))?;
-    let to = path();
     let tmp = to.with_extension("tmp");
     std::fs::write(&tmp, &exe).map_err(|e| sys::why(&e))?;
     std::fs::rename(&tmp, &to).map_err(|e| sys::why(&e))?;
-    Ok(())
+    Ok(to)
 }
 
 // ------------------------------------------------------------------ réseau

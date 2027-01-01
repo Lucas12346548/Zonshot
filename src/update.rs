@@ -173,6 +173,71 @@ impl Drop for Handle {
 }
 
 /// HTTPS, certificats vérifiés par Windows, redirections suivies.
+pub(crate) fn fetch_file(host: &str, path: &str, output: &std::path::Path, limit: u64, hash: Option<&str>) -> Option<()> {
+    use std::{fs,io::Write,path::Path};
+    use crate::sys;
+    let checked = |h: *mut core::ffi::c_void| (!h.is_null()).then(|| Handle(h));
+    unsafe {
+        let net = checked(WinHttpOpen(
+            w!("Zonshot"),
+            WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY,
+            None,
+            None,
+            0,
+        ))?;
+        WinHttpSetTimeouts(net.0, 10000, 10000, 30000, 90000).ok()?;
+        let conn = checked(WinHttpConnect(net.0, &HSTRING::from(host), 443, 0))?;
+        let req = checked(WinHttpOpenRequest(
+            conn.0,
+            w!("GET"),
+            &HSTRING::from(path),
+            None,
+            None,
+            std::ptr::null(),
+            WINHTTP_FLAG_SECURE,
+        ))?;
+        WinHttpSendRequest(req.0, None, None, 0, 0, 0).ok()?;
+        WinHttpReceiveResponse(req.0, std::ptr::null_mut()).ok()?;
+        let mut status = 0u32;
+        let mut len = 4;
+        WinHttpQueryHeaders(
+            req.0,
+            WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
+            PCWSTR::null(),
+            Some((&mut status as *mut u32).cast()),
+            &mut len,
+            std::ptr::null_mut(),
+        )
+        .ok()?;
+        if status != 200 {
+            return None;
+        }
+        let mut tmp = output.as_os_str().to_os_string();
+        tmp.push(".part");
+        let mut file = fs::File::create(&tmp).ok()?;
+        let mut digest = Sha::new()?;
+        let mut buf = vec![0; 256 * 1024];
+        let mut total = 0;
+        loop {
+            let mut n = 0;
+            WinHttpReadData(req.0, buf.as_mut_ptr().cast(), buf.len() as u32, &mut n).ok()?;
+            if n == 0 {
+                break;
+            }
+            total += n as u64;
+            if total > limit || !digest.add(&buf[..n as usize]) {
+                return None;
+            }
+            file.write_all(&buf[..n as usize]).ok()?;
+        }
+        if total == 0 || hash.is_some_and(|s| digest.done() != crate::update::hex(s)) {
+            return None;
+        }
+        drop(file);
+        sys::move_new(Path::new(&tmp), output).ok()
+    }
+}
+
 pub(crate) fn fetch(path: &str, limit: usize) -> Option<Vec<u8>> {
     // Comme pour les liens : sur un Windows allégé sans proxy automatique, on refait en connexion directe.
     fetch_via(WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, path, limit).or_else(|| fetch_via(WINHTTP_ACCESS_TYPE_NO_PROXY, path, limit))

@@ -47,6 +47,7 @@ pub struct Shared {
 pub struct Player {
     /// Fenêtre fille où la vidéo se dessine.
     pub hwnd: HWND,
+    pub path: PathBuf,
     tx: Sender<Cmd>,
     shared: Arc<Mutex<Shared>>,
     thread: Option<JoinHandle<()>>,
@@ -111,11 +112,11 @@ impl Player {
         };
         let (tx, rx) = channel();
         let shared = Arc::new(Mutex::new(Shared::default()));
-        let path = path.to_path_buf();
+        let worker_path = path.to_path_buf();
         let child = hwnd.0 as isize;
         let sh = shared.clone();
-        let thread = std::thread::spawn(move || run(child, path, sh, rx));
-        Some(Player { hwnd, tx, shared, thread: Some(thread) })
+        let thread = std::thread::spawn(move || run(child, worker_path, sh, rx));
+        Some(Player { path: path.to_path_buf(), hwnd, tx, shared, thread: Some(thread) })
     }
 
     pub fn toggle(&self) {
@@ -181,7 +182,7 @@ fn run(child: isize, path: PathBuf, shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd
         s.ready = true;
         s.playing = true;
     }
-    let start = Instant::now();
+    let mut start = Instant::now();
     let mut seen = false;
     // Cible d'un déplacement en cours : tant que mpv n'a pas rejoint ce temps,
     // on affiche la cible, pour que la barre ne saute pas à l'ancienne position.
@@ -189,9 +190,10 @@ fn run(child: isize, path: PathBuf, shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd
     // Sécurité : au bout de ce nombre de tours sans rejoindre la cible (fin de vidéo, etc.),
     // on rend la main à la position réelle pour ne jamais rester figé.
     let mut seek_age: u16 = 0;
+    let mut pending = None;
     loop {
         let mut quit = false;
-        while let Ok(cmd) = rx.try_recv() {
+        while let Some(cmd) = pending.take().or_else(|| rx.try_recv().ok()) {
             match cmd {
                 Cmd::Quit => quit = true,
                 Cmd::Toggle => mpv.pause(!mpv.paused()),
@@ -199,11 +201,14 @@ fn run(child: isize, path: PathBuf, shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd
                 Cmd::Fill(on) => mpv.fill(on),
                 Cmd::Load(url, s) => {
                     mpv.load_at(&url, s);
+                    seen = false;
+                    start = Instant::now();
                     seek_to = Some(s);
                     seek_age = 0;
                     if let Ok(mut sh) = shared.lock() {
                         sh.pos = s;
                         sh.ended = false;
+                        sh.failed = false;
                     }
                 }
                 Cmd::Seek(s) => {
@@ -261,8 +266,70 @@ fn run(child: isize, path: PathBuf, shared: Arc<Mutex<Shared>>, rx: Receiver<Cmd
                 s.failed = true;
             }
         }
-        std::thread::sleep(std::time::Duration::from_millis(60));
+        let idle = seen && seek_to.is_none() && (mpv.paused() || mpv.ended());
+        let delay = std::time::Duration::from_millis(if idle { 500 } else { 60 });
+        match rx.recv_timeout(delay) {
+            Ok(command) => pending = Some(command),
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => break,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => (),
+        }
     }
     // mpv libère ici toute la mémoire de la vidéo.
     drop(mpv);
+}
+
+#[cfg(test)]
+mod endurance {
+    use super::*;
+    use windows::core::w;
+    use windows::Win32::System::Threading::{GetCurrentProcess, GetProcessHandleCount};
+    use windows::Win32::System::ProcessStatus::{GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS_EX};
+
+    #[test]
+    #[ignore = "Nécessite libmpv, un média local et un bureau Windows."]
+    fn playback_cycles() {
+        let path = PathBuf::from(std::env::var_os("ZONSHOT_TEST_VIDEO").expect("Vidéo de test requise"));
+        let seconds = std::env::var("ZONSHOT_TEST_SECONDS").ok().and_then(|v| v.parse().ok()).unwrap_or(1800);
+        let cycles = std::env::var("ZONSHOT_TEST_CYCLES").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
+        let parent = unsafe { CreateWindowExW(Default::default(),w!("STATIC"),w!("Zonshot Test"),
+            WS_POPUP,0,0,960,540,None,None,None,None).unwrap() };
+        let duration=std::time::Duration::from_secs(seconds);
+        for cycle in 0..cycles {
+            let pl=Player::open(parent,&path,RECT {left:0,top:0,right:960,bottom:540}).expect("Lecteur");
+            let start=Instant::now();
+            let mut last=0;
+            let mut played=false;
+            while start.elapsed()<duration {
+                let mut msg=MSG::default();
+                unsafe { while PeekMessageW(&mut msg,None,0,0,PM_REMOVE).as_bool() {
+                    let _=TranslateMessage(&msg); DispatchMessageW(&msg);
+                } }
+                let s=pl.state();
+                assert!(!s.failed,"Échec lecture");
+                played |= s.pos>0.15;
+                if s.ended { pl.seek(0.0); pl.pause(false); }
+                if start.elapsed().as_secs()/30>last {
+                    last=start.elapsed().as_secs()/30;
+                    sample(cycle,"lecture");
+                }
+                std::thread::sleep(std::time::Duration::from_millis(32));
+            }
+            assert!(played,"La position de lecture doit avancer");
+            sample(cycle,"avant fermeture");
+            drop(pl);
+            sample(cycle,"après fermeture");
+        }
+        unsafe { DestroyWindow(parent).unwrap(); }
+    }
+    fn sample(cycle:u32,stage:&str) {
+        unsafe {
+            let process=GetCurrentProcess();
+            let mut m=PROCESS_MEMORY_COUNTERS_EX::default();
+            let size=std::mem::size_of_val(&m) as u32;
+            GetProcessMemoryInfo(process,(&mut m as *mut PROCESS_MEMORY_COUNTERS_EX).cast(),size).unwrap();
+            let mut handles=0;
+            GetProcessHandleCount(process,&mut handles).unwrap();
+            println!("SAMPLE cycle={cycle} phase={stage:?} working_set={} private={} handles={handles}",m.WorkingSetSize,m.PrivateUsage);
+        }
+    }
 }

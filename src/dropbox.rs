@@ -239,7 +239,6 @@ pub fn upload(live: &mut Live, path: &Path, subfolder: &str) -> R<Sent> {
         return Err(Err_::TooBig);
     }
     let token = access(live)?;
-    let bytes = std::fs::read(path).map_err(|_| Err_::Net)?;
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "capture".into());
     let dropbox_path = if subfolder.is_empty() {
         format!("/{FOLDER}/{name}")
@@ -248,8 +247,7 @@ pub fn upload(live: &mut Live, path: &Path, subfolder: &str) -> R<Sent> {
     };
     let arg = format!("{{\"path\":{},\"mode\":\"add\",\"autorename\":true,\"mute\":true}}", json_ascii(&dropbox_path));
     let head = format!("Authorization: Bearer {token}\r\nDropbox-API-Arg: {arg}\r\nContent-Type: application/octet-stream\r\n");
-    crate::transfers::begin(0, bytes.len() as u64);
-    let (c, reply) = http(w!("POST"), CONTENT_HOST, "/2/files/upload", &head, &bytes)?;
+    let (c, reply) = crate::cloud::upload_file(w!("POST"), CONTENT_HOST, "/2/files/upload", &head,path,&[],&[],MAX_SIMPLE).map_err(|_|Err_::Net)?;
     if c != 200 {
         return Err(Err_::Auth(json_str(&reply, "error_summary").unwrap_or_else(|| format!("code {c}"))));
     }

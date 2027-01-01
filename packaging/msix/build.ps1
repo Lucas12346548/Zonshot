@@ -4,6 +4,8 @@ param(
     [string]$IdentityName = $env:ZONSHOT_MSIX_NAME,
     [string]$Publisher = $env:ZONSHOT_MSIX_PUBLISHER,
     [string]$PublisherDisplayName = $env:ZONSHOT_MSIX_DISPLAY_NAME,
+    [string]$SigningThumbprint = $env:ZONSHOT_MSIX_SIGNING_THUMBPRINT,
+    [uint16]$TestRevision = 0,
     [switch]$UseExistingBuild
 )
 $ErrorActionPreference = 'Stop'
@@ -48,6 +50,10 @@ try {
         $xml.Package.Properties.PublisherDisplayName = $PublisherDisplayName
     } elseif ($values.Count -gt 0) { throw 'Les trois valeurs Partner Center sont requises.' }
     if ($identity.Name -eq 'Zonshot.LocalTest') { Write-Warning 'Identité locale de test. Ce package est réservé aux essais.' }
+    if ($TestRevision) {
+        if ($identity.Name -ne 'Zonshot.LocalTest') { throw 'Révision locale réservée aux builds de test.' }
+        $identity.Version = "$version.$TestRevision"
+    }
     $xml.Save("$stage/AppxManifest.xml")
     Add-Type -AssemblyName System.Drawing
     $logo = [Drawing.Image]::FromFile("$root/assets/logo.png")
@@ -80,6 +86,32 @@ try {
     }
     Expand-Archive -LiteralPath "$Output/ZonShot-Portable.zip" -DestinationPath "$work/portable"
     if ((Get-FileHash $exe).Hash -ne (Get-FileHash "$work/portable/Zonshot.exe").Hash) { throw 'ZIP invalide.' }
+    # Le package Store reste un artifact distinct quand Partner Center est configuré.
+    $testIdentity = $identity.Name -eq 'Zonshot.LocalTest'
+    if ($testIdentity -or $SigningThumbprint) {
+        $signTool = Join-Path $sdk.FullName 'x64/signtool.exe'
+        $temporary = $false
+        if ($SigningThumbprint) {
+            if ($SigningThumbprint -notmatch '^[0-9a-fA-F]{40}$') { throw 'Empreinte de certificat invalide.' }
+            $cert = Get-Item "Cert:/CurrentUser/My/$SigningThumbprint"
+        } else {
+            $cert = New-SelfSignedCertificate -Type CodeSigningCert -Subject $identity.Publisher -KeyExportPolicy NonExportable -HashAlgorithm SHA256 -CertStoreLocation Cert:/CurrentUser/My -NotAfter (Get-Date).AddMonths(6)
+            $temporary = $true
+        }
+        try {
+            if ($cert.Subject -ne $identity.Publisher -or !$cert.HasPrivateKey) { throw 'Certificat incompatible avec cette identité MSIX.' }
+            Invoke-Checked $signTool @('sign','/fd','SHA256','/sha1',$cert.Thumbprint,$package)
+            $signature = Get-AuthenticodeSignature -LiteralPath $package
+            if ($signature.SignerCertificate.Thumbprint -ne $cert.Thumbprint) { throw 'Le signataire du MSIX ne correspond pas au certificat choisi.' }
+            if ($testIdentity) {
+                Export-Certificate -Cert $cert -FilePath "$Output/ZonShot-Test.cer" | Out-Null
+            } else {
+                Invoke-Checked $signTool @('verify','/pa',$package)
+            }
+        } finally {
+            if ($temporary) { Remove-Item -LiteralPath "Cert:/CurrentUser/My/$($cert.Thumbprint)" -DeleteKey }
+        }
+    }
     Get-FileHash "$Output/ZonShot-Setup.exe","$Output/ZonShot-Portable.zip",$package
 } finally {
     Pop-Location

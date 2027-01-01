@@ -28,16 +28,18 @@ En local, définir les mêmes variables d'environnement avant la compilation. Le
 
 ## Tester le package
 
-Le MSIX généré est volontairement non signé. Pour un essai local, utiliser un PC ou une machine virtuelle de test, avec un certificat de signature de code de test dont le sujet correspond exactement au Publisher. Installer uniquement le certificat public de test dans les personnes de confiance de la machine d'essai. Signer une copie avec le SignTool du SDK et vérifier la signature avant installation.
+Avec l’identité locale, le script signe le MSIX avec une clé de test non exportable, exporte uniquement le certificat public dans `dist/ZonShot-Test.cer` et détruit la clé temporaire. Chaque génération crée alors un certificat différent. Lors d’un nouvel essai du même numéro de version, l’option PowerShell -TestRevision permet d’augmenter le quatrième composant du package local. Pour réutiliser un certificat de signature existant dans le magasin personnel de l’utilisateur, passer `-SigningThumbprint EMPREINTE`. Son sujet doit correspondre au Publisher.
+
+Sur un PC de test, vérifier l’empreinte du certificat auprès de la personne qui a produit le package. Avec son accord et depuis PowerShell administrateur, installer ce seul certificat dans les personnes de confiance de la machine, vérifier le package puis l’installer.
 
 ```powershell
-Copy-Item dist/ZonShot.msix dist/ZonShot-Test.msix
-signtool sign /fd SHA256 /sha1 EMPREINTE_DU_CERTIFICAT dist/ZonShot-Test.msix
-signtool verify /pa /v dist/ZonShot-Test.msix
-Add-AppxPackage -Path (Resolve-Path dist/ZonShot-Test.msix)
+$cert = Import-Certificate -FilePath dist/ZonShot-Test.cer -CertStoreLocation Cert:/LocalMachine/TrustedPeople
+$sig = Get-AuthenticodeSignature dist/ZonShot.msix
+if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Thumbprint -ne $cert.Thumbprint) { throw 'Signature invalide' }
+Add-AppxPackage -Path (Resolve-Path dist/ZonShot.msix)
 ```
 
-La commande suppose que SignTool est dans le PATH et que la clé de test est dans le magasin personnel de l'utilisateur. Conserver les certificats privés hors du dépôt. Le workflow actuel ne nécessite aucun secret de signature. Si une signature de test en CI est ajoutée, réserver les secrets à un environnement protégé, importer la clé temporairement et retirer le certificat après l'essai. Ne jamais joindre le PFX à un artifact.
+Une distribution grand public passe par la signature Microsoft Store après certification ou par un certificat d’éditeur reconnu par Windows. Avec l’identité Partner Center configurée, le workflow produit le package de soumission. Le workflow de test conserve uniquement le MSIX et le CER public. Aucune clé privée n’est publiée. Pour une signature CI d’éditeur, utiliser un service de signature avec identité fédérée ou un certificat éphémère chargé depuis les secrets d’un environnement protégé.
 
 ## Contrôles sur une installation MSIX
 

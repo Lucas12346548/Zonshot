@@ -132,6 +132,7 @@ pub struct Studio {
     wake: Instant,
     /// Pistes son sous la vidéo. Vide : le son reste avec l'image.
     lanes: Vec<Lane>,
+    wave_cancel: Arc<std::sync::atomic::AtomicBool>,
     waves: Option<Receiver<(usize, Vec<u8>)>>,
     /// Piste choisie : 0 pour la vidéo, puis les sons.
     row: usize,
@@ -168,6 +169,7 @@ impl Studio {
             wake: Instant::now(),
             lanes: Vec::new(),
             waves: None,
+            wave_cancel:Default::default(),
             row: 0,
             heard: String::new(),
             clips: vec![Clip { id: 0, a: 0.0, b: dur, mute: 0 }],
@@ -311,6 +313,7 @@ impl Studio {
     /// Montre les pistes son sous la vidéo, ou les range.
     fn split_sound(&mut self) {
         if !self.lanes.is_empty() {
+            self.wave_cancel.store(true,Relaxed);
             self.lanes.clear();
             (self.row, self.waves) = (0, None);
             return;
@@ -329,15 +332,19 @@ impl Studio {
         }
         let (tx, rx) = std::sync::mpsc::channel();
         self.waves = Some(rx);
+        self.wave_cancel=Default::default();
+        let cancel=self.wave_cancel.clone();
         let (src, tracks) = (self.src.clone(), self.lanes.iter().map(|l| l.track).collect::<Vec<_>>());
         crate::worker::spawn(move || {
             if !crate::ffmpeg::ready() {
                 return;
             }
             for (k, t) in tracks.into_iter().enumerate() {
-                if tx.send((k, monteur::wave(&crate::ffmpeg::path(), &src, t))).is_err() {
+                if cancel.load(Relaxed) {return;}
+                if tx.send((k, monteur::wave(&crate::ffmpeg::path(), &src, t,&cancel))).is_err() {
                     return;
                 }
+                crate::worker::post(crate::worker::Msg::WaveReady);
             }
         });
     }
@@ -566,14 +573,14 @@ impl App {
                 s.heard = g;
             }
         }
-        while let Some((k, w)) = s.waves.as_ref().and_then(|r| r.try_recv().ok()) {
+        while let Some((k, mut w)) = s.waves.as_ref().and_then(|r| r.try_recv().ok()) {
             if let Some(l) = s.lanes.get_mut(k) {
                 // À l'échelle de la piste : une voix basse se voit aussi.
                 let top = w.iter().copied().max().unwrap_or(0).max(20) as u32;
-                l.wave = w.iter().map(|v| (*v as u32 * 118 / top).min(128) as u8).collect();
+                for v in &mut w { *v=(*v as u32*118/top).min(128) as u8; }
+                l.wave=w;
             }
         }
-        ui.moving |= s.waves.is_some() && s.lanes.last().is_some_and(|l| l.wave.is_empty()) && s.t0.elapsed().as_secs() < 600 && crate::ffmpeg::ready();
 
         p.with(t, |p| {
             p.fill(r(0.0, 0.0, w, h), 0.0, bg());
@@ -1204,3 +1211,5 @@ mod tests {
         assert!(s.closing.is_none() && s.msg.is_some());
     }
 }
+
+impl Drop for Studio { fn drop(&mut self){ self.wave_cancel.store(true,Relaxed); } }

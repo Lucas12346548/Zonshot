@@ -31,6 +31,7 @@ pub(crate) const GAP: f32 = 18.0;
 #[derive(Clone, Debug)]
 pub enum Cmd {
     LocalShare(PathBuf),
+    FileInfo(PathBuf),
     Capture,
     /// Filme une zone en GIF.
     Film,
@@ -228,6 +229,7 @@ pub struct App {
     pub history: crate::history::Panel,
     pub remover: crate::remover::Panel,
     pub transfers: crate::transfers::Panel,
+    pub inspector: Option<crate::fileinfo::Panel>,
     pub shares: crate::local_share::Panel,
     pub(crate) scroll: [Scroll; 13], // accueil, galerie, paramètres, à propos, collections, choix de collection, guide, liens, statistiques, apparence, réglages de la vidéo, vidéos
     pub ui: Ui,
@@ -376,6 +378,7 @@ impl App {
             history: Default::default(),
             remover: Default::default(),
             transfers: Default::default(),
+            inspector: None,
             shares: Default::default(),
             scroll: Default::default(),
             ui: Ui::default(),
@@ -946,6 +949,14 @@ impl App {
         let t = ui.since(self.page_t0, 0.0, 210.0);
         let oy = (1.0 - t) * 16.0 * self.page_dir;
         self.refresh_vis();
+        if let Some(panel)=&mut self.inspector {
+            if let Some(pl)=&self.player { unsafe { let _=windows::Win32::UI::WindowsAndMessaging::ShowWindow(pl.hwnd,windows::Win32::UI::WindowsAndMessaging::SW_HIDE); } }
+            if panel.draw(ui,p,w,h,self.hwnd) {
+                self.inspector=None;
+                if let Some(pl)=&self.player { unsafe { let _=windows::Win32::UI::WindowsAndMessaging::ShowWindow(pl.hwnd,windows::Win32::UI::WindowsAndMessaging::SW_SHOWNA); } }
+            }
+            return;
+        }
         self.shortcuts(ui);
         // L'éditeur occupe toute la fenêtre : inutile de dessiner ce qu'il cache.
         if self.montage.is_some() {
@@ -972,7 +983,7 @@ impl App {
                 Page::Guide => self.guide(ui, p, area, oy),
                 Page::Links => self.links_page(ui, p, area, oy),
                 Page::Stats => self.stats_page(ui, p, area, oy),
-                Page::Remover => self.remover.draw(ui,p,area,self.hwnd),
+                Page::Remover => { self.remover.draw(ui,p,area,self.hwnd); if self.remover.animating() && !ui.still { self.play_wait=Some(100); } },
                 Page::History => self.history_page(ui, p, area, oy),
                 Page::Tube => self.tube_page(ui, p, area, oy),
                 Page::Look => self.look_page(ui, p, area, oy),
@@ -1871,6 +1882,7 @@ impl App {
         p.with(open, |p| {
             let head = r(68.0, 10.0, w - 230.0, 24.0);
             p.fill(r(0.0, 0.0, w, 58.0), 0.0, fade(view_bg(), 0.7));
+            if ui.icon_button(p,id("viewer-info"),r(w-178.0,12.0,32.0,32.0),Ic::Info,fg(),false) {self.cmds.push(Cmd::FileInfo(v.path.clone()));}
             p.text(&s.name, head, 14.0, 600, Al::L, fg());
             let info = format!(
                 "{}    {} × {} px    {}    {} %",
@@ -2905,6 +2917,8 @@ impl App {
         if ui.icon_button(p, id("pl-close"), cb, Ic::Close, fg(), false) {
             close = true;
         }
+        rx -= bs + 4.0;
+        if ui.icon_button(p,id("pl-info"),r(rx,row,bs,bs),Ic::Info,fg(),false) {self.cmds.push(Cmd::FileInfo(pl.path.clone()));}
         rx -= bs + 4.0;
         let fb = r(rx, row, bs, bs);
         if ui.icon_button(p, id("pl-full"), fb, if self.player_full { Ic::Collapse } else { Ic::Expand }, fg(), false) {
