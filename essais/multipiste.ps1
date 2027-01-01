@@ -137,10 +137,10 @@ try {
     foreach ($f in @($image, $sound)) {
         $i = [array]::IndexOf((Etat).media_paths, $f)
         if ($i -lt 0) { throw "Média absent : $f" }
-        Clic ($side - 13) (276 + 64 * $i)
+        Clic ($side - 40) (276 + 64 * $i)
         $kind = if ($f -eq $image) { 'Image' } else { 'Audio' }
         Attendre "ajout $kind" 10 { (Etat).project.items | Where-Object { $_.path -eq $f -and $_.kind -eq $kind } }
-        Clic 339 ($ty + 20)
+        Clic 364 ($ty + 20)
         Attendre "retrait $kind" 10 { (Etat).project.items.Count -eq 1 }
     }
     Clic (8 + 8 + ($side - 16)*.375) 189
@@ -161,9 +161,9 @@ try {
     Clic ($px + $pw*.15) ($by + 239)
     Attendre '720p' 10 { (Etat).project.height -eq 720 }
     Clic ($bx + 70) ($by + 364)
-    Clic 434 65
+    Clic 460 65
     Attendre 'annuler' 10 { (Etat).project.height -eq 1080 }
-    Clic 474 65
+    Clic 558 65
     Attendre 'rétablir' 10 { (Etat).project.height -eq 720 }
     Clic ($w - 181) 65
     Clic ($px + $pw*.5) ($by + 297)
@@ -174,35 +174,36 @@ try {
     # Lecture, pause, pas image et plein écran.
     $midX = $side + 16
     $midW = $w - $side - $props - 32
+    $transport = $midX + $midW/2 - 115
     $controls = $ty - 8 - 38 + 2 + 15
-    Clic ($midX + 19) $controls
+    Clic ($transport + 19) $controls
     Attendre 'lecture' 40 { (Etat).playing -eq $true }
-    Clic ($midX + 19) $controls
+    Clic ($transport + 19) $controls
     Attendre 'pause' 10 { (Etat).playing -eq $false }
     $before = (Etat).playhead
-    Clic ($midX + 94) $controls
+    Clic ($transport + 94) $controls
     Attendre 'image suivante' 10 { (Etat).playhead -gt $before }
-    Clic ($midX + 58) $controls
+    Clic ($transport + 58) $controls
     Attendre 'image précédente' 10 { (Etat).playhead -le $before }
-    Clic ($midX + $midW - 18) $controls
+    Clic ($transport + 212) $controls
     Attendre 'plein écran' 10 { (Etat).fullscreen -eq $true }
-    Clic 555 65
+    Clic ($w - 305) 65
     Attendre 'sortie plein écran' 10 { (Etat).fullscreen -eq $false }
     # Sélection, coupe, duplication, suppression et texte.
     Clic ($origin + 30) ($ty + 102)
     Attendre 'sélection' 10 { $null -ne (Etat).selected }
     Clic ($origin + 60) ($ty + 77)
-    Clic 143 ($ty + 20)
+    Clic 148 ($ty + 20)
     Attendre 'coupe' 10 { (Etat).project.items.Count -eq 2 }
-    Clic 241 ($ty + 20)
+    Clic 256 ($ty + 20)
     Attendre 'duplication' 10 { (Etat).project.items.Count -eq 3 }
-    Clic 339 ($ty + 20)
+    Clic 364 ($ty + 20)
     Attendre 'suppression' 10 { (Etat).project.items.Count -eq 2 }
     Glisser ($origin + 80) ($ty + 102) 30
     Attendre 'déplacement' 10 { (Etat).project.items | Where-Object { $_.start -gt 2.5 } }
     Glisser ($origin + 209) ($ty + 102) (-30)
     Attendre 'raccourcissement' 10 { (Etat).project.items | Where-Object { $_.start -gt 2.5 -and $_.length -lt 3.8 } }
-    Clic 437 ($ty + 20)
+    Clic 472 ($ty + 20)
     Attendre 'texte' 10 { (Etat).project.items | Where-Object kind -eq 'Text' }
     Clic ($w - 181) 65
     Molette ($px + $pw/2) ($by + 180) (-1)
@@ -211,7 +212,7 @@ try {
     Remplacer 'Titre de test'
     Attendre 'édition du texte' 10 { (Etat).project.items | Where-Object text -eq 'Titre de test' }
     Clic ($bx + 70) ($by + 364)
-    Clic 529 ($ty + 20)
+    Clic 569 ($ty + 20)
     Attendre 'aimant' 10 { (Etat).snap -eq $false }
     Clic ($w - 60) ($ty + 20)
     Attendre 'zoom' 10 { (Etat).zoom -ne 30 }

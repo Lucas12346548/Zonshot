@@ -311,7 +311,10 @@ pub fn look(dir: &Path, gallery: &Path) -> Info {
 pub fn thumb(p: &Path, max: (u32, u32)) -> windows::core::Result<crate::imaging::Pixels> {
     // Certains codecs n'ont pas d'extension de miniature Windows.
     // Le moteur déjà installé permet alors de lire une seule image du fichier.
-    shell_thumb(p, max).or_else(|e| video_thumb(p, max).ok_or(e))
+    if let Some(px) = video_thumb(p, max) {
+        return Ok(px);
+    }
+    shell_thumb(p, max)
 }
 
 fn video_thumb(p: &Path, max: (u32, u32)) -> Option<crate::imaging::Pixels> {
@@ -323,7 +326,7 @@ fn video_thumb(p: &Path, max: (u32, u32)) -> Option<crate::imaging::Pixels> {
     let filter = format!("scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}");
     for seek in ["1", "0"] {
         let out = std::process::Command::new(crate::ffmpeg::path())
-            .args(["-v", "error", "-nostdin", "-ss", seek, "-i"])
+            .args(["-v", "error", "-nostdin", "-threads", "1", "-ss", seek, "-i"])
             .arg(p)
             .args(["-frames:v", "1", "-vf", &filter, "-threads", "1", "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"])
             .creation_flags(0x0800_0000)

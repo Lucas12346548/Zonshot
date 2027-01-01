@@ -682,7 +682,7 @@ pub struct Panel {
     thumbs: std::collections::HashMap<PathBuf, windows::Win32::Graphics::Direct2D::ID2D1Bitmap>,
     thumb_tx: mpsc::Sender<(PathBuf, Option<crate::imaging::Pixels>)>,
     thumb_rx: mpsc::Receiver<(PathBuf, Option<crate::imaging::Pixels>)>,
-    thumb_pending: Option<PathBuf>,
+    thumb_pending: std::collections::HashSet<PathBuf>,
     bad_thumbs: std::collections::HashSet<PathBuf>,
 }
 impl Panel {
@@ -889,7 +889,7 @@ impl Panel {
             thumbs: Default::default(),
             thumb_tx,
             thumb_rx,
-            thumb_pending: None,
+            thumb_pending: Default::default(),
             bad_thumbs: Default::default(),
         }
     }
@@ -1131,10 +1131,10 @@ impl Panel {
                 5.0,
                 1.0,
             );
-        } else if self.thumb_pending.is_none() && !self.bad_thumbs.contains(path) {
+        } else if self.thumb_pending.len() < 3 && !self.thumb_pending.contains(path) && !self.bad_thumbs.contains(path) {
             p.icon(if crate::clips::is_video(path) { Ic::Film } else { Ic::Sound }, b.mid(), 20.0, soft());
             let path = path.to_owned();
-            self.thumb_pending = Some(path.clone());
+            self.thumb_pending.insert(path.clone());
             let tx = self.thumb_tx.clone();
             std::thread::spawn(move || {
                 unsafe {
@@ -1148,6 +1148,7 @@ impl Panel {
                 unsafe {
                     windows::Win32::System::Com::CoUninitialize();
                 }
+                crate::worker::post(crate::worker::Msg::WaveReady);
             });
         } else {
             p.icon(if crate::clips::is_video(path) { Ic::Film } else { Ic::Sound }, b.mid(), 20.0, soft());
@@ -1182,7 +1183,7 @@ impl Panel {
         self.preview.is_some()
             || self.export.is_some()
             || self.changed.is_some()
-            || self.thumb_pending.is_some()
+            || !self.thumb_pending.is_empty()
             || self.playing
             || self.drag.is_some()
             || self.media_drag.is_some()
@@ -1207,7 +1208,7 @@ impl Panel {
             if skipped > 0 { self.message = format!("{skipped} fichier(s) non importé(s) : format ou durée indisponible."); }
         }
         while let Ok((path, px)) = self.thumb_rx.try_recv() {
-            self.thumb_pending = None;
+            self.thumb_pending.remove(&path);
             if let Some(px) = px {
                 if self.thumbs.len() >= 64 {
                     self.thumbs.clear();
@@ -1294,12 +1295,13 @@ impl Panel {
             self.files = projects();
             self.project_scroll = 0.0;
         }
+        let compact_header = w < 900.0;
         if ui.button(
             p,
             id("multi-undo"),
-            r(416.0, 47.0, 36.0, 36.0),
+            r(416.0, 47.0, if compact_header { 36.0 } else { 90.0 }, 36.0),
             Some(Ic::Undo),
-            "",
+            if compact_header { "" } else { "Annuler" },
             Btn::Plain,
         ) {
             if let Some(prev) = self.undo.pop() {
@@ -1311,9 +1313,9 @@ impl Panel {
         if ui.button(
             p,
             id("multi-redo"),
-            r(456.0, 47.0, 36.0, 36.0),
+            r(if compact_header { 456.0 } else { 510.0 }, 47.0, if compact_header { 36.0 } else { 96.0 }, 36.0),
             Some(Ic::Redo),
-            "",
+            if compact_header { "" } else { "Rétablir" },
             Btn::Plain,
         ) {
             if let Some(next) = self.redo.pop() {
@@ -1340,7 +1342,7 @@ impl Panel {
             if ui.button(
                 p,
                 id("multi-full-back"),
-                r(500.0, 49.0, 110.0, 32.0),
+                r(w - 362.0, 49.0, 110.0, 32.0),
                 Some(Ic::Collapse),
                 "Réduire",
                 Btn::Plain,
@@ -1439,7 +1441,8 @@ impl Panel {
                 let thumb_w = if b.w > 350.0 { 90.0 } else { 58.0 };
                 self.thumb(p, &m.path, r(b.x + 5.0, y + 5.0, thumb_w, 50.0));
                 let text_x = b.x + thumb_w + 12.0;
-                let text_w = (b.right() - text_x - 36.0).max(1.0);
+                let add_w = if b.w > 350.0 { 76.0 } else { 26.0 };
+                let text_w = (b.right() - text_x - add_w - 12.0).max(1.0);
                 p.text(
                     &short_name(&m.name(), text_w),
                     r(text_x, y + 3.0, text_w, 26.0),
@@ -1470,9 +1473,9 @@ impl Panel {
                 if ui.button(
                     p,
                     sub(id("multi-add"), i as u64),
-                    r(b.right() - 28.0, y + 14.0, 26.0, 30.0),
+                    r(b.right() - add_w - 2.0, y + 14.0, add_w, 30.0),
                     Some(Ic::Plus),
-                    "",
+                    if add_w > 30.0 { "Ajouter" } else { "" },
                     Btn::Plain,
                 ) {
                     self.append(i);
@@ -1501,10 +1504,11 @@ impl Panel {
             self.seek_to(end);
         }
         let controls_y = mid.bottom() + 2.0;
+        let transport = mid.mid().0 - 115.0;
         if ui.button(
             p,
             id("multi-play"),
-            r(mid.x, controls_y, 38.0, 30.0),
+            r(transport, controls_y, 38.0, 30.0),
             Some(if self.playing { Ic::Pause } else { Ic::Play }),
             "",
             Btn::Plain,
@@ -1528,7 +1532,7 @@ impl Panel {
         if ui.button(
             p,
             id("multi-prev"),
-            r(mid.x + 42.0, controls_y, 32.0, 30.0),
+            r(transport + 42.0, controls_y, 32.0, 30.0),
             Some(Ic::Prev),
             "",
             Btn::Plain,
@@ -1538,7 +1542,7 @@ impl Panel {
         if ui.button(
             p,
             id("multi-next"),
-            r(mid.x + 78.0, controls_y, 32.0, 30.0),
+            r(transport + 78.0, controls_y, 32.0, 30.0),
             Some(Ic::Next),
             "",
             Btn::Plain,
@@ -1547,7 +1551,7 @@ impl Panel {
         }
         p.text(
             &format!("{:.2}s", self.playhead),
-            r(mid.x + 116.0, controls_y, 70.0, 30.0),
+            r(transport + 116.0, controls_y, 70.0, 30.0),
             12.0,
             600,
             Al::L,
@@ -1557,7 +1561,7 @@ impl Panel {
             && ui.button(
                 p,
                 id("multi-timeline-preview"),
-                r(mid.x + 190.0, controls_y, 110.0, 30.0),
+                r(mid.right() - 120.0, mid.y + 3.0, 110.0, 30.0),
                 Some(Ic::Film),
                 "Montage",
                 Btn::Plain,
@@ -1575,7 +1579,7 @@ impl Panel {
         if ui.button(
             p,
             id("multi-full"),
-            r(mid.right() - 36.0, controls_y, 36.0, 30.0),
+            r(transport + 194.0, controls_y, 36.0, 30.0),
             Some(Ic::Expand),
             "",
             Btn::Plain,
@@ -1625,7 +1629,7 @@ impl Panel {
         if !self.message.is_empty() {
             p.text(
                 &self.message,
-                r(500.0, 48.0, (w - 748.0).max(0.0), 34.0),
+                r(614.0, 48.0, (w - 862.0).max(0.0), 34.0),
                 11.0,
                 500,
                 Al::L,
@@ -1924,7 +1928,7 @@ impl Panel {
             if ui.button(
                 p,
                 sub(id("multi-tool"), action),
-                r(x, y, if b.w >= 700.0 { 94.0 } else { 34.0 }, 30.0),
+                r(x, y, if b.w >= 700.0 { 104.0 } else { 34.0 }, 30.0),
                 Some(ic),
                 if b.w >= 700.0 { name } else { "" },
                 Btn::Plain,
@@ -1967,7 +1971,7 @@ impl Panel {
                     _ => self.add(PathBuf::new(), Kind::Text, 5.0, 0, self.playhead),
                 }
             }
-            x += if b.w >= 700.0 { 98.0 } else { 38.0 };
+            x += if b.w >= 700.0 { 108.0 } else { 38.0 };
         }
         if ui.button(
             p,

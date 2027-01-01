@@ -1,5 +1,11 @@
 # Changements
 
+## Version 1.32.7
+
+1. Les commandes de lecture sont regroupées sous l’aperçu. Les actions du montage et de l’historique sont mieux espacées et identifiées.
+2. La bibliothèque charge plusieurs miniatures vidéo en parallèle avec une limite de trois tâches. Elle utilise aussi ffmpeg lorsqu’il est disponible.
+3. Les essais Windows du montage vérifient les nouvelles positions des commandes et le chargement des miniatures.
+
 ## Version 1.32.6
 
 1. Les pages Vidéos, Liens, Statistiques, Paramètres, Apparence, Guide et YouTube utilisent la largeur disponible.
