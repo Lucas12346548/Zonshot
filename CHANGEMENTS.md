@@ -1,5 +1,11 @@
 # Changements
 
+## Version 1.32.4
+
+1. Les miniatures vidéo utilisent aussi ffmpeg lorsqu'il est déjà installé et que Windows ne fournit pas de miniature.
+2. Les pistes du montage sont plus hautes et mieux séparées. La bibliothèque affiche un emplacement identifiable pendant le chargement.
+3. Les paramètres du projet et du clip sélectionné sont regroupés dans la fenêtre d’export. La prévisualisation dispose de toute la largeur restante.
+
 ## Version 1.32.3
 
 1. Le monteur importe plusieurs vidéos, images et sons depuis la bibliothèque. Les médias importés restent disponibles après redémarrage.

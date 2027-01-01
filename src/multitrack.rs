@@ -648,6 +648,7 @@ pub struct Panel {
     text: Input,
     project_name: Input,
     project_menu: bool,
+    export_menu: bool,
     project_scroll: f32,
     prop_scroll: f32,
     track_scroll: usize,
@@ -852,6 +853,7 @@ impl Panel {
             text: Input::default(),
             project_name,
             project_menu: false,
+            export_menu: false,
             project_scroll: 0.0,
             prop_scroll: 0.0,
             track_scroll: 0,
@@ -1115,6 +1117,7 @@ impl Panel {
     }
     fn thumb(&mut self, p: &mut P, path: &Path, b: R) {
         p.fill(b, 6.0, well());
+        p.stroke(b, 6.0, 1.0, hair());
         if let Some(bmp) = self.thumbs.get(path) {
             let s = unsafe { bmp.GetPixelSize() };
             let k = (b.w / s.width.max(1) as f32).min(b.h / s.height.max(1) as f32);
@@ -1127,6 +1130,7 @@ impl Panel {
                 1.0,
             );
         } else if self.thumb_pending.is_none() && !self.bad_thumbs.contains(path) {
+            p.icon(if crate::clips::is_video(path) { Ic::Film } else { Ic::Sound }, b.mid(), 20.0, soft());
             let path = path.to_owned();
             self.thumb_pending = Some(path.clone());
             let tx = self.thumb_tx.clone();
@@ -1137,14 +1141,14 @@ impl Panel {
                         windows::Win32::System::Com::COINIT_MULTITHREADED,
                     );
                 }
-                let px = crate::clips::thumb(&path, (96, 56))
-                    .ok()
-                    .or_else(|| crate::imaging::decode_file(&path, Some((96, 56)), true).ok());
+                let px = crate::format::decode_thumb(&path, (96, 56)).ok();
                 let _ = tx.send((path, px));
                 unsafe {
                     windows::Win32::System::Com::CoUninitialize();
                 }
             });
+        } else {
+            p.icon(if crate::clips::is_video(path) { Ic::Film } else { Ic::Sound }, b.mid(), 20.0, soft());
         }
     }
     fn snapped(&self, t: f64, except: u64) -> f64 {
@@ -1216,7 +1220,7 @@ impl Panel {
         let scale = dpi / 96.0;
         let top = 94.0;
         let side = (w * 0.22).clamp(190.0, 320.0);
-        let props = (w * 0.19).clamp(190.0, 300.0);
+        let props = 0.0;
         let midw = (w - side - props - 32.0).max(100.0);
         let bottom = (h * 0.34).clamp(200.0, 360.0);
         let timeline_y = h - bottom - 8.0;
@@ -1324,14 +1328,8 @@ impl Panel {
             "Exporter",
             Btn::Main,
         ) {
-            self.start_export(
-                hwnd,
-                match self.codec {
-                    1 => "libx265",
-                    2 => "h264_nvenc",
-                    _ => "libx264",
-                },
-            );
+            self.export_menu = true;
+            self.prop_scroll = 0.0;
         }
         if self.fullscreen {
             p.fill(frame, 8.0, card());
@@ -1353,8 +1351,7 @@ impl Panel {
             return false;
         }
         let lib = r(8.0, top, side, workspace_h);
-        let prop = r(w - props - 8.0, top, props, workspace_h);
-        for b in [lib, prop, mid] {
+        for b in [lib, mid] {
             p.fill(b, 12.0, card());
             p.stroke(b, 12.0, 1.0, hair());
         }
@@ -1575,22 +1572,6 @@ impl Panel {
         ) {
             self.fullscreen = true;
         }
-        p.text(
-            "Propriétés",
-            r(prop.x + 10.0, top + 7.0, props - 20.0, 28.0),
-            17.0,
-            700,
-            Al::L,
-            fg(),
-        );
-        let prop_view = r(prop.x + 4.0, prop.y + 38.0, prop.w - 8.0, (prop.h - 42.0).max(1.0));
-        if prop_view.has(ui.mouse) {
-            self.prop_scroll = (self.prop_scroll - ui.wheel * 42.0).clamp(0.0, (740.0 - prop.h).max(0.0));
-        }
-        let content = r(prop.x, prop.y - self.prop_scroll, prop.w, 740.0);
-        ui.set_clip(Some(prop_view));
-        p.clip(prop_view, |p| self.properties(ui, p, content, hwnd));
-        ui.set_clip(None);
         let timeline = r(
             8.0,
             timeline_y,
@@ -1644,9 +1625,37 @@ impl Panel {
         if self.project_menu {
             self.projects_popup(ui, p, w, h);
         }
+        if self.export_menu {
+            self.export_popup(ui, p, w, h, hwnd);
+        }
         #[cfg(feature = "e2e")]
         self.trace();
         false
+    }
+
+    fn export_popup(&mut self, ui: &mut Ui, p: &mut P, w: f32, h: f32, hwnd: HWND) {
+        ui.block(r(0.0, 0.0, w, h), id("multi-export-overlay"));
+        p.fill(r(0.0, 0.0, w, h), 0.0, rgba(0x000000, 0.55));
+        let bw = 410.0_f32.min(w - 24.0);
+        let bh = 390.0_f32.min(h - 24.0);
+        let b = r((w - bw) / 2.0, (h - bh) / 2.0, bw, bh);
+        p.fill(b, 16.0, card());
+        p.stroke(b, 16.0, 1.0, hair());
+        p.text("Exporter la vidéo", r(b.x + 18.0, b.y + 8.0, b.w - 36.0, 32.0), 19.0, 700, Al::L, fg());
+        let view = r(b.x + 6.0, b.y + 42.0, b.w - 12.0, b.h - 94.0);
+        if view.has(ui.mouse) {
+            self.prop_scroll = (self.prop_scroll - ui.wheel * 42.0).clamp(0.0, (740.0 - view.h).max(0.0));
+        }
+        ui.set_clip(Some(view));
+        p.clip(view, |p| self.properties(ui, p, r(b.x + 6.0, view.y - 36.0 - self.prop_scroll, b.w - 12.0, 740.0), hwnd));
+        ui.set_clip(None);
+        if ui.button(p, id("multi-export-cancel"), r(b.x + 16.0, b.bottom() - 42.0, 108.0, 32.0), None, "Annuler", Btn::Plain) {
+            self.export_menu = false;
+        }
+        if ui.button(p, id("multi-export-confirm"), r(b.right() - 146.0, b.bottom() - 42.0, 130.0, 32.0), Some(Ic::Open), "Exporter", Btn::Main) {
+            self.export_menu = false;
+            self.start_export(hwnd, match self.codec { 1 => "libx265", 2 => "h264_nvenc", _ => "libx264" });
+        }
     }
 
     fn projects_popup(&mut self, ui: &mut Ui, p: &mut P, w: f32, h: f32) {
@@ -1691,7 +1700,7 @@ impl Panel {
         self.seek_to(next);
     }
     fn track_at(&self, b: R, y: f32) -> usize {
-        let row = ((y - b.y - 89.0) / 30.0).floor().max(0.0) as usize + self.track_scroll;
+        let row = ((y - b.y - 89.0) / 38.0).floor().max(0.0) as usize + self.track_scroll;
         if row < self.video_tracks {
             row
         } else {
@@ -2011,7 +2020,7 @@ impl Panel {
         let grid = r(b.x + 5.0, b.y + 68.0, b.w - 10.0, (b.h - 72.0).max(1.0));
         if grid.has(ui.mouse) && ui.wheel != 0.0 {
             if ui.mouse.0 < grid.x + 64.0 {
-                let visible = ((grid.h - 22.0) / 30.0).floor().max(1.0) as usize;
+                let visible = ((grid.h - 22.0) / 38.0).floor().max(1.0) as usize;
                 self.track_scroll = ((self.track_scroll as f32 - ui.wheel).round().max(0.0)
                     as usize)
                     .min(rows.saturating_sub(visible));
@@ -2055,8 +2064,8 @@ impl Panel {
                 );
             }
             for row in self.track_scroll..rows {
-                let yy = grid.y + 21.0 + (row - self.track_scroll) as f32 * 30.0;
-                if yy + 27.0 > grid.bottom() {
+                let yy = grid.y + 21.0 + (row - self.track_scroll) as f32 * 38.0;
+                if yy + 35.0 > grid.bottom() {
                     break;
                 }
                 let label = if row < self.video_tracks {
@@ -2064,11 +2073,11 @@ impl Panel {
                 } else {
                     format!("Son {}", row - self.video_tracks + 1)
                 };
-                p.fill(r(grid.x, yy, grid.w, 28.0), 4.0, if row % 2 == 0 { well() } else { card() });
-                p.fill(r(grid.x + 1.0, yy, 61.0, 28.0), 4.0, card_hi());
+                p.fill(r(grid.x, yy, grid.w, 36.0), 6.0, if row % 2 == 0 { well() } else { card() });
+                p.fill(r(grid.x + 1.0, yy, 61.0, 36.0), 6.0, card_hi());
                 p.text(
                     &label,
-                    r(grid.x + 2.0, yy, 60.0, 28.0),
+                    r(grid.x + 3.0, yy, 59.0, 36.0),
                     12.0,
                     500,
                     Al::L,
@@ -2089,11 +2098,11 @@ impl Panel {
                     continue;
                 }
                 let xx = xat(item.start);
-                let yy = grid.y + 21.0 + (row - self.track_scroll) as f32 * 30.0;
-                if yy + 27.0 > grid.bottom() {
+                let yy = grid.y + 21.0 + (row - self.track_scroll) as f32 * 38.0;
+                if yy + 35.0 > grid.bottom() {
                     continue;
                 }
-                let boxr = r(xx, yy, (item.length * self.zoom as f64) as f32, 27.0);
+                let boxr = r(xx, yy, (item.length * self.zoom as f64) as f32, 35.0);
                 if boxr.right() < origin || boxr.x > grid.right() {
                     continue;
                 }
@@ -2200,7 +2209,7 @@ impl Panel {
                     _ => {
                         i.start = snapped;
                         if grid.has(ui.mouse) {
-                            let row = ((ui.mouse.1 - grid.y - 21.0) / 30.0).floor().max(0.0)
+                            let row = ((ui.mouse.1 - grid.y - 21.0) / 38.0).floor().max(0.0)
                                 as usize
                                 + self.track_scroll;
                             let track = if row < self.video_tracks {

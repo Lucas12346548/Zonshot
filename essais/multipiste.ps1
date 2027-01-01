@@ -119,11 +119,13 @@ try {
     $scale = [MultiTest.Win]::GetDpiForWindow($ui) / 96.0
     $w = $rc.R / $scale; $h = $rc.B / $scale
     $side = [Math]::Clamp($w * .22,190,320)
-    $props = [Math]::Clamp($w * .19,190,300)
+    $props = 0
     $bottom = [Math]::Clamp($h * .34,200,360)
     $ty = $h - $bottom - 8
-    $px = $w - $props - 8 + 12
-    $pw = $props - 24
+    $bx = ($w - 410)/2
+    $by = ($h - 390)/2
+    $px = $bx + 18
+    $pw = 374
     $origin = 77
     # Import de deux types de fichiers par le dialogue Windows.
     Clic (8 + $side/2) 225
@@ -149,20 +151,24 @@ try {
     [MultiTest.Win]::keybd_event(0x11,0,2,$zero)
     Touche 0x08
     # Propriétés du projet et retour arrière.
-    Clic ($px + $pw/2) 211
+    Clic ($w - 181) 65
+    Clic ($px + $pw/2) ($by + 123)
     Attendre 'format vertical' 10 { (Etat).project.aspect -eq 1 }
-    Clic ($px + $pw*.75) 269
+    Clic ($px + $pw*.75) ($by + 181)
     Attendre '60 FPS' 10 { (Etat).project.fps -eq 60 }
-    Clic ($px + $pw*.15) 327
+    Clic ($px + $pw*.15) ($by + 239)
     Attendre '720p' 10 { (Etat).project.height -eq 720 }
+    Clic ($bx + 70) ($by + 364)
     Clic 434 65
     Attendre 'annuler' 10 { (Etat).project.height -eq 1080 }
     Clic 474 65
     Attendre 'rétablir' 10 { (Etat).project.height -eq 720 }
-    Clic ($px + $pw*.5) 385
+    Clic ($w - 181) 65
+    Clic ($px + $pw*.5) ($by + 297)
     Attendre 'codec H.265' 10 { (Etat).project.codec -eq 1 }
-    Clic ($px + $pw*.15) 385
+    Clic ($px + $pw*.15) ($by + 297)
     Attendre 'codec H.264' 10 { (Etat).project.codec -eq 0 }
+    Clic ($bx + 70) ($by + 364)
     # Lecture, pause, pas image et plein écran.
     $midX = $side + 16
     $midW = $w - $side - $props - 32
@@ -196,9 +202,13 @@ try {
     Attendre 'raccourcissement' 10 { (Etat).project.items | Where-Object { $_.start -gt 2.5 -and $_.length -lt 3.8 } }
     Clic 437 ($ty + 20)
     Attendre 'texte' 10 { (Etat).project.items | Where-Object kind -eq 'Text' }
-    Clic ($px + $pw/2) 455
+    Clic ($w - 181) 65
+    Molette ($px + $pw/2) ($by + 180) (-1)
+    Molette ($px + $pw/2) ($by + 180) (-1)
+    Clic ($px + $pw/2) ($by + 116)
     Remplacer 'Titre de test'
     Attendre 'édition du texte' 10 { (Etat).project.items | Where-Object text -eq 'Titre de test' }
+    Clic ($bx + 70) ($by + 364)
     Clic 529 ($ty + 20)
     Attendre 'aimant' 10 { (Etat).snap -eq $false }
     Clic 620 ($ty + 20)
@@ -210,17 +220,21 @@ try {
     # Le curseur de volume agit sur le clip sélectionné.
     Clic ($origin + 30) ($ty + 102)
     $selected = (Etat).selected
-    Clic ($px + $pw*.25) 470
+    Clic ($w - 181) 65
+    Molette ($px + $pw/2) ($by + 180) (-1)
+    Molette ($px + $pw/2) ($by + 180) (-1)
+    Clic ($px + $pw*.25) ($by + 130)
     Attendre 'volume' 10 { ((Etat).project.items | Where-Object id -eq $selected).volume -lt 1 }
-    Molette ($px + $pw/2) 400 (-1)
-    Clic ($px + $pw*.5) 389
+    Clic ($px + $pw*.5) ($by + 175)
     Attendre 'vitesse' 10 { ((Etat).project.items | Where-Object id -eq $selected).speed -gt 1 }
-    Clic ($px + $pw*.2) 434
+    Clic ($px + $pw*.2) ($by + 220)
     Attendre 'fondu entrant' 10 { ((Etat).project.items | Where-Object id -eq $selected).fade_in -gt 0 }
-    Clic ($px + $pw*.2) 479
+    Clic ($px + $pw*.2) ($by + 265)
     Attendre 'fondu sortant' 10 { ((Etat).project.items | Where-Object id -eq $selected).fade_out -gt 0 }
     # Export réel et vérification du fichier produit.
+    Clic ($bx + 330) ($by + 364)
     Clic ($w - 181) 65
+    Clic ($bx + 330) ($by + 364)
     Attendre 'dialogue export' 20 { [MultiTest.Win]::FindWindowW([NullString]::Value,'Dossier de destination du montage') -ne [IntPtr]::Zero }
     Touche 0x0D
     Attendre 'export MP4' 180 {

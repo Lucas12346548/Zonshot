@@ -309,6 +309,35 @@ pub fn look(dir: &Path, gallery: &Path) -> Info {
 
 /// Miniature d'une vidéo, faite par Windows.
 pub fn thumb(p: &Path, max: (u32, u32)) -> windows::core::Result<crate::imaging::Pixels> {
+    // Certains codecs n'ont pas d'extension de miniature Windows.
+    // Le moteur déjà installé permet alors de lire une seule image du fichier.
+    shell_thumb(p, max).or_else(|e| video_thumb(p, max).ok_or(e))
+}
+
+fn video_thumb(p: &Path, max: (u32, u32)) -> Option<crate::imaging::Pixels> {
+    use std::os::windows::process::CommandExt;
+    if !crate::ffmpeg::ready() || max.0 == 0 || max.1 == 0 || max.0 > 512 || max.1 > 512 {
+        return None;
+    }
+    let (w, h) = max;
+    let filter = format!("scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}");
+    for seek in ["1", "0"] {
+        let out = std::process::Command::new(crate::ffmpeg::path())
+            .args(["-v", "error", "-nostdin", "-ss", seek, "-i"])
+            .arg(p)
+            .args(["-frames:v", "1", "-vf", &filter, "-threads", "1", "-f", "rawvideo", "-pix_fmt", "bgra", "pipe:1"])
+            .creation_flags(0x0800_0000)
+            .output().ok()?;
+        if out.status.success() && out.stdout.len() == (w * h * 4) as usize {
+            let mut px = out.stdout;
+            px.chunks_exact_mut(4).for_each(|c| c[3] = 255);
+            return Some(crate::imaging::Pixels { w, h, px });
+        }
+    }
+    None
+}
+
+fn shell_thumb(p: &Path, max: (u32, u32)) -> windows::core::Result<crate::imaging::Pixels> {
     use windows::Win32::Foundation::{E_FAIL, SIZE};
     use windows::Win32::Graphics::Gdi::*;
     use windows::Win32::UI::Shell::*;

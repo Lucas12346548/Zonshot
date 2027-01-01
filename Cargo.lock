@@ -733,7 +733,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zonshot"
-version = "1.32.3"
+version = "1.32.4"
 dependencies = [
  "gif",
  "image-webp",
@@ -755,7 +755,7 @@ dependencies = [
 
 [[package]]
 name = "zonshot-installateur"
-version = "1.32.3"
+version = "1.32.4"
 dependencies = [
  "png",
  "windows",
