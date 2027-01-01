@@ -75,6 +75,8 @@ function Mesurer([string]$Phase) {
     $samples | Export-Csv -NoTypeInformation -Append -LiteralPath $Mesures
 }
 $timer=[Diagnostics.Stopwatch]::StartNew()
+$env:ZONSHOT_STUDIO_TRACE = Join-Path $PWD 'studio-trace.txt'
+Remove-Item -LiteralPath $env:ZONSHOT_STUDIO_TRACE -ErrorAction SilentlyContinue
 Start-Process $exe
 if ($Mesures) {
     Attendre 'fenêtre' 45 { [W.M]::FindWindowW('ZonshotUi',[NullString]::Value) -ne [IntPtr]::Zero }
@@ -164,6 +166,7 @@ Clic (1020 - 132 - 152 - 88) 30; Start-Sleep 4; Photo 'm10b-pistes'
 $bas2 = $bas - 92; $gx = $l0 + 164; $gw = $lw - 164
 # Le micro, muet dans le premier morceau.
 Clic ([int]($gx + $gw * 0.1)) ($bas2 + 263); Clic ([int]((1020 - 270) / 2 + 3 * 56 + 23)) ($bas2 + 37); Start-Sleep 1; Photo 'm10c-muet'
+if (Test-Path -LiteralPath $env:ZONSHOT_STUDIO_TRACE) { Get-Content -LiteralPath $env:ZONSHOT_STUDIO_TRACE | Select-Object -Last 35 | Write-Output }
 Clic (1020 - 132 - 82) 30; Start-Sleep 2
 Attendre 'export des pistes' 240 { $f = Get-Item "$videos\* montage short (2).mp4" -ErrorAction SilentlyContinue; $f -and -not (Get-Process ffmpeg -ErrorAction SilentlyContinue) }
 Start-Sleep 2; & $ff -v error -y -i (Get-Item "$videos\* montage short (2).mp4").FullName -ac 1 -c:a pcm_s16le son.wav

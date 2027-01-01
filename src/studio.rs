@@ -85,6 +85,16 @@ fn playlist(src: &std::path::Path, dur: f64, parts: &[(f64, f64)]) -> String {
 /// Hauteur d'une piste son dans la frise.
 const LANE_H: f32 = 46.0;
 
+// Diagnostic facultatif des essais Windows, sans données des médias.
+fn trace(message: &str) {
+    if let Some(path) = std::env::var_os("ZONSHOT_STUDIO_TRACE") {
+        use std::io::Write;
+        if let Ok(mut f) = std::fs::OpenOptions::new().create(true).append(true).open(path) {
+            let _ = writeln!(f, "{message}");
+        }
+    }
+}
+
 /// Les pistes à montrer pour un fichier qui a `n` sons. Un enregistrement Zonshot à pistes séparées
 /// contient le mélange, puis le bureau, puis le micro : le mélange ferait doublon.
 fn lanes_of(n: usize) -> Vec<Lane> {
@@ -381,6 +391,7 @@ impl Studio {
     /// Enlève le morceau choisi. Les suivants viennent boucher le trou.
     /// Sur une piste son, le morceau devient muet, ou reparle.
     fn delete_sel(&mut self) {
+        trace(&format!("delete row={} clip={} clips={}", self.row, self.sel, self.clips.len()));
         if self.row > 0 {
             self.snap();
             let bit = 1 << (self.row - 1);
@@ -707,6 +718,9 @@ impl App {
     }
 
     fn studio_timeline(&mut self, ui: &mut Ui, p: &mut P, s: &mut Studio, w: f32, h: f32, foot: f32) {
+        if ui.clicked != 0 {
+            trace(&format!("frame={} clicked={} mouse={:?} row={} size={w}x{h} lanes={}", ui.frame, ui.clicked, ui.mouse, s.row, s.lanes.len()));
+        }
         let mg = 20.0;
         // Avec des pistes son, leur nom et leur volume prennent la gauche.
         let head = if s.lanes.is_empty() { 0.0 } else { 164.0 };
@@ -747,6 +761,7 @@ impl App {
                 s.sel = s.at(t_of(mx));
             }
             s.seek(t_of(mx));
+            trace(&format!("click track mouse={:?} row={} clip={}", ui.mouse, s.row, s.sel));
         }
         if q.down {
             let ready = s.wake.elapsed().as_millis() > 90;
@@ -754,6 +769,7 @@ impl App {
             let first = s.grab.is_none();
             if first && !matches!(g, Grab::Head) {
                 s.row = (((ui.mouse.1 - track.bottom()) / LANE_H).ceil().max(0.0) as usize).min(s.lanes.len());
+                trace(&format!("down track mouse={:?} row={}", ui.mouse, s.row));
             }
             match &mut g {
                 Grab::Head => {
