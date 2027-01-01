@@ -1,5 +1,11 @@
 # Changements
 
+## Version 1.32.5
+
+1. La bibliothèque et la prévisualisation occupent deux panneaux équilibrés. La timeline dispose de davantage d’espace.
+2. Le zoom est identifié et placé à droite de la barre de montage.
+3. Les essais Windows vérifient également le chargement d’une miniature vidéo.
+
 ## Version 1.32.4
 
 1. Les miniatures vidéo utilisent aussi ffmpeg lorsqu'il est déjà installé et que Windows ne fournit pas de miniature.

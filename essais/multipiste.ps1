@@ -111,6 +111,7 @@ try {
         $script:ui = [MultiTest.Win]::FindWindowW('ZonshotUi', [NullString]::Value)
         $ui -ne [IntPtr]::Zero -and (Test-Path $trace) -and (Etat).project.items.Count -eq 1
     }
+    Attendre 'miniature vidéo' 45 { (Etat).thumbnails -ge 1 }
     [void][MultiTest.Win]::MoveWindow($ui,0,0,1100,800,$true)
     [void][MultiTest.Win]::SetForegroundWindow($ui)
     Start-Sleep 2
@@ -118,9 +119,9 @@ try {
     [void][MultiTest.Win]::GetClientRect($ui,[ref]$rc)
     $scale = [MultiTest.Win]::GetDpiForWindow($ui) / 96.0
     $w = $rc.R / $scale; $h = $rc.B / $scale
-    $side = [Math]::Clamp($w * .22,190,320)
+    $side = [Math]::Clamp(($w - 32)/2,190,900)
     $props = 0
-    $bottom = [Math]::Clamp($h * .34,200,360)
+    $bottom = [Math]::Clamp($h * .40,220,420)
     $ty = $h - $bottom - 8
     $bx = ($w - 410)/2
     $by = ($h - 390)/2
@@ -152,6 +153,7 @@ try {
     Touche 0x08
     # Propriétés du projet et retour arrière.
     Clic ($w - 181) 65
+    Attendre 'réglages export visibles' 10 { (Etat).export_menu -eq $true }
     Clic ($px + $pw/2) ($by + 123)
     Attendre 'format vertical' 10 { (Etat).project.aspect -eq 1 }
     Clic ($px + $pw*.75) ($by + 181)
@@ -211,7 +213,7 @@ try {
     Clic ($bx + 70) ($by + 364)
     Clic 529 ($ty + 20)
     Attendre 'aimant' 10 { (Etat).snap -eq $false }
-    Clic 620 ($ty + 20)
+    Clic ($w - 60) ($ty + 20)
     Attendre 'zoom' 10 { (Etat).zoom -ne 30 }
     Clic 60 ($ty + 39)
     Attendre 'piste vidéo' 10 { (Etat).project.video_tracks -eq 3 }

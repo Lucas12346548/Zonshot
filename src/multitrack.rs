@@ -693,7 +693,9 @@ impl Panel {
             "project": self.project, "selected": self.selected,
             "playhead": self.playhead, "playing": self.playing,
             "fullscreen": self.fullscreen, "snap": self.snap, "zoom": self.zoom,
+            "export_menu": self.export_menu,
             "media": self.media.len(), "menu": self.project_menu,
+            "thumbnails": self.thumbs.len(),
             "media_paths": self.media.iter().map(|m| &m.path).collect::<Vec<_>>(),
             "preview": self.player.is_some(), "export": self.export.is_some(),
             "message": self.message, "path": self.path
@@ -1219,10 +1221,10 @@ impl Panel {
         }
         let scale = dpi / 96.0;
         let top = 94.0;
-        let side = (w * 0.22).clamp(190.0, 320.0);
+        let side = ((w - 32.0) / 2.0).clamp(190.0, 900.0);
         let props = 0.0;
         let midw = (w - side - props - 32.0).max(100.0);
-        let bottom = (h * 0.34).clamp(200.0, 360.0);
+        let bottom = (h * 0.40).clamp(220.0, 420.0);
         let timeline_y = h - bottom - 8.0;
         let workspace_h = (timeline_y - top - 8.0).max(80.0);
         let mid = if self.fullscreen {
@@ -1330,8 +1332,10 @@ impl Panel {
         ) {
             self.export_menu = true;
             self.prop_scroll = 0.0;
+            self.playing = false;
+            if let Some(player) = &self.player { player.pause(true); }
         }
-        if self.fullscreen {
+        if self.fullscreen && !self.export_menu {
             p.fill(frame, 8.0, card());
             if ui.button(
                 p,
@@ -1399,6 +1403,10 @@ impl Panel {
             side - 12.0,
             (lib.bottom() - top - 160.0).max(0.0),
         );
+        if self.media.is_empty() {
+            p.icon(Ic::Film, (list.mid().0, list.y + 42.0), 30.0, soft());
+            p.text("Importez des médias pour commencer", r(list.x + 8.0, list.y + 60.0, list.w - 16.0, 30.0), 14.0, 600, Al::M, soft());
+        }
         let query = crate::library::fold(&self.query.text);
         let indices: Vec<_> = self
             .media
@@ -1428,11 +1436,13 @@ impl Panel {
                 let b = r(list.x, y, list.w, 60.0);
                 let m = self.media[i].clone();
                 p.fill(b, 7.0, well());
-                self.thumb(p, &m.path, r(b.x + 5.0, y + 5.0, 58.0, 50.0));
-                let text_w = (b.w - 106.0).max(1.0);
+                let thumb_w = if b.w > 350.0 { 90.0 } else { 58.0 };
+                self.thumb(p, &m.path, r(b.x + 5.0, y + 5.0, thumb_w, 50.0));
+                let text_x = b.x + thumb_w + 12.0;
+                let text_w = (b.right() - text_x - 36.0).max(1.0);
                 p.text(
                     &short_name(&m.name(), text_w),
-                    r(b.x + 70.0, y + 3.0, text_w, 26.0),
+                    r(text_x, y + 3.0, text_w, 26.0),
                     14.0,
                     600,
                     Al::L,
@@ -1440,7 +1450,7 @@ impl Panel {
                 );
                 p.text(
                     &format!("{:.1}s · {}", m.duration, crate::sys::pretty_date(m.date)),
-                    r(b.x + 70.0, y + 29.0, text_w, 22.0),
+                    r(text_x, y + 29.0, text_w, 22.0),
                     11.5,
                     400,
                     Al::L,
@@ -1628,6 +1638,9 @@ impl Panel {
         if self.export_menu {
             self.export_popup(ui, p, w, h, hwnd);
         }
+        if let Some(player) = &self.player {
+            player.visible(!self.export_menu && !self.project_menu);
+        }
         #[cfg(feature = "e2e")]
         self.trace();
         false
@@ -1649,6 +1662,7 @@ impl Panel {
         ui.set_clip(Some(view));
         p.clip(view, |p| self.properties(ui, p, r(b.x + 6.0, view.y - 36.0 - self.prop_scroll, b.w - 12.0, 740.0), hwnd));
         ui.set_clip(None);
+        if ui.key(0x1B, 0) { self.export_menu = false; }
         if ui.button(p, id("multi-export-cancel"), r(b.x + 16.0, b.bottom() - 42.0, 108.0, 32.0), None, "Annuler", Btn::Plain) {
             self.export_menu = false;
         }
@@ -1966,13 +1980,15 @@ impl Panel {
             self.snap = !self.snap;
         }
         x += 84.0;
+        let zoom_x = (b.right() - 150.0).max(x + 24.0);
+        p.text("Zoom", r(zoom_x, y, 42.0, 30.0), 12.0, 600, Al::L, soft());
         if let Some(z) = ui.slider(
             p,
             id("multi-zoom"),
             r(
-                x + 3.0,
+                zoom_x + 45.0,
                 y + 3.0,
-                (b.right() - x - 14.0).clamp(35.0, 110.0),
+                (b.right() - zoom_x - 54.0).clamp(35.0, 100.0),
                 24.0,
             ),
             self.zoom,

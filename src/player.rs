@@ -154,6 +154,13 @@ impl Player {
             let _ = SetWindowPos(self.hwnd, None, area.left, area.top, (area.right - area.left).max(1), (area.bottom - area.top).max(1), SWP_NOZORDER | SWP_NOACTIVATE);
         }
     }
+    pub fn visible(&self, visible: bool) {
+        unsafe {
+            if IsWindowVisible(self.hwnd).as_bool() != visible {
+                let _ = ShowWindow(self.hwnd, if visible { SW_SHOWNA } else { SW_HIDE });
+            }
+        }
+    }
     pub fn state(&self) -> Shared {
         *self.shared.lock().unwrap()
     }
