@@ -482,6 +482,23 @@ impl Media {
             .into_owned()
     }
 }
+
+/// Garde le nom sur une ligne, avec de la place pour le bouton d'ajout.
+fn short_name(name: &str, width: f32) -> String {
+    let advance = |c: char| if c.is_ascii() { 8.0 } else { 14.0 };
+    if name.chars().map(advance).sum::<f32>() <= width {
+        return name.to_owned();
+    }
+    let mut used = 14.0;
+    let mut out = String::new();
+    for c in name.chars() {
+        if used + advance(c) > width { break; }
+        used += advance(c);
+        out.push(c);
+    }
+    out.push('…');
+    out
+}
 fn now_id() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -602,6 +619,7 @@ pub struct Panel {
     preview: Option<RenderJob>,
     export: Option<RenderJob>,
     player: Option<crate::player::Player>,
+    initial_preview: Option<PathBuf>,
     preview_path: Option<PathBuf>,
     fullscreen: bool,
     playing: bool,
@@ -613,6 +631,37 @@ pub struct Panel {
     bad_thumbs: std::collections::HashSet<PathBuf>,
 }
 impl Panel {
+    /// Ouvre un nouveau montage avec la vidéo déjà placée sur la première piste.
+    pub fn for_video(media: Vec<Media>, path: &Path) -> Self {
+        let mut panel = Self::new(media);
+        panel.new_project();
+        if let Some(i) = panel.media.iter().position(|m| m.path == path) {
+            panel.append(i);
+            panel.initial_preview = Some(path.to_owned());
+        }
+        panel
+    }
+
+    fn new_project(&mut self) {
+        self.player = None;
+        self.initial_preview = None;
+        self.preview_enabled = false;
+        self.library_preview = false;
+        self.project = Project::default();
+        self.project_name = Input::of(&self.project.name);
+        self.path = root().join(format!("{}.json", now_id()));
+        self.selected = None;
+        self.next = 1;
+        self.video_tracks = 2;
+        self.audio_tracks = 2;
+        self.track_scroll = 0;
+        self.time_scroll = 0.0;
+        self.undo.clear();
+        self.redo.clear();
+        self.playhead = 0.0;
+        self.commit();
+    }
+
     pub fn new(media: Vec<Media>) -> Self {
         let files = projects();
         let path = files
@@ -674,6 +723,7 @@ impl Panel {
             preview: None,
             export: None,
             player: None,
+            initial_preview: None,
             preview_path: None,
             fullscreen: false,
             playing: false,
@@ -967,6 +1017,15 @@ impl Panel {
             right: (frame.right() * scale) as i32,
             bottom: (frame.bottom() * scale) as i32,
         };
+        if let Some(path) = self.initial_preview.take() {
+            self.player = crate::player::Player::open(hwnd, &path, rect);
+            if let Some(player) = &self.player {
+                player.pause(true);
+                self.preview_enabled = true;
+            } else {
+                self.message = "Aperçu indisponible : installe le lecteur vidéo dans Vidéos.".into();
+            }
+        }
         self.poll(hwnd, rect);
         p.fill(r(0.0, 0.0, w, h), 0.0, well());
         ui.block(r(0.0, 0.0, w, h), id("multi-bg"));
@@ -996,17 +1055,7 @@ impl Panel {
             "Nouveau",
             Btn::Plain,
         ) {
-            self.player = None;
-            self.preview_enabled = false;
-            self.library_preview = false;
-            self.project = Project::default();
-            self.project_name = Input::of(&self.project.name);
-            self.path = root().join(format!("{}.json", now_id()));
-            self.selected = None;
-            self.undo.clear();
-            self.redo.clear();
-            self.playhead = 0.0;
-            self.commit();
+            self.new_project();
         }
         if ui.button(
             p,
@@ -1170,19 +1219,20 @@ impl Panel {
                 let b = r(list.x, y, list.w, 60.0);
                 let m = self.media[i].clone();
                 p.fill(b, 7.0, well());
-                self.thumb(p, &m.path, r(b.x + 3.0, y + 5.0, 62.0, 48.0));
+                self.thumb(p, &m.path, r(b.x + 3.0, y + 7.0, 48.0, 44.0));
+                let text_w = (b.w - 88.0).max(1.0);
                 p.text(
-                    &m.name(),
-                    r(b.x + 70.0, y + 2.0, b.w - 100.0, 24.0),
-                    12.0,
+                    &short_name(&m.name(), text_w),
+                    r(b.x + 56.0, y + 3.0, text_w, 26.0),
+                    14.0,
                     600,
                     Al::L,
                     fg(),
                 );
                 p.text(
                     &format!("{:.1}s · {}", m.duration, crate::sys::pretty_date(m.date)),
-                    r(b.x + 70.0, y + 27.0, b.w - 99.0, 22.0),
-                    10.0,
+                    r(b.x + 56.0, y + 29.0, text_w, 22.0),
+                    11.5,
                     400,
                     Al::L,
                     soft(),
@@ -1319,7 +1369,7 @@ impl Panel {
         let timeline = r(
             side + 12.0,
             mid.bottom() + 38.0,
-            w - side - 20.0,
+            midw,
             bottom - 38.0,
         );
         self.timeline(ui, p, timeline, hwnd);
@@ -1428,6 +1478,8 @@ impl Panel {
             self.checkpoint(old);
         }
         y += 38.0;
+        p.text("Fréquence", r(x, y, w, 18.0), 12.0, 600, Al::L, soft());
+        y += 20.0;
         if let Some(k) = ui.segment(
             p,
             id("multi-fps"),
@@ -1440,6 +1492,8 @@ impl Panel {
             self.checkpoint(old);
         }
         y += 38.0;
+        p.text("Résolution", r(x, y, w, 18.0), 12.0, 600, Al::L, soft());
+        y += 20.0;
         if let Some(k) = ui.segment(
             p,
             id("multi-res"),
@@ -1456,6 +1510,8 @@ impl Panel {
             self.checkpoint(old);
         }
         y += 38.0;
+        p.text("Codec", r(x, y, w, 18.0), 12.0, 600, Al::L, soft());
+        y += 20.0;
         if let Some(k) = ui.segment(
             p,
             id("multi-codec"),
@@ -1579,9 +1635,9 @@ impl Panel {
             if ui.button(
                 p,
                 sub(id("multi-tool"), action),
-                r(x, y, 34.0, 30.0),
+                r(x, y, if b.w >= 700.0 { 94.0 } else { 34.0 }, 30.0),
                 Some(ic),
-                "",
+                if b.w >= 700.0 { name } else { "" },
                 Btn::Plain,
             ) {
                 let old = self.project.clone();
@@ -1622,8 +1678,7 @@ impl Panel {
                     _ => self.add(PathBuf::new(), Kind::Text, 5.0, 0, self.playhead),
                 }
             }
-            let _ = name;
-            x += 38.0;
+            x += if b.w >= 700.0 { 98.0 } else { 38.0 };
         }
         if ui.button(
             p,
@@ -1722,7 +1777,7 @@ impl Panel {
                 p.text(
                     &format!("{t:.0}s"),
                     r(xx + 2.0, grid.y, 48.0, 18.0),
-                    10.0,
+                    12.0,
                     400,
                     Al::L,
                     soft(),
@@ -1742,7 +1797,7 @@ impl Panel {
                 p.text(
                     &label,
                     r(grid.x + 2.0, yy, 60.0, 28.0),
-                    10.0,
+                    12.0,
                     500,
                     Al::L,
                     soft(),
@@ -1917,6 +1972,13 @@ fn fit(b: R, aspect: usize) -> R {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn noms_de_bibliotheque_sur_une_ligne() {
+        assert_eq!(short_name("clip.mp4", 100.0), "clip.mp4");
+        assert_eq!(short_name("longue_video.mp4", 46.0), "long…");
+        assert!(short_name("été.mp4", 30.0).ends_with('…'));
+    }
     #[test]
     fn split_trim_and_snap() {
         let mut p = Project::default();

@@ -41,6 +41,7 @@ pub enum Cmd {
     OpenWith(PathBuf),
     Play(PathBuf),
     Montage(PathBuf),
+    MontageClassique(PathBuf),
     CopyFile(PathBuf),
     MakeLink(PathBuf),
     /// Met en ligne des images déposées, collées ou choisies.

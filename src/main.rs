@@ -868,8 +868,12 @@ fn exec(c: Cmd) {
         Cmd::Trash(p) => trash(p),
         Cmd::Play(p) => video(clips::Do::Play(p)),
         Cmd::CopyFile(p) => video(clips::Do::CopyFile(p)),
-        Cmd::Montage(p) if mpv::on_disk() => open_studio(p),
-        Cmd::Montage(p) => fetch_player(p, true),
+        Cmd::Montage(p) => {
+            with(|a| a.open_multi(Some(p)));
+            repaint(false);
+        }
+        Cmd::MontageClassique(p) if mpv::on_disk() => open_studio(p),
+        Cmd::MontageClassique(p) => fetch_player(p, true),
         Cmd::Restore(p) => restore(p),
         Cmd::Purge(p) => {
             let r = with(|a| a.lib.purge(&p));

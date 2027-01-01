@@ -234,6 +234,7 @@ impl App {
                 let mut v = vec![
                     it(Ic::Play, "Lire la vidéo", c(Cmd::Play(p.clone()))),
                     it(Ic::Clapper, "Monter la vidéo", c(Cmd::Montage(p.clone()))),
+                    it(Ic::Clapper, "Monteur classique", c(Cmd::MontageClassique(p.clone()))),
                     it(Ic::Copy, "Copier le fichier", c(Cmd::CopyFile(p.clone()))),
                     it(Ic::Info, "Informations complètes", c(Cmd::FileInfo(p.clone()))),
                     it(Ic::Link, "Partager en local", c(Cmd::LocalShare(p.clone()))),

@@ -1,5 +1,10 @@
 # Changements
 
+## Version 1.32.1
+
+1. « Monter la vidéo » ouvre directement le montage multipiste avec le fichier sur la première piste. Le monteur classique reste accessible dans le menu contextuel.
+2. Les textes de la bibliothèque et les commandes de montage sont mieux espacés. La timeline respecte la colonne des propriétés.
+
 ## Version 1.32.0
 
 1. Dans Vidéos, ouvre Montage multipiste pour assembler les médias de la bibliothèque, ajouter du texte et du son, régler les fondus et exporter en MP4. Les projets sont enregistrés localement.

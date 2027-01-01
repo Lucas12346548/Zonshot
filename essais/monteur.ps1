@@ -106,7 +106,22 @@ if ($Mesures) {
     Attendre 'fermeture du lecteur' 15 { $null -eq (Lecteur) }
 }
 Souris ($cx + 100) ($cy + 60); Start-Sleep 1; Photo 'm3-survol' 
+# Le clap ouvre directement le multipiste avec cette vidéo sur la piste 1.
 Clic ([int]($cx + $cw - 14 - 160 + 16)) ($cy + 30)
+Attendre 'vidéo dans le multipiste' 30 {
+    $files = Get-ChildItem "$env:LOCALAPPDATA\Zonshot\Montages\*.json" -ErrorAction SilentlyContinue
+    foreach ($f in $files) {
+        $project = Get-Content -LiteralPath $f.FullName -Raw | ConvertFrom-Json
+        if ($project.items | Where-Object { $_.path -eq $src -and $_.kind -eq 'Video' -and $_.track -eq 0 }) { return $true }
+    }
+    return $false
+}
+Photo 'm3-multipiste'; Clic 950 73; Start-Sleep 2
+# Les essais historiques du monteur classique restent accessibles par le menu.
+Souris ($cx + 100) ($cy + 60)
+[W.M]::mouse_event(8, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 80
+[W.M]::mouse_event(16, 0, 0, 0, [UIntPtr]::Zero); Start-Sleep 1
+Touche 0x28; Touche 0x28; Touche 0x28; Touche 0x0D
 Attendre 'lecteur' 120 { $null -ne (Lecteur) }
 Start-Sleep 4; Photo 'm4-ouvert'
 Mesurer 'montage'
