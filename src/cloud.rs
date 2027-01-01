@@ -153,7 +153,64 @@ fn ok(h: *mut c_void) -> Result<H, ()> {
 /// Requête HTTPS avec en-têtes libres. Renvoie (code, corps), ou `Err(())` en cas d'erreur réseau.
 /// Le corps de la réponse tient en mémoire (coupé à 4 Mo).
 pub fn http(verb: PCWSTR, host: &str, path: &str, headers: &str, body: &[u8]) -> Result<(u32, String), ()> {
-    request(verb,host,path,headers,body,body.len() as u64)
+    request(verb,host,path,headers,body,body.len() as u64,None)
+}
+
+/// Récupère aussi l'adresse de session retournée par Google Drive.
+pub fn http_location(verb: PCWSTR, host: &str, path: &str, headers: &str, body: &[u8]) -> Result<(u32, String, String), ()> {
+    let mut location = String::new();
+    let (code, reply) = request(verb, host, path, headers, body, body.len() as u64, Some(&mut location))?;
+    Ok((code, reply, location))
+}
+
+/// Lit les gros fichiers par fragments de taille fixe.
+pub struct Chunks {
+    file: std::fs::File,
+    size: u64,
+    offset: u64,
+    chunk: usize,
+}
+pub fn chunks(path: &std::path::Path, chunk: usize) -> std::io::Result<Chunks> {
+    let file = std::fs::File::open(path)?;
+    let size = file.metadata()?.len();
+    Ok(Chunks { file, size, offset: 0, chunk: chunk.max(1) })
+}
+impl Iterator for Chunks {
+    type Item = std::io::Result<(u64, u64, Vec<u8>)>;
+    fn next(&mut self) -> Option<Self::Item> {
+        use std::io::Read;
+        if self.offset >= self.size { return None; }
+        let n = (self.size - self.offset).min(self.chunk as u64) as usize;
+        let mut bytes = vec![0; n];
+        let offset = self.offset;
+        self.offset = self.size.min(self.offset + n as u64);
+        Some(self.file.read_exact(&mut bytes).map(|_| (offset, self.size, bytes)))
+    }
+}
+
+/// Accepte uniquement une URL HTTPS de session fournie par le service attendu.
+pub fn session_url(url: &str, domains: &[&str]) -> Option<(String, String)> {
+    let rest = url.strip_prefix("https://")?;
+    let (host, path) = rest.split_once('/')?;
+    let host = host.to_ascii_lowercase();
+    if !domains.iter().any(|d| host == *d || host.ends_with(&format!(".{d}"))) { return None; }
+    if !host.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'.' || c == b'-') || path.contains(['\r', '\n']) { return None; }
+    Some((host, format!("/{path}")))
+}
+
+pub fn upload_error(service: &str, code: u32, reply: &str) -> String {
+    let s = reply.to_ascii_lowercase();
+    if code == 413 || ["filetoolarge", "filetoobig", "too_large", "too large", "filesizelimitexceeded", "maximum file size"].iter().any(|v| s.contains(v)) {
+        return format!("Fichier trop volumineux pour être transféré vers {service}.");
+    }
+    if code == 507 || ["storagequotaexceeded", "insufficient_space", "insufficientstorage", "quotalimitreached", "insufficient storage", "not_enough_space"].iter().any(|v| s.contains(v)) {
+        return format!("Espace insuffisant sur {service}. Libère de la place puis réessaie.");
+    }
+    let detail = serde_json::from_str::<serde_json::Value>(reply).ok().and_then(|v| {
+        v.pointer("/error/message").or_else(|| v.get("error_summary")).or_else(|| v.get("message"))
+            .and_then(|s| s.as_str()).map(str::to_owned)
+    });
+    format!("Transfert vers {service} refusé (code {code}){}", detail.map(|s| format!(" : {s}")).unwrap_or_default())
 }
 
 pub fn upload_file(verb:PCWSTR, host:&str, route:&str, headers:&str, path:&std::path::Path, prefix:&[u8], suffix:&[u8], limit:u64)->Result<(u32,String),()> {
@@ -163,7 +220,7 @@ pub fn upload_file(verb:PCWSTR, host:&str, route:&str, headers:&str, path:&std::
     if size>limit{return Err(())}
     crate::transfers::begin(prefix.len() as u64,size);
     let body=prefix.chain(file.take(size)).chain(suffix);
-    request(verb,host,route,headers,body,prefix.len() as u64+size+suffix.len() as u64)
+    request(verb,host,route,headers,body,prefix.len() as u64+size+suffix.len() as u64,None)
 }
 
 fn pump(mut body:impl std::io::Read, size:u64,mut write:impl FnMut(&[u8])->Result<usize,()>)->Result<(),()> {
@@ -183,7 +240,7 @@ fn pump(mut body:impl std::io::Read, size:u64,mut write:impl FnMut(&[u8])->Resul
     Ok(())
 }
 
-fn request(verb:PCWSTR,host:&str,path:&str,headers:&str,body:impl std::io::Read,size:u64)->Result<(u32,String),()> {
+fn request(verb:PCWSTR,host:&str,path:&str,headers:&str,body:impl std::io::Read,size:u64,location:Option<&mut String>)->Result<(u32,String),()> {
     unsafe {
         let s = ok(WinHttpOpen(w!("Zonshot/1.0"), WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, None, None, 0))?;
         let _ = WinHttpSetTimeouts(s.0, 8_000, 8_000, 30_000, 120_000);
@@ -199,6 +256,13 @@ fn request(verb:PCWSTR,host:&str,path:&str,headers:&str,body:impl std::io::Read,
             Ok(n as usize)
         })?;
         WinHttpReceiveResponse(r.0, std::ptr::null_mut()).map_err(|_| ())?;
+        if let Some(location) = location {
+            let mut buf = vec![0u16; 32768];
+            let mut bytes = (buf.len() * 2) as u32;
+            if WinHttpQueryHeaders(r.0, WINHTTP_QUERY_LOCATION, PCWSTR::null(), Some(buf.as_mut_ptr().cast()), &mut bytes, std::ptr::null_mut()).is_ok() {
+                *location = String::from_utf16_lossy(&buf[..(bytes as usize / 2).min(buf.len())]).trim_end_matches('\0').to_owned();
+            }
+        }
         let (mut code, mut len) = (0u32, 4u32);
         WinHttpQueryHeaders(r.0, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, PCWSTR::null(), Some(&mut code as *mut _ as *mut _), &mut len, std::ptr::null_mut()).map_err(|_| ())?;
         let mut out = Vec::new();
@@ -220,6 +284,44 @@ fn request(verb:PCWSTR,host:&str,path:&str,headers:&str,body:impl std::io::Read,
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sessions_https_et_erreurs_de_taille() {
+        assert_eq!(session_url("https://sn.up.1drv.com/u?a=1", &["1drv.com"]).unwrap(), ("sn.up.1drv.com".into(), "/u?a=1".into()));
+        for url in ["http://1drv.com/u", "https://1drv.com.evil.test/u", "https://user@1drv.com/u", "https://1drv.com/u\r\nX: y"] {
+            assert!(session_url(url, &["1drv.com"]).is_none());
+        }
+        assert!(upload_error("Dropbox", 413, "").contains("trop volumineux"));
+        assert!(upload_error("Google Drive", 403, r#"{"reason":"storageQuotaExceeded"}"#).contains("Espace insuffisant"));
+        assert!(upload_error("OneDrive", 507, "").contains("Espace insuffisant"));
+        assert!(upload_error("Dropbox", 401, "").contains("code 401"));
+    }
+
+    #[test]
+    fn fragments_conservent_offsets_et_octets() {
+        let p = std::env::temp_dir().join(format!("zonshot-chunks-{}.tmp", b64url(&random(12))));
+        std::fs::write(&p, b"abcdefghij").unwrap();
+        let parts: Vec<_> = chunks(&p, 4).unwrap().map(Result::unwrap).collect();
+        std::fs::remove_file(p).unwrap();
+        assert_eq!(parts, vec![(0, 10, b"abcd".to_vec()), (4, 10, b"efgh".to_vec()), (8, 10, b"ij".to_vec())]);
+    }
+
+    #[test]
+    fn gros_fichier_lu_par_fragments_bornes() {
+        let p = std::env::temp_dir().join(format!("zonshot-large-{}.tmp", b64url(&random(12))));
+        let size = 17 * 1024 * 1024 + 7;
+        std::fs::File::create(&p).unwrap().set_len(size).unwrap();
+        let mut offsets = Vec::new();
+        for part in chunks(&p, 8 * 1024 * 1024).unwrap() {
+            let (offset, total, data) = part.unwrap();
+            assert_eq!(total, size);
+            assert!(data.len() <= 8 * 1024 * 1024);
+            offsets.push((offset, data.len()));
+        }
+        std::fs::remove_file(p).unwrap();
+        assert_eq!(offsets.len(), 3);
+        assert_eq!(offsets[2], (16 * 1024 * 1024, 1024 * 1024 + 7));
+    }
 
     #[test]
     fn concurrent_streams_preserve_bytes_and_bound_the_buffer() {

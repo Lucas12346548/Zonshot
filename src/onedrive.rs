@@ -38,6 +38,7 @@ pub enum Err_ {
     Cancel,
     Store,
     TooBig,
+    Upload(String),
 }
 
 impl Err_ {
@@ -47,7 +48,8 @@ impl Err_ {
             Err_::Auth(s) => format!("Connexion refusée par Microsoft : {s}"),
             Err_::Cancel => "Connexion annulée.".into(),
             Err_::Store => "Impossible d'enregistrer la connexion.".into(),
-            Err_::TooBig => "Fichier trop lourd pour être transféré vers OneDrive (max 250 Mo).".into(),
+            Err_::TooBig => "Fichier trop volumineux pour être transféré vers OneDrive.".into(),
+            Err_::Upload(s) => s.clone(),
         }
     }
 }
@@ -231,19 +233,41 @@ pub struct Sent {
 /// Envoie un fichier dans le dossier Zonshot. Le jeton est renouvelé si besoin.
 /// L'adressage par chemin de Graph crée le dossier Zonshot au besoin.
 pub fn upload(live: &mut Live, path: &Path) -> R<Sent> {
-    // Envoi simple Graph : jusqu'à 250 Mo. Au-delà, on refuse proprement plutôt que de saturer la mémoire.
-    if std::fs::metadata(path).map(|m| m.len()).unwrap_or(0) > 250 * 1024 * 1024 {
-        return Err(Err_::TooBig);
-    }
+    let size = std::fs::metadata(path).map_err(|_| Err_::Net)?.len();
     let token = access(live)?;
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "capture".into());
     let mime = mime_of(path);
+    if size > 8 * 1024 * 1024 {
+        let api = format!("/v1.0/me/drive/root:/{}/{}:/createUploadSession", esc(FOLDER), esc(&name));
+        let head = format!("Authorization: Bearer {token}\r\nContent-Type: application/json\r\n");
+        let body = br#"{"item":{"@microsoft.graph.conflictBehavior":"replace"}}"#;
+        let (code, reply) = http(w!("POST"), API_HOST, &api, &head, body)?;
+        if code != 200 && code != 201 { return Err(Err_::Upload(crate::cloud::upload_error("OneDrive", code, &reply))); }
+        let url = serde_json::from_str::<serde_json::Value>(&reply).ok().and_then(|v| v["uploadUrl"].as_str().map(str::to_owned)).ok_or(Err_::Net)?;
+        let (host, route) = crate::cloud::session_url(&url, &["1drv.com", "onedrive.com", "sharepoint.com", "live.com", "microsoft.com", "microsoftpersonalcontent.com"]).ok_or(Err_::Net)?;
+        let mut final_reply = None;
+        // 10 Mio est un multiple de 320 Kio, requis par Microsoft Graph.
+        for part in crate::cloud::chunks(path, 10 * 1024 * 1024).map_err(|_| Err_::Net)? {
+            let (offset, total, bytes) = part.map_err(|_| Err_::Net)?;
+            crate::transfers::chunk(offset, total);
+            let end = offset + bytes.len() as u64 - 1;
+            let head = format!("Content-Type: application/octet-stream\r\nContent-Range: bytes {offset}-{end}/{total}\r\n");
+            let (code, reply) = crate::cloud::http(w!("PUT"), &host, &route, &head, &bytes).map_err(|_| Err_::Net)?;
+            match code {
+                200 | 201 if end + 1 == total => final_reply = Some(reply),
+                202 if end + 1 < total => (),
+                _ => return Err(Err_::Upload(crate::cloud::upload_error("OneDrive", code, &reply))),
+            }
+        }
+        let reply = final_reply.ok_or(Err_::Net)?;
+        return Ok(Sent { id: json_str(&reply, "id").unwrap_or_default(), link: json_str(&reply, "webUrl").unwrap_or_else(|| "https://onedrive.live.com".into()) });
+    }
     // PUT simple (jusqu'à 250 Mo) : /me/drive/root:/Zonshot/<nom>:/content
     let api = format!("/v1.0/me/drive/root:/{}/{}:/content", esc(FOLDER), esc(&name));
     let head = format!("Authorization: Bearer {token}\r\nContent-Type: {mime}\r\n");
     let (c, reply) = crate::cloud::upload_file(w!("PUT"), API_HOST, &api, &head,path,&[],&[],250*1024*1024).map_err(|_|Err_::Net)?;
     if c != 200 && c != 201 {
-        return Err(Err_::Auth(json_str(&reply, "message").unwrap_or_else(|| format!("code {c}"))));
+        return Err(Err_::Upload(crate::cloud::upload_error("OneDrive", c, &reply)));
     }
     let id = json_str(&reply, "id").unwrap_or_default();
     let link = json_str(&reply, "webUrl").unwrap_or_else(|| "https://onedrive.live.com".into());

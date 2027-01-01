@@ -42,6 +42,7 @@ pub enum Err_ {
     Cancel,
     Store,
     TooBig,
+    Upload(String),
 }
 
 impl Err_ {
@@ -51,7 +52,8 @@ impl Err_ {
             Err_::Auth(s) => format!("Connexion refusée par Google : {s}"),
             Err_::Cancel => "Connexion annulée.".into(),
             Err_::Store => "Impossible d'enregistrer la connexion.".into(),
-            Err_::TooBig => "Fichier trop lourd pour être transféré vers Google Drive (max 500 Mo).".into(),
+            Err_::TooBig => "Fichier trop volumineux pour être transféré vers Google Drive.".into(),
+            Err_::Upload(s) => s.clone(),
         }
     }
 }
@@ -254,9 +256,7 @@ pub struct Sent {
 
 /// Envoie un fichier dans le dossier Zonshot. Le jeton est renouvelé si besoin.
 pub fn upload(live: &mut Live, path: &Path) -> R<Sent> {
-    if std::fs::metadata(path).map(|m| m.len()).unwrap_or(0) > 500 * 1024 * 1024 {
-        return Err(Err_::TooBig);
-    }
+    let size = std::fs::metadata(path).map_err(|_| Err_::Net)?.len();
     let token = access(live)?;
     let folder = if live.saved.folder.is_empty() {
         let f = folder_id(live)?;
@@ -268,14 +268,37 @@ pub fn upload(live: &mut Live, path: &Path) -> R<Sent> {
     };
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "capture".into());
     let mime = mime_of(path);
-    let boundary = format!("zonshot{}", b64url(&random(12)));
     let meta = format!("{{\"name\":{},\"parents\":[\"{folder}\"]}}", json_quote(&name));
+    if size > 8 * 1024 * 1024 {
+        let head = format!("Authorization: Bearer {token}\r\nContent-Type: application/json; charset=UTF-8\r\nX-Upload-Content-Type: {mime}\r\nX-Upload-Content-Length: {size}\r\n");
+        let (code, reply, url) = crate::cloud::http_location(w!("POST"), API_HOST, "/upload/drive/v3/files?uploadType=resumable&fields=id,webViewLink", &head, meta.as_bytes()).map_err(|_| Err_::Net)?;
+        if code != 200 { return Err(Err_::Upload(crate::cloud::upload_error("Google Drive", code, &reply))); }
+        let (host, route) = crate::cloud::session_url(&url, &["googleapis.com"]).ok_or(Err_::Net)?;
+        let mut final_reply = None;
+        for part in crate::cloud::chunks(path, 8 * 1024 * 1024).map_err(|_| Err_::Net)? {
+            let (offset, total, bytes) = part.map_err(|_| Err_::Net)?;
+            crate::transfers::chunk(offset, total);
+            let end = offset + bytes.len() as u64 - 1;
+            let head = format!("Authorization: Bearer {token}\r\nContent-Type: {mime}\r\nContent-Range: bytes {offset}-{end}/{total}\r\n");
+            let (code, reply) = crate::cloud::http(w!("PUT"), &host, &route, &head, &bytes).map_err(|_| Err_::Net)?;
+            match code {
+                200 | 201 if end + 1 == total => final_reply = Some(reply),
+                308 if end + 1 < total => (),
+                _ => return Err(Err_::Upload(crate::cloud::upload_error("Google Drive", code, &reply))),
+            }
+        }
+        let reply = final_reply.ok_or(Err_::Net)?;
+        let id = json_str(&reply, "id").ok_or(Err_::Net)?;
+        let link = json_str(&reply, "webViewLink").unwrap_or_else(|| format!("https://drive.google.com/file/d/{id}/view"));
+        return Ok(Sent { id, link });
+    }
+    let boundary = format!("zonshot{}", b64url(&random(12)));
     let prefix=format!("--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{meta}\r\n--{boundary}\r\nContent-Type: {mime}\r\n\r\n");
     let suffix=format!("\r\n--{boundary}--\r\n");
     let head = format!("Authorization: Bearer {token}\r\nContent-Type: multipart/related; boundary={boundary}\r\n");
     let (c, reply) = crate::cloud::upload_file(w!("POST"), API_HOST, "/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink", &head,path,prefix.as_bytes(),suffix.as_bytes(),500*1024*1024).map_err(|_|Err_::Net)?;
     if c != 200 {
-        return Err(Err_::Auth(json_str(&reply, "message").unwrap_or_else(|| format!("code {c}"))));
+        return Err(Err_::Upload(crate::cloud::upload_error("Google Drive", c, &reply)));
     }
     let id = json_str(&reply, "id").ok_or(Err_::Auth("envoi".into()))?;
     let link = json_str(&reply, "webViewLink").unwrap_or_else(|| format!("https://drive.google.com/file/d/{id}/view"));

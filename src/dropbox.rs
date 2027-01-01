@@ -40,6 +40,7 @@ pub enum Err_ {
     Cancel,
     Store,
     TooBig,
+    Upload(String),
 }
 
 impl Err_ {
@@ -49,7 +50,8 @@ impl Err_ {
             Err_::Auth(s) => format!("Connexion refusée par Dropbox : {s}"),
             Err_::Cancel => "Connexion annulée.".into(),
             Err_::Store => "Impossible d'enregistrer la connexion.".into(),
-            Err_::TooBig => "Fichier trop lourd pour être transféré vers Dropbox (max 150 Mo).".into(),
+            Err_::TooBig => "Fichier trop volumineux pour être transféré vers Dropbox.".into(),
+            Err_::Upload(s) => s.clone(),
         }
     }
 }
@@ -235,7 +237,7 @@ pub struct Sent {
 /// Envoie un fichier (envoi simple, jusqu'à 150 Mo). `subfolder` vide = racine Zonshot.
 pub fn upload(live: &mut Live, path: &Path, subfolder: &str) -> R<Sent> {
     let meta = std::fs::metadata(path).map_err(|_| Err_::Net)?;
-    if meta.len() > MAX_SIMPLE {
+    if meta.len() > 350 * 1024 * 1024 * 1024 {
         return Err(Err_::TooBig);
     }
     let token = access(live)?;
@@ -246,10 +248,34 @@ pub fn upload(live: &mut Live, path: &Path, subfolder: &str) -> R<Sent> {
         format!("/{FOLDER}/{subfolder}/{name}")
     };
     let arg = format!("{{\"path\":{},\"mode\":\"add\",\"autorename\":true,\"mute\":true}}", json_ascii(&dropbox_path));
+    if meta.len() > 8 * 1024 * 1024 {
+        let head = format!("Authorization: Bearer {token}\r\nDropbox-API-Arg: {{\"close\":false}}\r\nContent-Type: application/octet-stream\r\n");
+        let (code, reply) = http(w!("POST"), CONTENT_HOST, "/2/files/upload_session/start", &head, &[])?;
+        if code != 200 { return Err(Err_::Upload(crate::cloud::upload_error("Dropbox", code, &reply))); }
+        let session = json_str(&reply, "session_id").ok_or(Err_::Net)?;
+        let mut final_reply = None;
+        for part in crate::cloud::chunks(path, 8 * 1024 * 1024).map_err(|_| Err_::Net)? {
+            let (offset, total, bytes) = part.map_err(|_| Err_::Net)?;
+            let last = offset + bytes.len() as u64 == total;
+            let cursor = format!("{{\"session_id\":{},\"offset\":{offset}}}", json_ascii(&session));
+            let arg = if last { format!("{{\"cursor\":{cursor},\"commit\":{arg}}}") } else { format!("{{\"cursor\":{cursor},\"close\":false}}") };
+            let head = format!("Authorization: Bearer {token}\r\nDropbox-API-Arg: {arg}\r\nContent-Type: application/octet-stream\r\n");
+            crate::transfers::chunk(offset, total);
+            let route = if last { "/2/files/upload_session/finish" } else { "/2/files/upload_session/append_v2" };
+            let (code, reply) = crate::cloud::http(w!("POST"), CONTENT_HOST, route, &head, &bytes).map_err(|_| Err_::Net)?;
+            if code != 200 { return Err(Err_::Upload(crate::cloud::upload_error("Dropbox", code, &reply))); }
+            if last { final_reply = Some(reply); }
+        }
+        let reply = final_reply.ok_or(Err_::Net)?;
+        let id = json_str(&reply, "id").unwrap_or_default();
+        let real = json_str(&reply, "path_lower").unwrap_or(dropbox_path);
+        let link = shared_link(&token, &real).unwrap_or_else(|| "https://www.dropbox.com/home/Zonshot".into());
+        return Ok(Sent { id, link });
+    }
     let head = format!("Authorization: Bearer {token}\r\nDropbox-API-Arg: {arg}\r\nContent-Type: application/octet-stream\r\n");
     let (c, reply) = crate::cloud::upload_file(w!("POST"), CONTENT_HOST, "/2/files/upload", &head,path,&[],&[],MAX_SIMPLE).map_err(|_|Err_::Net)?;
     if c != 200 {
-        return Err(Err_::Auth(json_str(&reply, "error_summary").unwrap_or_else(|| format!("code {c}"))));
+        return Err(Err_::Upload(crate::cloud::upload_error("Dropbox", c, &reply)));
     }
     let id = json_str(&reply, "id").unwrap_or_default();
     // Chemin réel (autorename a pu changer le nom), pour créer le lien.

@@ -14,10 +14,12 @@ use std::{
 pub enum Event {
     Progress(u64, u64, u64, f64),
     End(u64, bool),
+    Failed(u64, String),
 }
 struct Writer {
     id: u64,
     prefix: u64,
+    offset: u64,
     total: u64,
     start: Instant,
     last: Instant,
@@ -29,13 +31,17 @@ pub fn send(id: u64, f: impl FnOnce() -> Result<String, String>) -> Result<Strin
     CURRENT.set(Some(Writer {
         id,
         prefix: 0,
+        offset: 0,
         total: 0,
         start: now,
         last: now,
     }));
     let result = f();
     CURRENT.set(None);
-    worker::post(Msg::Transfer(Event::End(id, result.is_ok())));
+    worker::post(Msg::Transfer(match &result {
+        Ok(_) => Event::End(id, true),
+        Err(e) => Event::Failed(id, e.clone()),
+    }));
     result
 }
 
@@ -43,11 +49,20 @@ pub fn begin(prefix: u64, total: u64) {
     CURRENT.with_borrow_mut(|current| {
         if let Some(w) = current {
             w.prefix = prefix;
+            w.offset = 0;
             w.total = total;
             w.start = Instant::now();
             w.last = w.start;
             worker::post(Msg::Transfer(Event::Progress(w.id, 0, total, 0.0)));
         }
+    });
+}
+
+/// Commence un fragment en conservant la progression du fichier entier.
+pub fn chunk(offset: u64, total: u64) {
+    if offset == 0 { begin(0, total); }
+    CURRENT.with_borrow_mut(|current| {
+        if let Some(w) = current { w.offset = offset; }
     });
 }
 
@@ -57,7 +72,7 @@ pub fn written(bytes: u64) {
         if w.total == 0 {
             return;
         }
-        let sent = bytes.saturating_sub(w.prefix).min(w.total);
+        let sent = w.offset.saturating_add(bytes.saturating_sub(w.prefix)).min(w.total);
         if sent == 0 || (sent < w.total && w.last.elapsed() < Duration::from_millis(120)) {
             return;
         }
@@ -79,6 +94,7 @@ struct Row {
     rate: f64,
     started: bool,
     end: Option<(Instant, bool)>,
+    error: Option<String>,
 }
 #[derive(Default)]
 pub struct Panel {
@@ -108,6 +124,7 @@ impl Panel {
                 rate: 0.0,
                 started: false,
                 end: None,
+                error: None,
             },
         );
         self.seq
@@ -115,7 +132,7 @@ impl Panel {
 
     pub fn update(&mut self, event: Event) {
         let id = match event {
-            Event::Progress(id, ..) | Event::End(id, _) => id,
+            Event::Progress(id, ..) | Event::End(id, _) | Event::Failed(id, _) => id,
         };
         let Some(row) = self.rows.iter_mut().find(|r| r.id == id) else {
             return;
@@ -132,6 +149,10 @@ impl Panel {
                 if ok {
                     row.sent = row.total;
                 }
+            }
+            Event::Failed(_, error) => {
+                row.end = Some((Instant::now(), false));
+                row.error = Some(error);
             }
         }
     }
@@ -208,7 +229,11 @@ impl Panel {
             };
             let state = match row.end {
                 Some((_, true)) => "Terminé".into(),
-                Some((_, false)) => "Erreur".into(),
+                Some((_, false)) => match row.error.as_deref() {
+                    Some(e) if e.contains("trop volumineux") => "Fichier trop volumineux".into(),
+                    Some(e) if e.contains("Espace insuffisant") => "Espace insuffisant".into(),
+                    _ => "Erreur de transfert".into(),
+                },
                 None if !row.started => "En attente".into(),
                 None if row.sent == row.total => "Validation en cours".into(),
                 None => format!(

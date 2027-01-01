@@ -1,5 +1,10 @@
 # Changements
 
+## Version 1.32.2
+
+1. Les gros fichiers sont envoyés par fragments vers Google Drive, OneDrive et Dropbox.
+2. Le panneau des transferts indique les fichiers trop volumineux et l’espace cloud insuffisant.
+
 ## Version 1.32.1
 
 1. « Monter la vidéo » ouvre directement le montage multipiste avec le fichier sur la première piste. Le monteur classique reste accessible dans le menu contextuel.
