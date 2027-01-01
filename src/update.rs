@@ -174,6 +174,10 @@ impl Drop for Handle {
 
 /// HTTPS, certificats vérifiés par Windows, redirections suivies.
 pub(crate) fn fetch_file(host: &str, path: &str, output: &std::path::Path, limit: u64, hash: Option<&str>) -> Option<()> {
+    fetch_file_cancel(host, path, output, limit, hash, None)
+}
+
+pub(crate) fn fetch_file_cancel(host: &str, path: &str, output: &std::path::Path, limit: u64, hash: Option<&str>, cancel: Option<&std::sync::atomic::AtomicBool>) -> Option<()> {
     use std::{fs,io::Write,path::Path};
     use crate::sys;
     let checked = |h: *mut core::ffi::c_void| (!h.is_null()).then(|| Handle(h));
@@ -219,6 +223,11 @@ pub(crate) fn fetch_file(host: &str, path: &str, output: &std::path::Path, limit
         let mut buf = vec![0; 256 * 1024];
         let mut total = 0;
         loop {
+            if cancel.is_some_and(|c| c.load(std::sync::atomic::Ordering::Relaxed)) {
+                drop(file);
+                let _ = fs::remove_file(&tmp);
+                return None;
+            }
             let mut n = 0;
             WinHttpReadData(req.0, buf.as_mut_ptr().cast(), buf.len() as u32, &mut n).ok()?;
             if n == 0 {

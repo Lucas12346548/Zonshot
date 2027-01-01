@@ -17,6 +17,7 @@ mod ocr;
 mod keyviz;
 mod convert;
 mod monteur;
+mod multitrack;
 mod ffmpeg;
 mod fileinfo;
 mod shellmenu;

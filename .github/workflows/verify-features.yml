@@ -1,0 +1,40 @@
+name: Vérification des nouveautés
+
+on:
+  pull_request:
+    paths:
+      - 'src/**'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'installateur/**'
+      - '.github/workflows/verify-features.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  tests-windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Préparer Rust
+        shell: pwsh
+        run: |
+          rustup toolchain install 1.97.0 --profile minimal --target x86_64-pc-windows-msvc --no-self-update
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          rustup default 1.97.0
+      - name: Localiser FFmpeg pour les tests de montage
+        shell: pwsh
+        run: |
+          if (-not (Get-Command ffmpeg -ErrorAction SilentlyContinue)) {
+            choco install ffmpeg --yes --no-progress
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $env:Path += ';C:\\ProgramData\\chocolatey\\bin'
+          }
+          $ff = (Get-Command ffmpeg -ErrorAction Stop).Source
+          "ZONSHOT_TEST_FFMPEG=$ff" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+      - name: Tests Windows et export multipiste réel
+        shell: pwsh
+        run: cargo test --locked -p zonshot --target x86_64-pc-windows-msvc -- --test-threads=1 --nocapture

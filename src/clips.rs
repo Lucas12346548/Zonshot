@@ -108,7 +108,7 @@ pub fn span(s: u32) -> String {
 }
 
 /// Durée écrite dans un fichier MP4, sans lire les images.
-pub(crate) fn duration(p: &Path) -> Option<u32> {
+fn mp4_duration(p: &Path) -> Option<u32> {
     let mut f = std::fs::File::open(p).ok()?;
     let len = f.metadata().ok()?.len();
     let (mut at, mut end) = (0u64, len);
@@ -148,6 +148,34 @@ pub(crate) fn duration(p: &Path) -> Option<u32> {
         }
     }
     None
+}
+
+/// Durée des autres conteneurs via les propriétés Windows, avec ffmpeg en dernier recours.
+pub(crate) fn duration(p: &Path) -> Option<u32> {
+    if let Some(n) = mp4_duration(p) { return Some(n); }
+    use windows::{core::{GUID,HSTRING}, Win32::{Foundation::PROPERTYKEY,
+        System::Com::StructuredStorage::{PropVariantToUInt64,PropVariantClear},
+        UI::Shell::PropertiesSystem::{SHGetPropertyStoreFromParsingName,IPropertyStore,GPS_DEFAULT}}};
+    let shell = unsafe {
+        let store: windows::core::Result<IPropertyStore> =
+            SHGetPropertyStoreFromParsingName(&HSTRING::from(p.as_os_str()),None,GPS_DEFAULT);
+        store.ok().and_then(|store| {
+            let key=PROPERTYKEY { fmtid: GUID::from_u128(0x64440490_4c8b_11d1_8b70_080036b11a03), pid:3 };
+            let mut value=store.GetValue(&key).ok()?;
+            let n=PropVariantToUInt64(&value).ok();
+            let _=PropVariantClear(&mut value);
+            n.filter(|n|*n>0).map(|n|((n+5_000_000)/10_000_000).max(1) as u32)
+        })
+    };
+    if shell.is_some() {return shell}
+    if !crate::ffmpeg::ready() {return None}
+    use std::os::windows::process::CommandExt;
+    let o=std::process::Command::new(crate::ffmpeg::path()).args(["-hide_banner","-i"]).arg(p)
+        .creation_flags(0x0800_0000).output().ok()?;
+    let info=String::from_utf8_lossy(&o.stderr);
+    let time=info.split("Duration: ").nth(1)?.split(',').next()?;
+    let parts:Vec<f64>=time.trim().split(':').filter_map(|s|s.parse().ok()).collect();
+    if let [h,m,s]=parts.as_slice() {Some((h*3600.0+m*60.0+s).round().max(1.0) as u32)} else {None}
 }
 
 /// Les extensions vidéo que le lecteur sait lire (libmpv les décode toutes).
@@ -351,6 +379,24 @@ impl App {
         let x = a.x + PAD;
         let w = (a.w - 2.0 * PAD).min(1240.0);
         p.text("Vidéos", r(x, 50.0, 300.0, 40.0), 28.0, 700, Al::L, fg());
+        if ui.button(p,id("v-multi"),r(x+w-300.0,52.0,170.0,38.0),Some(Ic::Clapper),"Montage multipiste",Btn::Main) {
+            use crate::multitrack::{Kind,Media,Panel};
+            let mut media=Vec::new();
+            if let Some(info)=&self.video.info {
+                for c in info.list.iter().chain(info.gallery.iter()) {
+                    if !media.iter().any(|m: &Media|m.path==c.shot.path) {
+                        media.push(Media {path:c.shot.path.clone(),kind:Kind::Video,duration:(c.secs as f64).max(0.04),date:c.shot.created});
+                    }
+                }
+            }
+            for s in &self.shots {
+                if !media.iter().any(|m|m.path==s.path) {
+                    media.push(Media {path:s.path.clone(),kind:Kind::Image,duration:5.0,date:s.created});
+                }
+            }
+            self.multi=Some(Panel::new(media));
+            return;
+        }
         if self.video_ready() && ui.button(p, id("v-set"), r(x + w - 120.0, 52.0, 120.0, 38.0), Some(Ic::Sliders), "Réglages", Btn::Plain) {
             self.open_video_settings();
         }

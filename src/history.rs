@@ -31,6 +31,7 @@ static QUEUE: OnceLock<mpsc::SyncSender<Job>> = OnceLock::new();
 
 enum Job {
     Read(u32, bool, u32),
+    Captured(Raw, bool, u32),
     Expire(u32),
 }
 
@@ -67,6 +68,7 @@ pub fn start(h: HWND) {
                     let Some(raw) = snapshot(seq) else { continue };
                     (Some((raw, filter)), days)
                 }
+                Job::Captured(raw, filter, days) => (Some((raw, filter)), days),
                 Job::Expire(days) => (None, days),
             };
             if writer.send(item).is_err() {
@@ -123,11 +125,17 @@ pub fn capture(cfg: &Config) {
         return;
     }
     if let Some(q) = QUEUE.get() {
-        let _ = q.try_send(Job::Read(
-            unsafe { GetClipboardSequenceNumber() },
-            cfg.private_filter,
-            cfg.retention,
-        ));
+        let seq = unsafe { GetClipboardSequenceNumber() };
+        // Lire avant que l'application source ne remplace le contenu. Aucun encodage sur ce fil.
+        let job = if unsafe { OpenClipboard(None).is_ok() } {
+            match snapshot_opened(seq) {
+                Some(raw) => Job::Captured(raw, cfg.private_filter, cfg.retention),
+                None => return,
+            }
+        } else {
+            Job::Read(seq, cfg.private_filter, cfg.retention)
+        };
+        let _ = q.try_send(job);
     }
 }
 
@@ -147,29 +155,26 @@ unsafe fn bytes(fmt: u32, limit: usize) -> Option<Vec<u8>> {
 }
 
 fn sensitive(s: &str) -> bool {
-    let lower = s.to_lowercase();
-    [
-        "password",
-        "mot de passe",
-        "secret",
-        "api_key",
-        "api key",
-        "bearer ",
-        "private key",
-        "token=",
-        "ghp_",
-        "sk-",
-        "otp:",
-    ]
-    .iter()
-    .any(|label| lower.contains(label))
-        || (4..=8).contains(&s.trim().len()) && s.trim().bytes().all(|c| c.is_ascii_digit())
-        || s.split_whitespace().any(|word| {
-            word.len() >= 12
-                && word.bytes().any(|c| c.is_ascii_digit())
-                && word.bytes().any(|c| c.is_ascii_alphabetic())
-                && word.bytes().any(|c| c.is_ascii_punctuation())
-        })
+    let t = s.trim();
+    let lower = t.to_lowercase();
+    let credential_label = ["password", "mot de passe", "api_key", "api key", "token", "otp"]
+        .iter().any(|label| {
+            lower.strip_prefix(label).is_some_and(|rest| {
+                let rest = rest.trim_start();
+                rest.starts_with(':') || rest.starts_with('=')
+            })
+        });
+    let credential_prefix = ["ghp_", "github_pat_", "sk-", "bearer ", "-----begin private key-----"]
+        .iter().any(|prefix| lower.starts_with(prefix));
+    // Un mot de passe isolé peut ne porter aucun préfixe. Les phrases et URL
+    // restent enregistrables, même lorsqu'elles parlent de secrets.
+    let isolated_secret = t.len() >= 12 && !t.chars().any(char::is_whitespace)
+        && !t.contains(['/', '\\', ':', '='])
+        && t.bytes().any(|c| c.is_ascii_digit())
+        && t.bytes().any(|c| c.is_ascii_alphabetic())
+        && t.bytes().any(|c| c.is_ascii_punctuation());
+    credential_label || credential_prefix || isolated_secret
+        || (4..=8).contains(&t.len()) && t.bytes().all(|c| c.is_ascii_digit())
 }
 
 enum Raw {
@@ -192,6 +197,13 @@ fn snapshot(seq: u32) -> Option<Raw> {
             }
             std::thread::sleep(std::time::Duration::from_millis(15));
         }
+    }
+    snapshot_opened(seq)
+}
+
+// Le presse-papiers est déjà ouvert. Le garde le ferme même en cas d'erreur.
+fn snapshot_opened(seq: u32) -> Option<Raw> {
+    unsafe {
         let _guard = crate::clipboard::Clip;
         if GetClipboardSequenceNumber() != seq
             || IsClipboardFormatAvailable(RegisterClipboardFormatW(w!("ZonshotHistoryCopy")))
@@ -222,21 +234,21 @@ fn snapshot(seq: u32) -> Option<Raw> {
             }
         }
         if IsClipboardFormatAvailable(15).is_ok() {
-            let files = crate::drop::dropped(windows::Win32::UI::Shell::HDROP(
-                GetClipboardData(15).ok()?.0,
-            ));
-            let path = files.first()?;
-            if files.len() != 1 || !path.is_absolute() || path.to_string_lossy().starts_with("\\\\")
-            {
-                return None;
-            }
-            if !matches!(
-                path.extension()?.to_str()?.to_ascii_lowercase().as_str(),
-                "png" | "jpg" | "jpeg" | "bmp" | "webp"
-            ) {
-                return None;
-            }
-            return Some(Raw::File(path.clone()));
+            let file = (|| {
+                let files = crate::drop::dropped(windows::Win32::UI::Shell::HDROP(
+                    GetClipboardData(15).ok()?.0,
+                ));
+                let path = files.first()?;
+                if files.len() != 1 || !path.is_absolute() || path.to_string_lossy().starts_with("\\\\") {
+                    return None;
+                }
+                if !matches!(path.extension()?.to_str()?.to_ascii_lowercase().as_str(),
+                    "png" | "jpg" | "jpeg" | "bmp" | "webp") {
+                    return None;
+                }
+                Some(Raw::File(path.clone()))
+            })();
+            if file.is_some() { return file; }
         }
         let png = RegisterClipboardFormatW(w!("PNG"));
         let image = bytes(png, MAX).or_else(|| {
@@ -391,7 +403,10 @@ fn save(data: &[u8], days: u32) -> bool {
         let _ = fs::remove_file(tmp);
         return false;
     }
-    prune(days, LIMIT);
+    // Le cas courant ne nécessite pas une deuxième lecture de tout le dossier.
+    if list.len() >= LIMIT || days > 0 {
+        prune(days, LIMIT);
+    }
     true
 }
 
@@ -805,6 +820,10 @@ mod tests {
         assert!(sensitive("password: test"));
         assert!(sensitive("123456"));
         assert!(!sensitive("Bonjour à tous"));
+        assert!(!sensitive("Comment gérer un token et un mot de passe dans le code ?"));
+        assert!(!sensitive("https://example.com/abc123456789?test=1"));
+        assert!(sensitive("ghp_abcdefghijklmnopqrstuvwxyz"));
+        assert!(sensitive("mYp4ssw0rd!xyz"));
         let mut cfg = Config::default();
         cfg.monitor = true;
         cfg.retention = 7;
@@ -814,4 +833,53 @@ mod tests {
         assert_eq!(restored.retention, 7);
         assert_eq!(restored.history_key, cfg.history_key);
     }
+    #[test]
+    fn clipboard_burst_isolated() {
+        const CHILD: &str = "ZONSHOT_CLIP_TEST_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let status=std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact","history::tests::clipboard_burst_isolated","--nocapture"])
+                .env(CHILD,"1").status().unwrap();
+            assert!(status.success()); return
+        }
+        #[link(name="user32")]
+        unsafe extern "system" {
+            fn CreateWindowStationW(name:*const u16,flags:u32,access:u32,attrs:*const u8)->isize;
+            fn SetProcessWindowStation(station:isize)->i32;
+            fn CreateDesktopW(name:*const u16,device:*const u16,mode:*const u16,flags:u32,access:u32,attrs:*const u8)->isize;
+            fn SetThreadDesktop(desk:isize)->i32;
+        }
+        unsafe {
+            let _=CoInitializeEx(None, COINIT_MULTITHREADED);
+            let station=CreateWindowStationW(std::ptr::null(),0,0x37f,std::ptr::null());
+            assert_ne!(station,0); assert_ne!(SetProcessWindowStation(station),0);
+            let desk=CreateDesktopW(w!("ZonshotClipboardTest").0,std::ptr::null(),std::ptr::null(),0,0x1ff,std::ptr::null());
+            assert_ne!(desk,0); assert_ne!(SetThreadDesktop(desk),0);
+            let hwnd=CreateWindowExW(WINDOW_EX_STYLE(0),w!("STATIC"),w!("Test"),WINDOW_STYLE(0),0,0,1,1,None,None,None,None).unwrap();
+            let _=CoInitializeEx(None, COINIT_MULTITHREADED);
+            let mut captures=Vec::new();
+            for n in 0..50 {
+                let text=format!("Copie {n} 🌞");
+                assert!(crate::clipboard::set_text(hwnd,&text));
+                let seq=GetClipboardSequenceNumber();
+                assert!(OpenClipboard(None).is_ok());
+                captures.push((text,snapshot_opened(seq).unwrap()));
+            }
+            for (text,raw) in captures {
+                let data=encode(raw,true).unwrap();
+                assert_eq!(&data[1..],text.as_bytes());
+            }
+            let px=imaging::Pixels {w:2,h:2,px:vec![10,20,30,255].repeat(4)};
+            let png=imaging::encode_png(&px).unwrap();
+            for _ in 0..10 {
+                assert!(crate::clipboard::set_image(hwnd,&px,&png));
+                let raw=snapshot(GetClipboardSequenceNumber()).unwrap();
+                let data=encode(raw,true).unwrap();
+                assert_eq!(data[0],1);
+                assert!(imaging::decode_mem(&data[1..],None).is_ok());
+            }
+            let _=DestroyWindow(hwnd);
+        }
+    }
+
 }

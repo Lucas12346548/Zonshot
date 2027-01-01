@@ -1,5 +1,12 @@
 # Changements
 
+## Version 1.32.0
+
+1. Dans Vidéos, ouvre Montage multipiste pour assembler les médias de la bibliothèque, ajouter du texte et du son, régler les fondus et exporter en MP4. Les projets sont enregistrés localement.
+2. Le presse-papiers capture les données avant leur remplacement et évite de filtrer les textes ordinaires contenant des mots comme « token ».
+3. Background Remover propose Annuler et utilise moins de mémoire pour fusionner les tuiles. Le moteur limite ses fils de calcul.
+4. Les cartes de l’onglet Vidéos affichent la durée des conteneurs pris en charge par Windows ou ffmpeg.
+
 ## Version 1.31.0
 1. Le téléchargement local conserve le nom et l’extension du fichier sur mobile. Le menu de la galerie affiche « Partager en local ».
 2. Le détourage affiche l’image pendant le traitement et reconnaît le moteur déjà installé. Comparez le résultat avec un curseur, choisissez le fond, copiez l’image ou exportez-la en PNG transparent ou en JPG.
