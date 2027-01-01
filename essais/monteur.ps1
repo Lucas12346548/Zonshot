@@ -108,6 +108,7 @@ Clic ([int]($cx + $cw - 14 - 160 + 16)) ($cy + 30)
 Attendre 'lecteur' 120 { $null -ne (Lecteur) }
 Start-Sleep 4; Photo 'm4-ouvert'
 Mesurer 'montage'
+if ($Mesures) { Get-Process zonshot -ErrorAction SilentlyContinue | Stop-Process -Force; exit 0 }
 $bas = 720 - 8 - 236; $l0 = 28; $lw = 964
 # La règle déplace la tête, la frise en dessous choisit et tire les morceaux. 10 s sur toute la largeur.
 function X($s) { [int]($l0 + $lw * $s / 10) }
