@@ -78,8 +78,17 @@ pub struct Project {
     pub fps: u32,
     pub height: u32,
     pub aspect: usize,
+    #[serde(default)]
+    pub codec: usize,
+    #[serde(default = "two_tracks")]
+    pub video_tracks: usize,
+    #[serde(default = "two_tracks")]
+    pub audio_tracks: usize,
     pub items: Vec<Item>,
+    #[serde(skip)]
+    preview_length: Option<f64>,
 }
+fn two_tracks() -> usize { 2 }
 impl Default for Project {
     fn default() -> Self {
         Self {
@@ -87,13 +96,36 @@ impl Default for Project {
             fps: 30,
             height: 1080,
             aspect: 0,
+            codec: 0,
+            video_tracks: 2,
+            audio_tracks: 2,
             items: Vec::new(),
+            preview_length: None,
         }
     }
 }
 impl Project {
+    /// Extrait une fenêtre de lecture sans modifier le projet original.
+    fn window(&self, start: f64, end: f64) -> Self {
+        let mut p = self.clone();
+        p.preview_length = Some((end.min(self.duration()) - start).max(0.04));
+        p.items = self.items.iter().filter_map(|item| {
+            let a = item.start.max(start);
+            let b = item.end().min(end);
+            if b - a < 0.04 { return None; }
+            let mut i = item.clone();
+            let skipped = a - item.start;
+            i.offset += skipped * i.speed;
+            i.start = a - start;
+            i.length = b - a;
+            i.fade_in = (item.fade_in - skipped).clamp(0.0, i.length / 2.0);
+            i.fade_out = (item.fade_out - (item.end() - b)).clamp(0.0, i.length / 2.0);
+            Some(i)
+        }).collect();
+        p
+    }
     fn duration(&self) -> f64 {
-        self.items.iter().map(Item::end).fold(0.0, f64::max)
+        self.items.iter().map(Item::end).fold(self.preview_length.unwrap_or(0.0), f64::max)
     }
     fn size(&self, h: u32) -> (u32, u32) {
         let (a, b) = match self.aspect {
@@ -208,7 +240,7 @@ fn args(
     preview: bool,
     codec: &str,
 ) -> Result<Vec<String>, String> {
-    if p.items.is_empty() || p.duration() <= 0.0 {
+    if p.items.is_empty() && p.preview_length.is_none() || p.duration() <= 0.0 {
         return Err("Ajoute un média à la timeline.".into());
     }
     let h = if preview { 360 } else { p.height };
@@ -466,7 +498,7 @@ fn render(
     result
 }
 
-#[derive(Clone)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Media {
     pub path: PathBuf,
     pub kind: Kind,
@@ -516,7 +548,17 @@ fn projects() -> Vec<PathBuf> {
     v.sort_by(|a, b| b.cmp(a));
     v
 }
-fn audio_pick(hwnd: HWND) -> Option<PathBuf> {
+fn media_kind(path: &Path) -> Option<Kind> {
+    let ext = path.extension()?.to_str()?.to_ascii_lowercase();
+    match ext.as_str() {
+        "mp4" | "mkv" | "mov" | "webm" | "avi" | "m4v" | "wmv" | "flv" | "ts" => Some(Kind::Video),
+        "png" | "jpg" | "jpeg" | "webp" | "bmp" | "gif" | "tif" | "tiff" => Some(Kind::Image),
+        "mp3" | "wav" | "m4a" | "aac" | "flac" | "ogg" | "opus" | "wma" => Some(Kind::Audio),
+        _ => None,
+    }
+}
+
+fn media_pick(hwnd: HWND) -> Option<Vec<PathBuf>> {
     use windows::{
         core::*,
         Win32::{
@@ -527,24 +569,29 @@ fn audio_pick(hwnd: HWND) -> Option<PathBuf> {
     unsafe {
         let d: IFileOpenDialog =
             CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER).ok()?;
-        d.SetOptions(d.GetOptions().ok()? | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM)
+        d.SetOptions(d.GetOptions().ok()? | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM | FOS_ALLOWMULTISELECT)
             .ok()?;
-        d.SetTitle(&HSTRING::from("Ajouter une piste audio")).ok()?;
+        d.SetTitle(&HSTRING::from("Importer des médias")).ok()?;
         d.SetFileTypes(&[COMDLG_FILTERSPEC {
-            pszName: w!("Audio"),
-            pszSpec: w!("*.mp3;*.wav;*.m4a;*.aac;*.flac;*.ogg;*.opus"),
-        }])
+            pszName: w!("Vidéos, images et sons"),
+            pszSpec: w!("*.mp4;*.mkv;*.mov;*.webm;*.avi;*.m4v;*.wmv;*.flv;*.ts;*.png;*.jpg;*.jpeg;*.webp;*.bmp;*.gif;*.tif;*.tiff;*.mp3;*.wav;*.m4a;*.aac;*.flac;*.ogg;*.opus;*.wma"),
+        }, COMDLG_FILTERSPEC { pszName: w!("Tous les fichiers"), pszSpec: w!("*.*") }])
         .ok()?;
         d.Show(Some(hwnd)).ok()?;
-        let p = d.GetResult().ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
-        let path = PathBuf::from(HSTRING::from_wide(p.as_wide()).to_os_string());
-        CoTaskMemFree(Some(p.0 as *const _));
-        Some(path)
+        let results = d.GetResults().ok()?;
+        let mut paths = Vec::new();
+        for i in 0..results.GetCount().ok()? {
+            let p = results.GetItemAt(i).ok()?.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+            let path = PathBuf::from(HSTRING::from_wide(p.as_wide()).to_os_string());
+            CoTaskMemFree(Some(p.0 as *const _));
+            paths.push(path);
+        }
+        Some(paths)
     }
 }
-fn media_duration(path: &Path) -> f64 {
+fn media_duration(path: &Path) -> Option<f64> {
     if let Some(n) = crate::clips::duration(path) {
-        return (n as f64).max(0.04);
+        return Some((n as f64).max(0.04));
     }
     if crate::ffmpeg::ready() {
         let o = Command::new(crate::ffmpeg::path())
@@ -565,12 +612,12 @@ fn media_duration(path: &Path) -> f64 {
                     .filter_map(|x| x.parse::<f64>().ok())
                     .collect();
                 if let [h, m, s] = v.as_slice() {
-                    return (h * 3600.0 + m * 60.0 + s).max(0.04);
+                    return Some((h * 3600.0 + m * 60.0 + s).max(0.04));
                 }
             }
         }
     }
-    5.0
+    None
 }
 struct Drag {
     id: u64,
@@ -583,9 +630,13 @@ struct RenderJob {
     rx: mpsc::Receiver<Result<PathBuf, String>>,
     progress: Arc<AtomicU32>,
     revision: u64,
+    start: f64,
+    end: f64,
 }
 pub struct Panel {
     pub media: Vec<Media>,
+    imported: Vec<Media>,
+    imports: Option<mpsc::Receiver<(Vec<Media>, usize)>>,
     project: Project,
     path: PathBuf,
     files: Vec<PathBuf>,
@@ -598,6 +649,7 @@ pub struct Panel {
     project_name: Input,
     project_menu: bool,
     project_scroll: f32,
+    prop_scroll: f32,
     track_scroll: usize,
     filter: usize,
     scroll: f32,
@@ -621,6 +673,8 @@ pub struct Panel {
     player: Option<crate::player::Player>,
     initial_preview: Option<PathBuf>,
     preview_path: Option<PathBuf>,
+    preview_offset: f64,
+    preview_end: Option<f64>,
     fullscreen: bool,
     playing: bool,
     autoplay: bool,
@@ -631,6 +685,49 @@ pub struct Panel {
     bad_thumbs: std::collections::HashSet<PathBuf>,
 }
 impl Panel {
+    #[cfg(feature = "e2e")]
+    fn trace(&self) {
+        let Some(path) = std::env::var_os("ZONSHOT_MULTITRACK_TRACE") else { return };
+        let state = serde_json::json!({
+            "project": self.project, "selected": self.selected,
+            "playhead": self.playhead, "playing": self.playing,
+            "fullscreen": self.fullscreen, "snap": self.snap, "zoom": self.zoom,
+            "media": self.media.len(), "menu": self.project_menu,
+            "preview": self.player.is_some(), "export": self.export.is_some(),
+            "message": self.message, "path": self.path
+        }).to_string();
+        thread_local! { static LAST: std::cell::RefCell<String> = const { std::cell::RefCell::new(String::new()) }; }
+        LAST.with(|last| {
+            if *last.borrow() != state {
+                if std::fs::write(&path, &state).is_ok() { *last.borrow_mut() = state; }
+            }
+        });
+    }
+    fn import_media(&mut self, hwnd: HWND) {
+        if self.imports.is_some() { return; }
+        let Some(paths) = media_pick(hwnd) else { return };
+        let paths: Vec<_> = paths.into_iter().filter(|p| !self.media.iter().any(|m| m.path == *p)).collect();
+        if paths.is_empty() { return; }
+        let (tx, rx) = mpsc::channel();
+        self.imports = Some(rx);
+        std::thread::spawn(move || {
+            use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+            let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED).is_ok() };
+            let mut media = Vec::new();
+            let mut skipped = 0;
+            for path in paths {
+                let Some(kind) = media_kind(&path) else { skipped += 1; continue };
+                let duration = if kind == Kind::Image { Some(5.0) } else { media_duration(&path) };
+                let Some(duration) = duration else { skipped += 1; continue };
+                let date = path.metadata().ok().and_then(|m| m.modified().ok())
+                    .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok()).map_or(0, |d| d.as_secs() as i64);
+                media.push(Media { path, kind, duration, date });
+            }
+            let _ = tx.send((media, skipped));
+            if com { unsafe { CoUninitialize() }; }
+            crate::worker::post(crate::worker::Msg::WaveReady);
+        });
+    }
     /// Ouvre un nouveau montage avec la vidéo déjà placée sur la première piste.
     pub fn for_video(media: Vec<Media>, path: &Path) -> Self {
         let mut panel = Self::new(media);
@@ -643,9 +740,14 @@ impl Panel {
     }
 
     fn new_project(&mut self) {
+        self.project_menu = false;
+        self.prop_scroll = 0.0;
         self.player = None;
         self.initial_preview = None;
         self.preview_enabled = false;
+        self.preview_offset = 0.0;
+        self.preview_end = None;
+        self.codec = 0;
         self.library_preview = false;
         self.project = Project::default();
         self.project_name = Input::of(&self.project.name);
@@ -662,7 +764,52 @@ impl Panel {
         self.commit();
     }
 
-    pub fn new(media: Vec<Media>) -> Self {
+    fn open_project(&mut self, path: PathBuf) {
+        match load(&path) {
+            Ok(project) => {
+                self.player = None;
+                self.initial_preview = None;
+                self.preview_enabled = false;
+                self.preview_offset = 0.0;
+                self.preview_end = None;
+                self.library_preview = false;
+                self.changed = None;
+                self.playing = false;
+                self.autoplay = false;
+                self.next = project.items.iter().map(|i| i.id).max().unwrap_or(0) + 1;
+                self.video_tracks = project.items.iter().filter(|i| i.track < 32).map(|i| i.track + 1).max().unwrap_or(2).max(project.video_tracks).clamp(2, 32);
+                self.audio_tracks = project.items.iter().filter(|i| i.track >= 32).map(|i| i.track - 31).max().unwrap_or(2).max(project.audio_tracks).clamp(2, 32);
+                self.codec = project.codec.min(2);
+                self.project_name = Input::of(&project.name);
+                self.project = project;
+                self.path = path;
+                self.selected = None;
+                self.undo.clear();
+                self.redo.clear();
+                self.playhead = 0.0;
+                self.time_scroll = 0.0;
+                self.track_scroll = 0;
+                self.prop_scroll = 0.0;
+                self.revision += 1;
+                if self.project.items.len() == 1 {
+                    let item = &self.project.items[0];
+                    if item.kind == Kind::Video && item.start == 0.0 && item.offset == 0.0 && item.speed == 1.0 && item.fade_in == 0.0 && item.fade_out == 0.0 && self.project.aspect == 0 {
+                        self.initial_preview = Some(item.path.clone());
+                    }
+                }
+                self.message.clear();
+            }
+            Err(e) => self.message = format!("Projet illisible : {e}"),
+        }
+        self.project_menu = false;
+    }
+
+    pub fn new(mut media: Vec<Media>) -> Self {
+        let imported: Vec<Media> = std::fs::read(root().join("bibliotheque/media.json"))
+            .ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default();
+        for m in &imported {
+            if m.path.is_file() && !media.iter().any(|v| v.path == m.path) { media.push(m.clone()); }
+        }
         let files = projects();
         let path = files
             .first()
@@ -677,7 +824,7 @@ impl Panel {
             .map(|i| i.track + 1)
             .max()
             .unwrap_or(2)
-            .max(2);
+            .max(project.video_tracks).clamp(2, 32);
         let audio_tracks = project
             .items
             .iter()
@@ -685,11 +832,14 @@ impl Panel {
             .map(|i| i.track - 31)
             .max()
             .unwrap_or(2)
-            .max(2);
+            .max(project.audio_tracks).clamp(2, 32);
+        let codec = project.codec.min(2);
         let project_name = Input::of(&project.name);
         let (thumb_tx, thumb_rx) = mpsc::channel();
         Self {
             media,
+            imported,
+            imports: None,
             project,
             path,
             files,
@@ -702,6 +852,7 @@ impl Panel {
             project_name,
             project_menu: false,
             project_scroll: 0.0,
+            prop_scroll: 0.0,
             track_scroll: 0,
             filter: 0,
             scroll: 0.0,
@@ -713,7 +864,7 @@ impl Panel {
             media_drag: None,
             video_tracks,
             audio_tracks,
-            codec: 0,
+            codec,
             property_before: None,
             message: String::new(),
             revision: 0,
@@ -725,6 +876,8 @@ impl Panel {
             player: None,
             initial_preview: None,
             preview_path: None,
+            preview_offset: 0.0,
+            preview_end: None,
             fullscreen: false,
             playing: false,
             autoplay: false,
@@ -744,6 +897,9 @@ impl Panel {
         self.commit();
     }
     fn commit(&mut self) {
+        self.codec = self.project.codec.min(2);
+        self.video_tracks = self.project.video_tracks.clamp(2, 32).max(self.project.items.iter().filter(|i| i.track < 32).map(|i| i.track + 1).max().unwrap_or(2));
+        self.audio_tracks = self.project.audio_tracks.clamp(2, 32).max(self.project.items.iter().filter(|i| i.track >= 32).map(|i| i.track - 31).max().unwrap_or(2));
         self.revision += 1;
         self.changed = (self.preview_enabled && !self.project.items.is_empty()).then(Instant::now);
         self.autoplay = false;
@@ -757,6 +913,8 @@ impl Panel {
         self.files = projects();
     }
     fn add(&mut self, path: PathBuf, kind: Kind, duration: f64, track: usize, start: f64) {
+        let first = self.project.items.is_empty();
+        let initial = (first && kind == Kind::Video && start == 0.0 && self.project.aspect == 0).then(|| path.clone());
         let before = self.project.clone();
         let track = if kind == Kind::Audio {
             track.max(32)
@@ -771,7 +929,16 @@ impl Panel {
         self.selected = Some(i.id);
         self.text = Input::of(&i.text);
         self.project.items.push(i);
+        if first {
+            self.preview_offset = 0.0;
+            self.preview_end = None;
+            self.preview_enabled = true;
+            self.initial_preview = initial;
+        }
         self.checkpoint(before);
+        if self.initial_preview.is_some() {
+            self.changed = None;
+        }
     }
     fn append(&mut self, n: usize) {
         if let Some(m) = self.media.get(n).cloned() {
@@ -793,10 +960,14 @@ impl Panel {
             _ => None,
         });
         if let Some(r) = result {
-            let rev = self.preview.take().unwrap().revision;
+            let job = self.preview.take().unwrap();
+            let rev = job.revision;
+            if self.message == "Préparation de l’aperçu…" { self.message.clear(); }
             match r {
-                Ok(path) if rev == self.revision => {
+                Ok(path) if rev == self.revision && self.playhead >= job.start && self.playhead <= job.end => {
                     self.player = None;
+                    self.preview_offset = job.start;
+                    self.preview_end = Some(job.end);
                     if let Some(old) = self.preview_path.replace(path.clone()) {
                         let _ = std::fs::remove_file(old);
                     }
@@ -804,7 +975,7 @@ impl Panel {
                     self.player = crate::player::Player::open(hwnd, &path, rect);
                     if let Some(p) = &self.player {
                         p.pause(!self.autoplay);
-                        p.seek(self.playhead);
+                        p.seek((self.playhead - job.start).max(0.0));
                         self.playing = self.autoplay;
                         self.autoplay = false;
                     } else {
@@ -813,8 +984,10 @@ impl Panel {
                 }
                 Ok(path) => {
                     let _ = std::fs::remove_file(path);
+                    if self.preview_enabled && self.changed.is_none() { self.changed = Some(Instant::now()); }
                 }
-                Err(e) => self.message = e,
+                Err(e) if rev == self.revision => { self.message = e; self.autoplay = false; }
+                Err(_) => (),
             }
         }
         if let Some(r) = self.export.as_ref().and_then(|j| match j.rx.try_recv() {
@@ -838,7 +1011,9 @@ impl Panel {
                 let path = root().join(format!("preview-{}.mp4", now_id()));
                 let (tx, rx) = mpsc::channel();
                 let progress = Arc::new(AtomicU32::new(0));
-                let p = self.project.clone();
+                let start = (self.playhead - 2.0).max(0.0);
+                let end = (start + 12.0).min(self.project.duration());
+                let p = self.project.window(start, end);
                 let q = progress.clone();
                 std::thread::spawn(move || {
                     let result = if !crate::ffmpeg::ready() {
@@ -855,6 +1030,8 @@ impl Panel {
                     rx,
                     progress,
                     revision: self.revision,
+                    start,
+                    end,
                 });
             }
         }
@@ -866,6 +1043,8 @@ impl Panel {
             self.preview_enabled = false;
             self.changed = None;
             self.library_preview = true;
+            self.preview_offset = 0.0;
+            self.preview_end = None;
             self.playing = false;
             self.player = crate::player::Player::open(hwnd, &m.path, rect);
             if let Some(p) = &self.player {
@@ -873,6 +1052,20 @@ impl Panel {
             } else {
                 self.message = "Lecteur mpv indisponible pour cet aperçu.".into();
             }
+        }
+    }
+
+    fn seek_to(&mut self, time: f64) {
+        self.playhead = time.clamp(0.0, self.project.duration());
+        if self.library_preview || self.preview_end.is_some_and(|end| self.playhead < self.preview_offset || self.playhead >= end) {
+            self.player = None;
+            self.library_preview = false;
+            self.preview_enabled = true;
+            self.autoplay = self.playing;
+            self.playing = false;
+            self.changed = Some(Instant::now() - std::time::Duration::from_secs(1));
+        } else if let Some(p) = &self.player {
+            p.seek((self.playhead - self.preview_offset).max(0.0));
         }
     }
     fn start_export(&mut self, hwnd: HWND, codec: &str) {
@@ -915,6 +1108,8 @@ impl Panel {
             rx,
             progress,
             revision: self.revision,
+            start: 0.0,
+            end: 0.0,
         });
     }
     fn thumb(&mut self, p: &mut P, path: &Path, b: R) {
@@ -984,8 +1179,26 @@ impl Panel {
             || self.playing
             || self.drag.is_some()
             || self.media_drag.is_some()
+            || self.imports.is_some()
     }
     pub fn draw(&mut self, ui: &mut Ui, p: &mut P, w: f32, h: f32, hwnd: HWND, dpi: f32) -> bool {
+        if let Some((result, skipped)) = self.imports.as_ref().and_then(|rx| rx.try_recv().ok()) {
+            self.imports = None;
+            for m in result {
+                if !self.media.iter().any(|v| v.path == m.path) {
+                    self.imported.push(m.clone());
+                    self.media.push(m);
+                }
+            }
+            let dir = root().join("bibliotheque");
+            if std::fs::create_dir_all(&dir).is_ok() {
+                if let Ok(data) = serde_json::to_vec(&self.imported) { let _ = std::fs::write(dir.join("media.json"), data); }
+            }
+            self.filter = 0;
+            self.query = Input::default();
+            self.scroll = 0.0;
+            if skipped > 0 { self.message = format!("{skipped} fichier(s) non importé(s) : format ou durée indisponible."); }
+        }
         while let Ok((path, px)) = self.thumb_rx.try_recv() {
             self.thumb_pending = None;
             if let Some(px) = px {
@@ -1001,16 +1214,19 @@ impl Panel {
         }
         let scale = dpi / 96.0;
         let top = 94.0;
-        let side = (w * 0.21).clamp(170.0, 260.0);
-        let props = (w * 0.21).clamp(180.0, 270.0);
-        let midw = (w - side - props - 24.0).max(100.0);
-        let bottom = (h * 0.42).clamp(190.0, 360.0);
+        let side = (w * 0.22).clamp(190.0, 320.0);
+        let props = (w * 0.19).clamp(190.0, 300.0);
+        let midw = (w - side - props - 32.0).max(100.0);
+        let bottom = (h * 0.34).clamp(200.0, 360.0);
+        let timeline_y = h - bottom - 8.0;
+        let workspace_h = (timeline_y - top - 8.0).max(80.0);
         let mid = if self.fullscreen {
             r(8.0, top, w - 16.0, h - top - 8.0)
         } else {
-            r(side + 12.0, top, midw, h - top - bottom - 12.0)
+            r(side + 16.0, top, midw, (workspace_h - 38.0).max(40.0))
         };
-        let frame = fit(mid.grow(-8.0), self.project.aspect);
+        let preview_area = if self.fullscreen { mid.grow(-8.0) } else { r(mid.x + 8.0, mid.y + 36.0, (mid.w - 16.0).max(1.0), (mid.h - 44.0).max(1.0)) };
+        let frame = fit(preview_area, self.project.aspect);
         let rect = RECT {
             left: (frame.x * scale) as i32,
             top: (frame.y * scale) as i32,
@@ -1029,6 +1245,8 @@ impl Panel {
         self.poll(hwnd, rect);
         p.fill(r(0.0, 0.0, w, h), 0.0, well());
         ui.block(r(0.0, 0.0, w, h), id("multi-bg"));
+        p.fill(r(0.0, 40.0, w, 46.0), 0.0, card());
+        p.fill(r(0.0, 86.0, w, 1.0), 0.0, hair());
         p.text(
             "Montage multipiste",
             r(18.0, 46.0, 200.0, 38.0),
@@ -1129,14 +1347,17 @@ impl Panel {
             if let Some(pl) = &self.player {
                 pl.place(rect);
             }
+            #[cfg(feature = "e2e")]
+            self.trace();
             return false;
         }
-        let lib = r(8.0, top, side, h - top - 8.0);
-        let prop = r(w - props - 8.0, top, props, h - top - 8.0);
+        let lib = r(8.0, top, side, workspace_h);
+        let prop = r(w - props - 8.0, top, props, workspace_h);
         for b in [lib, prop, mid] {
             p.fill(b, 12.0, card());
             p.stroke(b, 12.0, 1.0, hair());
         }
+        p.text("Prévisualisation", r(mid.x + 12.0, mid.y + 4.0, mid.w - 24.0, 28.0), 17.0, 700, Al::L, fg());
         p.text(
             "Bibliothèque",
             r(lib.x + 10.0, top + 7.0, side - 20.0, 28.0),
@@ -1166,23 +1387,13 @@ impl Panel {
         }
         if ui.button(
             p,
-            id("multi-audio"),
+            id("multi-import"),
             r(lib.x + 8.0, top + 116.0, side - 16.0, 30.0),
             Some(Ic::Plus),
-            "Importer un son",
-            Btn::Plain,
+            if self.imports.is_some() { "Import en cours…" } else { "Importer des médias" },
+            Btn::Main,
         ) {
-            if let Some(path) = audio_pick(hwnd) {
-                let d = media_duration(&path);
-                self.media.push(Media {
-                    path,
-                    kind: Kind::Audio,
-                    duration: d,
-                    date: 0,
-                });
-                self.filter = 3;
-                self.scroll = 0.0;
-            }
+            self.import_media(hwnd);
         }
         let list = r(
             lib.x + 6.0,
@@ -1219,11 +1430,11 @@ impl Panel {
                 let b = r(list.x, y, list.w, 60.0);
                 let m = self.media[i].clone();
                 p.fill(b, 7.0, well());
-                self.thumb(p, &m.path, r(b.x + 3.0, y + 7.0, 48.0, 44.0));
-                let text_w = (b.w - 88.0).max(1.0);
+                self.thumb(p, &m.path, r(b.x + 5.0, y + 5.0, 58.0, 50.0));
+                let text_w = (b.w - 106.0).max(1.0);
                 p.text(
                     &short_name(&m.name(), text_w),
-                    r(b.x + 56.0, y + 3.0, text_w, 26.0),
+                    r(b.x + 70.0, y + 3.0, text_w, 26.0),
                     14.0,
                     600,
                     Al::L,
@@ -1231,7 +1442,7 @@ impl Panel {
                 );
                 p.text(
                     &format!("{:.1}s · {}", m.duration, crate::sys::pretty_date(m.date)),
-                    r(b.x + 56.0, y + 29.0, text_w, 22.0),
+                    r(b.x + 70.0, y + 29.0, text_w, 22.0),
                     11.5,
                     400,
                     Al::L,
@@ -1263,19 +1474,23 @@ impl Panel {
         ui.set_clip(None);
         p.fill(frame, 7.0, well());
         if self.player.is_none() {
-            p.icon(Ic::Film, frame.mid(), 36.0, soft());
+            let (cx, cy) = frame.mid();
+            p.icon(Ic::Film, (cx, cy - 15.0), 32.0, soft());
+            p.text("Aperçu du montage", r(frame.x + 8.0, cy + 10.0, frame.w - 16.0, 26.0), 14.0, 600, Al::M, soft());
         }
         if let Some(pl) = &self.player {
             pl.place(rect);
             let st = pl.state();
             if self.playing {
                 if !self.library_preview {
-                    self.playhead = st.pos;
+                    self.playhead = st.pos + self.preview_offset;
                 }
-                if st.ended {
-                    self.playing = false;
-                }
+                if st.ended && (self.library_preview || self.preview_end.is_none_or(|end| end >= self.project.duration() - 0.08)) { self.playing = false; }
             }
+        }
+        if !self.library_preview && self.preview_end.is_some_and(|end| self.playhead >= end - 0.08 && end < self.project.duration() - 0.08) && self.playing {
+            let end = self.preview_end.unwrap();
+            self.seek_to(end);
         }
         let controls_y = mid.bottom() + 2.0;
         if ui.button(
@@ -1288,6 +1503,8 @@ impl Panel {
         ) {
             if self.player.is_none() && self.project.items.is_empty() {
                 self.message = "Ajoute un média à la timeline.".into();
+            } else if self.changed.is_some() || self.preview.is_some() {
+                self.autoplay = true;
             } else if self.player.is_none() {
                 if !allow_ffmpeg(hwnd) {
                     return false;
@@ -1365,19 +1582,26 @@ impl Panel {
             Al::L,
             fg(),
         );
-        self.properties(ui, p, prop, hwnd);
+        let prop_view = r(prop.x + 4.0, prop.y + 38.0, prop.w - 8.0, (prop.h - 42.0).max(1.0));
+        if prop_view.has(ui.mouse) {
+            self.prop_scroll = (self.prop_scroll - ui.wheel * 42.0).clamp(0.0, (740.0 - prop.h).max(0.0));
+        }
+        let content = r(prop.x, prop.y - self.prop_scroll, prop.w, 740.0);
+        ui.set_clip(Some(prop_view));
+        p.clip(prop_view, |p| self.properties(ui, p, content, hwnd));
+        ui.set_clip(None);
         let timeline = r(
-            side + 12.0,
-            mid.bottom() + 38.0,
-            midw,
-            bottom - 38.0,
+            8.0,
+            timeline_y,
+            w - 16.0,
+            bottom,
         );
         self.timeline(ui, p, timeline, hwnd);
         if let Some(i) = self.media_drag {
             if ui.active == 0 {
                 if timeline.has(ui.mouse) {
                     let t = (self.time_scroll
-                        + ((ui.mouse.0 - timeline.x - 72.0) / self.zoom as f32) as f64)
+                        + ((ui.mouse.0 - timeline.x - 69.0) / self.zoom as f32) as f64)
                         .max(0.0);
                     if let Some(m) = self.media.get(i).cloned() {
                         let tr = self.track_at(timeline, ui.mouse.1);
@@ -1416,20 +1640,54 @@ impl Panel {
                 soft(),
             );
         }
+        if self.project_menu {
+            self.projects_popup(ui, p, w, h);
+        }
+        #[cfg(feature = "e2e")]
+        self.trace();
         false
+    }
+
+    fn projects_popup(&mut self, ui: &mut Ui, p: &mut P, w: f32, h: f32) {
+        let outside = ui.block(r(0.0, 0.0, w, h), id("multi-project-out"));
+        let b = r(310.0_f32.min((w - 340.0).max(8.0)), 89.0, 330.0_f32.min(w - 16.0), 300.0_f32.min((h - 100.0).max(60.0)));
+        ui.zone(b, id("multi-project-bg"), false);
+        p.shadow(b, 12.0, 16.0, 0.5);
+        p.fill(b, 12.0, card());
+        p.stroke(b, 12.0, 1.0, hair());
+        p.text("Projets enregistrés", r(b.x + 12.0, b.y + 4.0, b.w - 24.0, 32.0), 15.0, 700, Al::L, fg());
+        let list = r(b.x + 6.0, b.y + 38.0, b.w - 12.0, b.h - 44.0);
+        if list.has(ui.mouse) {
+            self.project_scroll = (self.project_scroll - ui.wheel * 40.0).clamp(0.0, (self.files.len() as f32 * 36.0 - list.h).max(0.0));
+        }
+        let mut chosen = None;
+        ui.set_clip(Some(list));
+        p.clip(list, |p| {
+            if self.files.is_empty() { p.text("Aucun projet enregistré.", list, 13.0, 400, Al::L, soft()); }
+            for (n, path) in self.files.iter().enumerate() {
+                let y = list.y + n as f32 * 36.0 - self.project_scroll;
+                if y + 34.0 <= list.y || y >= list.bottom() { continue; }
+                let row = r(list.x, y, list.w, 34.0);
+                let q = ui.zone(row, sub(id("multi-project-row"), n as u64), true);
+                p.fill(row, 7.0, if q.hover || *path == self.path { card_hi() } else { well() });
+                let name = load(path).map(|p| p.name).unwrap_or_else(|_| "Projet illisible".into());
+                p.text(&short_name(&name, row.w - 20.0), r(row.x + 10.0, row.y, row.w - 20.0, row.h), 14.0, 600, Al::L, fg());
+                if q.clicked { chosen = Some(path.clone()); }
+            }
+        });
+        ui.set_clip(None);
+        if let Some(path) = chosen { self.open_project(path); }
+        else if outside.clicked || ui.key(0x1B, 0) { self.project_menu = false; }
     }
 
     fn step(&mut self, forward: bool) {
         self.playing = false;
-        self.playhead = (self.playhead
+        let next = (self.playhead
             + (if forward { 1.0 } else { -1.0 }) / self.project.fps as f64)
             .max(0.0)
             .min(self.project.duration());
-        if let Some(p) = &self.player {
-            p.pause(true);
-            p.seek(self.playhead);
-            p.frame(forward);
-        }
+        if let Some(p) = &self.player { p.pause(true); }
+        self.seek_to(next);
     }
     fn track_at(&self, b: R, y: f32) -> usize {
         let row = ((y - b.y - 89.0) / 30.0).floor().max(0.0) as usize + self.track_scroll;
@@ -1519,7 +1777,9 @@ impl Panel {
             &["H.264", "H.265", "GPU"],
             self.codec,
         ) {
-            self.codec = k;
+            let old = self.project.clone();
+            self.project.codec = k;
+            self.checkpoint(old);
         }
         y += 42.0;
         let Some(idn) = self.selected else {
@@ -1557,8 +1817,8 @@ impl Panel {
         let fields = [
             ("Volume", 0u8, 0, 200),
             ("Vitesse", 1, 25, 400),
-            ("Fondu entrée (0,1 s)", 2, 0, 50),
-            ("Fondu sortie (0,1 s)", 3, 0, 50),
+            ("Fondu entrant", 2, 0, 50),
+            ("Fondu sortant", 3, 0, 50),
         ];
         for (label, k, lo, hi) in fields {
             if y + 42.0 > b.bottom() {
@@ -1572,8 +1832,13 @@ impl Panel {
                 _ => (i.fade_out * 10.0) as u32,
             }
             .clamp(lo, hi);
+            let value = match k {
+                0 => format!("{v} %"),
+                1 => format!("{:.2}×", v as f64 / 100.0),
+                _ => format!("{:.1} s", v as f64 / 10.0),
+            };
             p.text(
-                &format!("{label} · {v}"),
+                &format!("{label} · {value}"),
                 r(x, y, w, 20.0),
                 12.0,
                 500,
@@ -1715,7 +1980,10 @@ impl Panel {
             "Vidéo",
             Btn::Plain,
         ) {
-            self.video_tracks = (self.video_tracks + 1).min(32);
+            let old = self.project.clone();
+            self.project.video_tracks = (self.video_tracks + 1).min(32);
+            self.video_tracks = self.project.video_tracks;
+            self.checkpoint(old);
         }
         if ui.button(
             p,
@@ -1725,7 +1993,10 @@ impl Panel {
             "Son",
             Btn::Plain,
         ) {
-            self.audio_tracks = (self.audio_tracks + 1).min(32);
+            let old = self.project.clone();
+            self.project.audio_tracks = (self.audio_tracks + 1).min(32);
+            self.audio_tracks = self.project.audio_tracks;
+            self.checkpoint(old);
         }
         p.text(
             &format!("{:.2} / {:.2} s", self.playhead, self.project.duration()),
@@ -1748,7 +2019,8 @@ impl Panel {
             }
         }
         let origin = grid.x + 64.0;
-        let xat = |t: f64| origin + ((t - self.time_scroll) * self.zoom as f64) as f32;
+        let (time_scroll, zoom) = (self.time_scroll, self.zoom);
+        let xat = |t: f64| origin + ((t - time_scroll) * zoom as f64) as f32;
         ui.set_clip(Some(grid));
         p.clip(grid, |p| {
             let ruler = ui.zone(
@@ -1756,12 +2028,9 @@ impl Panel {
                 id("multi-ruler"),
                 false,
             );
-            if ruler.down {
-                self.playhead =
-                    (self.time_scroll + (ui.mouse.0 - origin) as f64 / self.zoom as f64).max(0.0);
-                if let Some(pl) = &self.player {
-                    pl.seek(self.playhead);
-                }
+            if ruler.down || ruler.clicked {
+                let time = (self.time_scroll + (ui.mouse.0 - origin) as f64 / self.zoom as f64).max(0.0);
+                self.seek_to(time);
             }
             let tick = if self.zoom >= 60 {
                 1.0
@@ -1774,6 +2043,7 @@ impl Panel {
             for k in first..first + ((grid.w / self.zoom as f32 / tick as f32).ceil() as i64 + 2) {
                 let t = k as f64 * tick;
                 let xx = xat(t);
+                p.line((xx, grid.y + 16.0), (xx, grid.y + 20.0), 1.0, hair());
                 p.text(
                     &format!("{t:.0}s"),
                     r(xx + 2.0, grid.y, 48.0, 18.0),
@@ -1793,7 +2063,8 @@ impl Panel {
                 } else {
                     format!("Son {}", row - self.video_tracks + 1)
                 };
-                p.fill(r(grid.x, yy, grid.w, 28.0), 4.0, well());
+                p.fill(r(grid.x, yy, grid.w, 28.0), 4.0, if row % 2 == 0 { well() } else { card() });
+                p.fill(r(grid.x + 1.0, yy, 61.0, 28.0), 4.0, card_hi());
                 p.text(
                     &label,
                     r(grid.x + 2.0, yy, 60.0, 28.0),
@@ -1847,10 +2118,26 @@ impl Panel {
                         .to_string_lossy()
                         .into_owned()
                 };
+                let mut inset = 5.0;
                 p.clip(boxr, |p| {
+                    if boxr.w > 75.0 {
+                        if let Some(bmp) = self.thumbs.get(&item.path) {
+                            let thumb = r(boxr.x + 3.0, boxr.y + 3.0, 29.0, 21.0);
+                            p.image(bmp, thumb, thumb, 3.0, 1.0);
+                            inset = 36.0;
+                        } else {
+                            let icon = match item.kind {
+                                Kind::Audio => Ic::Sound,
+                                Kind::Text => Ic::Text,
+                                _ => Ic::Film,
+                            };
+                            p.icon(icon, (boxr.x + 13.0, boxr.mid().1), 15.0, fg());
+                            inset = 25.0;
+                        }
+                    }
                     p.text(
                         &label,
-                        r(boxr.x + 5.0, boxr.y, boxr.w - 8.0, boxr.h),
+                        r(boxr.x + inset, boxr.y, (boxr.w - inset - 3.0).max(1.0), boxr.h),
                         11.0,
                         600,
                         Al::L,
@@ -1858,7 +2145,7 @@ impl Panel {
                     )
                 });
                 let q = ui.zone(boxr, sub(id("multi-clip"), item.id), false);
-                if q.down && self.drag.is_none() {
+                if (q.down || q.clicked) && self.drag.is_none() {
                     let edge = if ui.mouse.0 - boxr.x < 7.0 {
                         -1
                     } else if boxr.right() - ui.mouse.0 < 7.0 {
@@ -1972,6 +2259,31 @@ fn fit(b: R, aspect: usize) -> R {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fenetre_lecture_respecte_positions_vitesse_et_silence() {
+        let mut p = Project::default();
+        let mut clip = Item::new(1, PathBuf::new(), Kind::Video, 0, 2.0, 12.0);
+        clip.speed = 2.0;
+        clip.source_length = 24.0;
+        p.items.push(clip);
+        let part = p.window(5.0, 10.0);
+        assert_eq!(part.duration(), 5.0);
+        assert_eq!(part.items[0].start, 0.0);
+        assert_eq!(part.items[0].offset, 6.0);
+        assert_eq!(part.items[0].length, 5.0);
+        assert!(p.window(0.0, 1.0).items.is_empty());
+        assert_eq!(p.window(0.0, 1.0).duration(), 1.0);
+        assert_eq!(p.items[0].offset, 0.0);
+    }
+
+    #[test]
+    fn import_reconnait_videos_images_et_sons() {
+        assert_eq!(media_kind(Path::new("film.MP4")), Some(Kind::Video));
+        assert_eq!(media_kind(Path::new("photo.png")), Some(Kind::Image));
+        assert_eq!(media_kind(Path::new("musique.flac")), Some(Kind::Audio));
+        assert_eq!(media_kind(Path::new("document.txt")), None);
+    }
 
     #[test]
     fn noms_de_bibliotheque_sur_une_ligne() {

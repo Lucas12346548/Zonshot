@@ -1,0 +1,223 @@
+# Essai Windows du montage : clics réels, import natif, aperçu et export.
+$ErrorActionPreference = 'Stop'
+Add-Type -Namespace MultiTest -Name Win -MemberDefinition @'
+[DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
+[DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowW(string c, string t);
+[DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h,int x,int y,int w,int z,bool r);
+[DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
+[DllImport("user32.dll")] public static extern bool SetCursorPos(int x,int y);
+[DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h,ref POINT p);
+[DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h,out RECT r);
+[DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
+[DllImport("user32.dll")] public static extern void mouse_event(uint f,uint x,uint y,int d,UIntPtr e);
+[DllImport("user32.dll")] public static extern void keybd_event(byte k,byte s,uint f,UIntPtr e);
+public struct POINT { public int X,Y; }
+public struct RECT { public int L,T,R,B; }
+'@
+[void][MultiTest.Win]::SetProcessDPIAware()
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+$zero = [UIntPtr]::Zero
+$dir = Join-Path ([IO.Path]::GetTempPath()) ('zonshot-multi-' + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Force $dir | Out-Null
+$root = Join-Path $env:LOCALAPPDATA 'Zonshot\Montages'
+$trace = Join-Path $dir 'etat.json'
+$src = Join-Path $dir 'source.mp4'
+$image = Join-Path $dir 'image.png'
+$sound = Join-Path $dir 'son.wav'
+$process = $null
+function Attendre($nom, $sec, [scriptblock]$condition) {
+    $limite = (Get-Date).AddSeconds($sec)
+    do {
+        try { if (& $condition) { Write-Output "OK $nom"; return } } catch {}
+        Start-Sleep -Milliseconds 300
+    } while ((Get-Date) -lt $limite)
+    if (Test-Path $trace) { Get-Content $trace -Raw | Write-Output }
+    throw "Délai dépassé : $nom"
+}
+function Etat { Get-Content -LiteralPath $trace -Raw | ConvertFrom-Json }
+function Clic([double]$x, [double]$y) {
+    $pt = New-Object MultiTest.Win+POINT
+    $pt.X = [int]($x * $scale); $pt.Y = [int]($y * $scale)
+    [void][MultiTest.Win]::ClientToScreen($ui, [ref]$pt)
+    [void][MultiTest.Win]::SetCursorPos($pt.X, $pt.Y)
+    Start-Sleep -Milliseconds 100
+    [MultiTest.Win]::mouse_event(2,0,0,0,$zero)
+    Start-Sleep -Milliseconds 80
+    [MultiTest.Win]::mouse_event(4,0,0,0,$zero)
+    Start-Sleep -Milliseconds 450
+}
+function Touche([byte]$k) {
+    [MultiTest.Win]::keybd_event($k,0,0,$zero)
+    [MultiTest.Win]::keybd_event($k,0,2,$zero)
+    Start-Sleep -Milliseconds 250
+}
+function Coller($texte) {
+    [System.Windows.Forms.Clipboard]::SetText($texte)
+    [MultiTest.Win]::keybd_event(0x11,0,0,$zero)
+    Touche 0x56
+    [MultiTest.Win]::keybd_event(0x11,0,2,$zero)
+}
+function Remplacer($texte) {
+    [MultiTest.Win]::keybd_event(0x11,0,0,$zero)
+    Touche 0x41
+    [MultiTest.Win]::keybd_event(0x11,0,2,$zero)
+    Coller $texte
+}
+function Glisser([double]$x, [double]$y, [double]$dx) {
+    $pt = New-Object MultiTest.Win+POINT
+    $pt.X = [int]($x * $scale); $pt.Y = [int]($y * $scale)
+    [void][MultiTest.Win]::ClientToScreen($ui,[ref]$pt)
+    [void][MultiTest.Win]::SetCursorPos($pt.X,$pt.Y)
+    Start-Sleep -Milliseconds 150
+    [MultiTest.Win]::mouse_event(2,0,0,0,$zero)
+    Start-Sleep -Milliseconds 150
+    foreach ($n in 1..12) {
+        [void][MultiTest.Win]::SetCursorPos(($pt.X + [int]($dx * $scale * $n / 12)),$pt.Y)
+        Start-Sleep -Milliseconds 35
+    }
+    [MultiTest.Win]::mouse_event(4,0,0,0,$zero)
+    Start-Sleep -Milliseconds 500
+}
+try {
+    python -m pip install -q pillow imageio-ffmpeg
+    if ($LASTEXITCODE) { throw 'Installation des outils de test impossible' }
+    $ff = (python -c "import imageio_ffmpeg; print(imageio_ffmpeg.get_ffmpeg_exe())").Trim()
+    & $ff -v error -y -f lavfi -i 'testsrc2=s=640x360:r=30:d=6' -f lavfi -i 'sine=440:d=6' -c:v libx264 -pix_fmt yuv420p -c:a aac $src
+    if ($LASTEXITCODE) { throw 'Création vidéo impossible' }
+    & $ff -v error -y -f lavfi -i 'color=c=blue:s=320x180' -frames:v 1 -threads 1 $image
+    if ($LASTEXITCODE) { throw 'Création image impossible' }
+    & $ff -v error -y -f lavfi -i 'sine=880:d=5' $sound
+    if ($LASTEXITCODE) { throw 'Création audio impossible' }
+    $local = Join-Path $env:LOCALAPPDATA 'Zonshot'
+    $ffdir = Join-Path $local 'ffmpeg\7.1'
+    New-Item -ItemType Directory -Force $ffdir | Out-Null
+    Copy-Item -LiteralPath $ff -Destination (Join-Path $ffdir 'ffmpeg.exe') -Force
+    Copy-Item -LiteralPath 'moteur/libmpv-2.dll' -Destination (Join-Path $local 'libmpv-2.dll') -Force
+    $env:ZONSHOT_MULTITRACK_ESSAI = $src
+    $env:ZONSHOT_MULTITRACK_TRACE = $trace
+    $process = Start-Process (Resolve-Path 'essai/Zonshot-essai.exe').Path -PassThru
+    Attendre 'fenêtre et montage initial' 60 {
+        $script:ui = [MultiTest.Win]::FindWindowW('ZonshotUi', [NullString]::Value)
+        $ui -ne [IntPtr]::Zero -and (Test-Path $trace) -and (Etat).project.items.Count -eq 1
+    }
+    [void][MultiTest.Win]::MoveWindow($ui,0,0,1100,800,$true)
+    [void][MultiTest.Win]::SetForegroundWindow($ui)
+    Start-Sleep 2
+    $rc = New-Object MultiTest.Win+RECT
+    [void][MultiTest.Win]::GetClientRect($ui,[ref]$rc)
+    $scale = [MultiTest.Win]::GetDpiForWindow($ui) / 96.0
+    $w = $rc.R / $scale; $h = $rc.B / $scale
+    $side = [Math]::Clamp($w * .22,190,320)
+    $props = [Math]::Clamp($w * .19,190,300)
+    $bottom = [Math]::Clamp($h * .34,200,360)
+    $ty = $h - $bottom - 8
+    $px = $w - $props - 8 + 12
+    $pw = $props - 24
+    $origin = 77
+    # Import de deux types de fichiers par le dialogue Windows.
+    Clic (8 + $side/2) 225
+    Attendre 'dialogue import' 20 { [MultiTest.Win]::FindWindowW([NullString]::Value,'Importer des médias') -ne [IntPtr]::Zero }
+    Coller ('"' + $image + '" "' + $sound + '"')
+    Touche 0x0D
+    Attendre 'import image et son' 45 { (Etat).media -ge 3 }
+    Clic (8 + 8 + ($side - 16)*.375) 189
+    Clic (8 + 8 + ($side - 16)*.125) 189
+    Clic (8 + $side/2) 151
+    Remplacer 'source'
+    [MultiTest.Win]::keybd_event(0x11,0,0,$zero)
+    Touche 0x41
+    [MultiTest.Win]::keybd_event(0x11,0,2,$zero)
+    Touche 0x08
+    # Propriétés du projet et retour arrière.
+    Clic ($px + $pw/2) 211
+    Attendre 'format vertical' 10 { (Etat).project.aspect -eq 1 }
+    Clic ($px + $pw*.75) 269
+    Attendre '60 FPS' 10 { (Etat).project.fps -eq 60 }
+    Clic ($px + $pw*.15) 327
+    Attendre '720p' 10 { (Etat).project.height -eq 720 }
+    Clic 434 65
+    Attendre 'annuler' 10 { (Etat).project.height -eq 1080 }
+    Clic 474 65
+    Attendre 'rétablir' 10 { (Etat).project.height -eq 720 }
+    # Lecture, pause, pas image et plein écran.
+    $midX = $side + 16
+    $midW = $w - $side - $props - 32
+    $controls = $ty - 8 - 38 + 2 + 15
+    Clic ($midX + 19) $controls
+    Attendre 'lecture' 40 { (Etat).playing -eq $true }
+    Clic ($midX + 19) $controls
+    Attendre 'pause' 10 { (Etat).playing -eq $false }
+    $before = (Etat).playhead
+    Clic ($midX + 94) $controls
+    Attendre 'image suivante' 10 { (Etat).playhead -gt $before }
+    Clic ($midX + $midW - 18) $controls
+    Attendre 'plein écran' 10 { (Etat).fullscreen -eq $true }
+    Clic 555 65
+    Attendre 'sortie plein écran' 10 { (Etat).fullscreen -eq $false }
+    # Sélection, coupe, duplication, suppression et texte.
+    Clic ($origin + 30) ($ty + 102)
+    Attendre 'sélection' 10 { $null -ne (Etat).selected }
+    Clic ($origin + 60) ($ty + 77)
+    Clic 143 ($ty + 20)
+    Attendre 'coupe' 10 { (Etat).project.items.Count -eq 2 }
+    Clic 241 ($ty + 20)
+    Attendre 'duplication' 10 { (Etat).project.items.Count -eq 3 }
+    Clic 339 ($ty + 20)
+    Attendre 'suppression' 10 { (Etat).project.items.Count -eq 2 }
+    Glisser ($origin + 80) ($ty + 102) 30
+    Attendre 'déplacement' 10 { (Etat).project.items | Where-Object { $_.start -gt 2.5 } }
+    Glisser ($origin + 209) ($ty + 102) (-30)
+    Attendre 'raccourcissement' 10 { (Etat).project.items | Where-Object { $_.start -gt 2.5 -and $_.length -lt 3.8 } }
+    Clic 437 ($ty + 20)
+    Attendre 'texte' 10 { (Etat).project.items | Where-Object kind -eq 'Text' }
+    Clic ($px + $pw/2) 455
+    Remplacer 'Titre de test'
+    Attendre 'édition du texte' 10 { (Etat).project.items | Where-Object text -eq 'Titre de test' }
+    Clic 529 ($ty + 20)
+    Attendre 'aimant' 10 { (Etat).snap -eq $false }
+    Clic 620 ($ty + 20)
+    Attendre 'zoom' 10 { (Etat).zoom -ne 30 }
+    Clic 60 ($ty + 39)
+    Attendre 'piste vidéo' 10 { (Etat).project.video_tracks -eq 3 }
+    Clic 154 ($ty + 39)
+    Attendre 'piste audio' 10 { (Etat).project.audio_tracks -eq 3 }
+    # Le curseur de volume agit sur le clip sélectionné.
+    Clic ($origin + 30) ($ty + 102)
+    $selected = (Etat).selected
+    Clic ($px + $pw*.25) 470
+    Attendre 'volume' 10 { ((Etat).project.items | Where-Object id -eq $selected).volume -lt 1 }
+    # Export réel et vérification du fichier produit.
+    Clic ($w - 181) 65
+    Attendre 'dialogue export' 20 { [MultiTest.Win]::FindWindowW([NullString]::Value,'Dossier de destination du montage') -ne [IntPtr]::Zero }
+    Touche 0x0D
+    Attendre 'export MP4' 180 {
+        $files = Get-ChildItem (Join-Path $root 'ZonShot montage *.mp4') -ErrorAction SilentlyContinue | Where-Object Length -gt 1000
+        $files -and -not (Etat).export
+    }
+    $export = Get-ChildItem (Join-Path $root 'ZonShot montage *.mp4') | Sort-Object LastWriteTime -Descending | Select-Object -First 1
+    $probe = (& $ff -hide_banner -i $export.FullName 2>&1 | Out-String)
+    if ($probe -notmatch 'Video:.*720x1280') { throw "Export inattendu : $probe" }
+    # Nouveau et réouverture du projet.
+    Clic 262 65
+    Attendre 'nouveau' 10 { (Etat).project.items.Count -eq 0 }
+    Clic 360 65
+    Attendre 'menu projets' 10 { (Etat).menu -eq $true }
+    Clic 450 180
+    Attendre 'réouverture du projet' 10 { (Etat).project.items.Count -ge 2 }
+    Clic 360 65
+    Attendre 'menu projets réouvert' 10 { (Etat).menu -eq $true }
+    Touche 0x1B
+    Attendre 'fermeture menu projets' 10 { (Etat).menu -eq $false }
+    Clic ($w - 62) 65
+    Write-Output 'Essai multipiste terminé.'
+} catch {
+    $bmp = New-Object System.Drawing.Bitmap 1100,800
+    $g = [System.Drawing.Graphics]::FromImage($bmp)
+    $g.CopyFromScreen(0,0,0,0,$bmp.Size)
+    $bmp.Save((Join-Path $PWD 'multipiste-failure.png'))
+    $g.Dispose(); $bmp.Dispose()
+    throw
+} finally {
+    if ($process -and -not $process.HasExited) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
+    Remove-Item Env:ZONSHOT_MULTITRACK_ESSAI, Env:ZONSHOT_MULTITRACK_TRACE -ErrorAction SilentlyContinue
+}

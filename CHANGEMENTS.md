@@ -1,5 +1,12 @@
 # Changements
 
+## Version 1.32.3
+
+1. Le monteur importe plusieurs vidéos, images et sons depuis la bibliothèque. Les médias importés restent disponibles après redémarrage.
+2. La bibliothèque, la prévisualisation et les propriétés occupent des panneaux séparés au-dessus de la timeline. Les propriétés défilent si nécessaire.
+3. La timeline distingue les pistes et affiche les miniatures disponibles. Les réglages du projet, le codec et les pistes sont conservés.
+4. Les commandes du montage sont vérifiées dans une fenêtre Windows avant publication, avec import, lecture, découpe, déplacement et export MP4.
+
 ## Version 1.32.2
 
 1. Les gros fichiers sont envoyés par fragments vers Google Drive, OneDrive et Dropbox.

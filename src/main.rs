@@ -395,6 +395,14 @@ unsafe fn run() -> windows::core::Result<()> {
         });
     }
     after();
+    #[cfg(feature = "e2e")]
+    if let Some(p) = std::env::var_os("ZONSHOT_MULTITRACK_ESSAI") {
+        with(|a| {
+            a.welcome = None;
+            a.open_multi(Some(std::path::PathBuf::from(p)));
+        });
+        repaint(false);
+    }
     // Essais : ouvre tout de suite le lecteur sur une vidéo, pour la capture d'écran.
     #[cfg(feature = "e2e")]
     if let Some(p) = std::env::var_os("ZONSHOT_AUTOPLAY") {

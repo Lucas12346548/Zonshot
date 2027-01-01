@@ -325,7 +325,7 @@ impl Ui {
         self.takes_focus(i, false);
         let step = ((hi - lo) / 20).max(1);
         let mut n = v;
-        if q.down {
+        if q.down || q.clicked && !self.kbd {
             let t = ((self.mouse.0 - b.x - 8.0) / (b.w - 16.0)).clamp(0.0, 1.0);
             n = (lo as f32 + t * (hi - lo) as f32).round() as u32;
         }

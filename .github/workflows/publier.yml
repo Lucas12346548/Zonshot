@@ -3,7 +3,7 @@ name: Publier
 
 on:
   push:
-    branches: [main]
+    branches: [main, 'essai-multipiste-*']
     paths: ['src/**', 'installateur/**', 'assets/**', 'essais/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/publier.yml']
   workflow_dispatch:
 
@@ -151,8 +151,34 @@ jobs:
         shell: pwsh
         run: ./essais/monteur.ps1
 
+  multipiste:
+    needs: [compiler, libmpv]
+    permissions:
+      contents: read
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: essai
+          path: essai
+      - uses: actions/download-artifact@v4
+        with:
+          name: libmpv
+          path: moteur
+      - name: Essayer les commandes du montage multipiste
+        shell: pwsh
+        run: ./essais/multipiste.ps1
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: multipiste-capture
+          path: multipiste-failure.png
+          if-no-files-found: ignore
+
   publier:
-    needs: [compiler, tests, essai, tout, monteur, libmpv]
+    needs: [compiler, tests, essai, tout, monteur, multipiste, libmpv]
     # Une branche d'essai se teste, mais ne se publie jamais.
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
