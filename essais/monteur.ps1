@@ -125,7 +125,7 @@ Attendre 'montage enregistré' 180 {
 $i = Info (Get-Item "$videos/* montage.mp4").FullName
 if ([math]::Abs($i.Secs - 7) -gt 0.4 -or $i.Pistes -ne 1) { throw "Montage incorrect : $($i | Out-String)" }
 Attendre 'enregistrement terminé' 30 { (Get-Content -LiteralPath $env:ZONSHOT_STUDIO_TRACE -Raw -ErrorAction SilentlyContinue) -match 'studio job completed' }
-Clic (1020 - 132 - 12 - 80) 30
+Clic (1020 - 132 - 12 - 308 + 80) 30
 Attendre 'pistes audio' 45 { (Get-Content -LiteralPath $env:ZONSHOT_STUDIO_TRACE -Raw -ErrorAction SilentlyContinue) -match 'split ready sounds=3' }
 Clic (1020 - 132 - 12 - 308 - 75) 30
 Attendre 'fichiers audio séparés' 180 {
