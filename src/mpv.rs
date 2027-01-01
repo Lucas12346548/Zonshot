@@ -131,7 +131,7 @@ impl Mpv {
                 m.set_opt(k, v);
             }
             if (f.mpv_initialize)(h) < 0 {
-                (f.mpv_terminate_destroy)(h);
+                // Le propriétaire m détruit déjà ce handle à sa sortie.
                 return None;
             }
             Some(m)
@@ -329,7 +329,7 @@ mod tests {
                 m.set_opt(k, v);
             }
             if (f.mpv_initialize)(h) < 0 {
-                (f.mpv_terminate_destroy)(h);
+                // Le propriétaire m détruit déjà ce handle à sa sortie.
                 return None;
             }
             Some(m)

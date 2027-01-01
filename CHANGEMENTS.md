@@ -6,6 +6,8 @@
 3. « Informations complètes » ouvre les données techniques et les métadonnées locales des images et vidéos. La recherche et les exports TXT et JSON sont disponibles.
 4. Le lecteur réduit ses réveils en pause. Le monteur arrête le calcul des formes d’onde à la fermeture des pistes. Le package MSIX de test est signé.
 
+5. Les transferts Google Drive, OneDrive et Dropbox lisent les fichiers par blocs. Le partage mobile permet de reprendre les téléchargements par plages.
+
 ## Version 1.30.0
 1. Background Remover laisse les boutons visibles sous les deux aperçus. Les miniatures du presse-papiers restent dans leur cadre.
 2. Le presse-papiers traite les copies rapides séparément de la compression et reconnaît aussi les fichiers image copiés depuis l'Explorateur.

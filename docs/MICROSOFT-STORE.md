@@ -28,7 +28,7 @@ En local, définir les mêmes variables d'environnement avant la compilation. Le
 
 ## Tester le package
 
-Avec l’identité locale, le script signe le MSIX avec une clé de test non exportable, exporte uniquement le certificat public dans `dist/ZonShot-Test.cer` et détruit la clé temporaire. Chaque génération crée alors un certificat différent. Pour réutiliser un certificat de signature existant dans le magasin personnel de l’utilisateur, passer `-SigningThumbprint EMPREINTE`. Son sujet doit correspondre au Publisher.
+Avec l’identité locale, le script signe le MSIX avec une clé de test non exportable, exporte uniquement le certificat public dans `dist/ZonShot-Test.cer` et détruit la clé temporaire. Chaque génération crée alors un certificat différent. Lors d’un nouvel essai du même numéro de version, l’option PowerShell -TestRevision permet d’augmenter le quatrième composant du package local. Pour réutiliser un certificat de signature existant dans le magasin personnel de l’utilisateur, passer `-SigningThumbprint EMPREINTE`. Son sujet doit correspondre au Publisher.
 
 Sur un PC de test, vérifier l’empreinte du certificat auprès de la personne qui a produit le package. Avec son accord et depuis PowerShell administrateur, installer ce seul certificat dans les personnes de confiance de la machine, vérifier le package puis l’installer.
 

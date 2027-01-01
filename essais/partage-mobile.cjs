@@ -28,9 +28,16 @@ async function transfer(browser, profile, binary, file) {
     });
     const page = await context.newPage();
     await page.goto(url[1]);
+    if (file.endsWith('.mp4')) {
+      assert.equal(await page.locator('video[playsinline]').count(),1);
+      const media=await context.request.get(new URL('./preview',url[1]).href,{headers:{Range:'bytes=0-31'}});
+      assert.equal(media.headers()['content-type'],'video/mp4');
+      assert.equal((await media.body()).length,32);
+    } else {
     const preview = page.locator('figure img');
     await preview.evaluate(img => img.decode());
     assert.ok(await preview.evaluate(img => img.naturalWidth > 0));
+    }
     const button = page.locator('a[download]');
     const link = await button.getAttribute('href');
     assert.equal(decodeURIComponent(link.split('/').pop()), path.basename(file));
@@ -54,9 +61,9 @@ async function transfer(browser, profile, binary, file) {
     for(const [engine,profile] of [[webkit,devices['iPhone 13']],[chromium,devices['Galaxy S9+']]]) {
       const browser=await engine.launch();
       try {
-        for(const name of ['image.png','été & vacances.png','2026-12-31 capture (1).png']) {
+        for(const name of ['image.png','été & vacances.png','2026-12-31 capture (1).png',...(process.argv[4]?['vidéo test.mp4']:[])]) {
           const file=path.join(dir,name);
-          await fs.copyFile(png,file);
+          await fs.copyFile(name.endsWith('.mp4')?process.argv[4]:png,file);
           await transfer(browser,profile,binary,file);
         }
       } finally { await browser.close(); }

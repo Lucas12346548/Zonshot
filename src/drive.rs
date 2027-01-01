@@ -254,7 +254,6 @@ pub struct Sent {
 
 /// Envoie un fichier dans le dossier Zonshot. Le jeton est renouvelé si besoin.
 pub fn upload(live: &mut Live, path: &Path) -> R<Sent> {
-    // L'envoi lit le fichier en mémoire : au-delà de 500 Mo on refuse, pour ne pas saturer la RAM.
     if std::fs::metadata(path).map(|m| m.len()).unwrap_or(0) > 500 * 1024 * 1024 {
         return Err(Err_::TooBig);
     }
@@ -267,18 +266,14 @@ pub fn upload(live: &mut Live, path: &Path) -> R<Sent> {
     } else {
         live.saved.folder.clone()
     };
-    let bytes = std::fs::read(path).map_err(|_| Err_::Net)?;
     let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| "capture".into());
     let mime = mime_of(path);
     let boundary = format!("zonshot{}", b64url(&random(12)));
     let meta = format!("{{\"name\":{},\"parents\":[\"{folder}\"]}}", json_quote(&name));
-    let mut body = Vec::new();
-    body.extend_from_slice(format!("--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{meta}\r\n--{boundary}\r\nContent-Type: {mime}\r\n\r\n").as_bytes());
-    crate::transfers::begin(body.len() as u64, bytes.len() as u64);
-    body.extend_from_slice(&bytes);
-    body.extend_from_slice(format!("\r\n--{boundary}--\r\n").as_bytes());
+    let prefix=format!("--{boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n{meta}\r\n--{boundary}\r\nContent-Type: {mime}\r\n\r\n");
+    let suffix=format!("\r\n--{boundary}--\r\n");
     let head = format!("Authorization: Bearer {token}\r\nContent-Type: multipart/related; boundary={boundary}\r\n");
-    let (c, reply) = http(w!("POST"), API_HOST, "/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink", &head, &body)?;
+    let (c, reply) = crate::cloud::upload_file(w!("POST"), API_HOST, "/upload/drive/v3/files?uploadType=multipart&fields=id,webViewLink", &head,path,prefix.as_bytes(),suffix.as_bytes(),500*1024*1024).map_err(|_|Err_::Net)?;
     if c != 200 {
         return Err(Err_::Auth(json_str(&reply, "message").unwrap_or_else(|| format!("code {c}"))));
     }

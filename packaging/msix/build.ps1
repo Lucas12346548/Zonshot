@@ -5,6 +5,7 @@ param(
     [string]$Publisher = $env:ZONSHOT_MSIX_PUBLISHER,
     [string]$PublisherDisplayName = $env:ZONSHOT_MSIX_DISPLAY_NAME,
     [string]$SigningThumbprint = $env:ZONSHOT_MSIX_SIGNING_THUMBPRINT,
+    [uint16]$TestRevision = 0,
     [switch]$UseExistingBuild
 )
 $ErrorActionPreference = 'Stop'
@@ -49,6 +50,10 @@ try {
         $xml.Package.Properties.PublisherDisplayName = $PublisherDisplayName
     } elseif ($values.Count -gt 0) { throw 'Les trois valeurs Partner Center sont requises.' }
     if ($identity.Name -eq 'Zonshot.LocalTest') { Write-Warning 'Identité locale de test. Ce package est réservé aux essais.' }
+    if ($TestRevision) {
+        if ($identity.Name -ne 'Zonshot.LocalTest') { throw 'Révision locale réservée aux builds de test.' }
+        $identity.Version = "$version.$TestRevision"
+    }
     $xml.Save("$stage/AppxManifest.xml")
     Add-Type -AssemblyName System.Drawing
     $logo = [Drawing.Image]::FromFile("$root/assets/logo.png")

@@ -6,12 +6,13 @@
 </style></head>
 <body><main><header><img src="./logo" alt="">Zonshot</header><article><figure>PREVIEW_SLOT</figure><h1>NAME_SLOT</h1><p>SIZE_SLOT · Partage local</p>
 <a href="FILE_URL" download="NAME_SLOT">Télécharger dans Fichiers</a>
+<a style="margin-top:10px;background:#273756;color:white" href="PREVIEW_URL">Ouvrir le fichier original</a>
 <button id="share" hidden>Enregistrer dans la galerie</button>
-<p id="info">Pour enregistrer dans Photos ou Galerie, ouvrez le fichier puis utilisez le menu de partage de votre téléphone.</p>
+<p id="info">Sur iPhone, maintenez le doigt sur l’image pour l’enregistrer dans Photos. Pour une vidéo, téléchargez-la dans Fichiers puis choisissez Partager et Enregistrer la vidéo. Sur Android, retrouvez le fichier dans Téléchargements.</p>
 </article></main>
 <script>
 const b=document.querySelector('#share'),info=document.querySelector('#info');
-if(navigator.share && navigator.canShare && window.isSecureContext){
+if(BYTES_SLOT <= 33554432 && navigator.share && navigator.canShare && window.isSecureContext){
  b.hidden=false;
  b.onclick=async()=>{
   b.disabled=true;
