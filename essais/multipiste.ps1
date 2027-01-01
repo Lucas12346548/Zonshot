@@ -155,14 +155,14 @@ try {
     Attendre '60 FPS' 10 { (Etat).project.fps -eq 60 }
     Clic ($px + $pw*.15) 327
     Attendre '720p' 10 { (Etat).project.height -eq 720 }
-    Clic ($px + $pw*.5) 385
-    Attendre 'codec H.265' 10 { (Etat).project.codec -eq 1 }
-    Clic ($px + $pw*.15) 385
-    Attendre 'codec H.264' 10 { (Etat).project.codec -eq 0 }
     Clic 434 65
     Attendre 'annuler' 10 { (Etat).project.height -eq 1080 }
     Clic 474 65
     Attendre 'rétablir' 10 { (Etat).project.height -eq 720 }
+    Clic ($px + $pw*.5) 385
+    Attendre 'codec H.265' 10 { (Etat).project.codec -eq 1 }
+    Clic ($px + $pw*.15) 385
+    Attendre 'codec H.264' 10 { (Etat).project.codec -eq 0 }
     # Lecture, pause, pas image et plein écran.
     $midX = $side + 16
     $midW = $w - $side - $props - 32
