@@ -135,7 +135,7 @@ impl Project {
         };
         let even = |n: u32| (n / 2 * 2).max(2);
         if a < b {
-            (even(h * a / b), even(h))
+            (even(h), even(h * b / a))
         } else {
             (even(h * a / b), even(h))
         }
@@ -693,6 +693,7 @@ impl Panel {
             "playhead": self.playhead, "playing": self.playing,
             "fullscreen": self.fullscreen, "snap": self.snap, "zoom": self.zoom,
             "media": self.media.len(), "menu": self.project_menu,
+            "media_paths": self.media.iter().map(|m| &m.path).collect::<Vec<_>>(),
             "preview": self.player.is_some(), "export": self.export.is_some(),
             "message": self.message, "path": self.path
         }).to_string();
@@ -2306,6 +2307,10 @@ mod tests {
         let q: Project = serde_json::from_slice(&serde_json::to_vec(&p).unwrap()).unwrap();
         assert_eq!(q.items.len(), 2);
         assert_eq!(q.size(1080), (1920, 1080));
+        p.aspect = 1;
+        assert_eq!(p.size(720), (720, 1280));
+        p.aspect = 2;
+        assert_eq!(p.size(720), (720, 720));
     }
     #[test]
     fn audio_speed_filters() {

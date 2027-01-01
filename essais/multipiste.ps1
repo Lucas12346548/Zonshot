@@ -78,6 +78,17 @@ function Glisser([double]$x, [double]$y, [double]$dx) {
     [MultiTest.Win]::mouse_event(4,0,0,0,$zero)
     Start-Sleep -Milliseconds 500
 }
+function Molette([double]$x, [double]$y, [int]$sens) {
+    $pt = New-Object MultiTest.Win+POINT
+    $pt.X = [int]($x * $scale); $pt.Y = [int]($y * $scale)
+    [void][MultiTest.Win]::ClientToScreen($ui,[ref]$pt)
+    [void][MultiTest.Win]::SetCursorPos($pt.X,$pt.Y)
+    Start-Sleep -Milliseconds 150
+    foreach ($n in 1..3) {
+        [MultiTest.Win]::mouse_event(0x800,0,0,(120 * $sens),$zero)
+        Start-Sleep -Milliseconds 150
+    }
+}
 try {
     python -m pip install -q pillow imageio-ffmpeg
     if ($LASTEXITCODE) { throw 'Installation des outils de test impossible' }
@@ -120,6 +131,15 @@ try {
     Coller ('"' + $image + '" "' + $sound + '"')
     Touche 0x0D
     Attendre 'import image et son' 45 { (Etat).media -ge 3 }
+    foreach ($f in @($image, $sound)) {
+        $i = [array]::IndexOf((Etat).media_paths, $f)
+        if ($i -lt 0) { throw "Média absent : $f" }
+        Clic ($side - 13) (276 + 64 * $i)
+        $kind = if ($f -eq $image) { 'Image' } else { 'Audio' }
+        Attendre "ajout $kind" 10 { (Etat).project.items | Where-Object { $_.path -eq $f -and $_.kind -eq $kind } }
+        Clic 339 ($ty + 20)
+        Attendre "retrait $kind" 10 { (Etat).project.items.Count -eq 1 }
+    }
     Clic (8 + 8 + ($side - 16)*.375) 189
     Clic (8 + 8 + ($side - 16)*.125) 189
     Clic (8 + $side/2) 151
@@ -135,6 +155,10 @@ try {
     Attendre '60 FPS' 10 { (Etat).project.fps -eq 60 }
     Clic ($px + $pw*.15) 327
     Attendre '720p' 10 { (Etat).project.height -eq 720 }
+    Clic ($px + $pw*.5) 385
+    Attendre 'codec H.265' 10 { (Etat).project.codec -eq 1 }
+    Clic ($px + $pw*.15) 385
+    Attendre 'codec H.264' 10 { (Etat).project.codec -eq 0 }
     Clic 434 65
     Attendre 'annuler' 10 { (Etat).project.height -eq 1080 }
     Clic 474 65
@@ -150,6 +174,8 @@ try {
     $before = (Etat).playhead
     Clic ($midX + 94) $controls
     Attendre 'image suivante' 10 { (Etat).playhead -gt $before }
+    Clic ($midX + 58) $controls
+    Attendre 'image précédente' 10 { (Etat).playhead -le $before }
     Clic ($midX + $midW - 18) $controls
     Attendre 'plein écran' 10 { (Etat).fullscreen -eq $true }
     Clic 555 65
@@ -186,6 +212,13 @@ try {
     $selected = (Etat).selected
     Clic ($px + $pw*.25) 470
     Attendre 'volume' 10 { ((Etat).project.items | Where-Object id -eq $selected).volume -lt 1 }
+    Molette ($px + $pw/2) 400 (-1)
+    Clic ($px + $pw*.5) 389
+    Attendre 'vitesse' 10 { ((Etat).project.items | Where-Object id -eq $selected).speed -gt 1 }
+    Clic ($px + $pw*.2) 434
+    Attendre 'fondu entrant' 10 { ((Etat).project.items | Where-Object id -eq $selected).fade_in -gt 0 }
+    Clic ($px + $pw*.2) 479
+    Attendre 'fondu sortant' 10 { ((Etat).project.items | Where-Object id -eq $selected).fade_out -gt 0 }
     # Export réel et vérification du fichier produit.
     Clic ($w - 181) 65
     Attendre 'dialogue export' 20 { [MultiTest.Win]::FindWindowW([NullString]::Value,'Dossier de destination du montage') -ne [IntPtr]::Zero }
