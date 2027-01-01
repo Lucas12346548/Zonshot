@@ -254,3 +254,5 @@ try {
     if ($process -and -not $process.HasExited) { Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue }
     Remove-Item Env:ZONSHOT_MULTITRACK_ESSAI, Env:ZONSHOT_MULTITRACK_TRACE -ErrorAction SilentlyContinue
 }
+# ffmpeg -i renvoie 1 sans fichier de sortie, même après une lecture réussie des métadonnées.
+exit 0
