@@ -137,3 +137,4 @@ if ((Info (Get-Item "$videos/* sans son.mp4").FullName).Pistes -ne 0) { throw 'L
 Clic 31 30
 Attendre 'fermeture' 15 { $null -eq (Lecteur) }
 Write-Output 'Monteur simple et séparation audio vérifiés.'
+exit 0
