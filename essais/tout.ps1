@@ -156,7 +156,7 @@ Essai 'lire le texte' {
 }
 Essai 'mot par clic' {
     [System.Windows.Forms.Clipboard]::Clear(); Touche 0x78; Start-Sleep 5
-    Clic 110 190; Photo 'o-menu-mot'; Touche 0x43 -Ctrl; Start-Sleep 1
+    Clic 110 230; Photo 'o-menu-mot'; Touche 0x43 -Ctrl; Start-Sleep 1
     $t = [System.Windows.Forms.Clipboard]::GetText(); Vrai ($t -eq 'Window') "mot copié : $t"
 }
 Essai 'fermer la lecture' { Touche 0x1B; Touche 0x1B; Start-Sleep 1; Photo 'o-ferme' }
