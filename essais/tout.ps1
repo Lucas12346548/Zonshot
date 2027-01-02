@@ -154,6 +154,11 @@ Essai 'lire le texte' {
     Touche 0x43 -Ctrl; Start-Sleep 1; $t = [System.Windows.Forms.Clipboard]::GetText(); "MES texte lu : $t"
     Vrai (($t -replace '\r', '').Trim() -eq "Window capture works great`nSecond line of the text") "copié : $t"
 }
+Essai 'mot par clic' {
+    [System.Windows.Forms.Clipboard]::Clear(); Touche 0x78; Start-Sleep 5
+    Clic 110 190; Photo 'o-menu-mot'; Touche 0x43 -Ctrl; Start-Sleep 1
+    $t = [System.Windows.Forms.Clipboard]::GetText(); Vrai ($t -eq 'Window') "mot copié : $t"
+}
 Essai 'fermer la lecture' { Touche 0x1B; Touche 0x1B; Start-Sleep 1; Photo 'o-ferme' }
 Essai 'qr code' {
     [System.Windows.Forms.Clipboard]::Clear(); Touche 0x78; Start-Sleep 5; Clic 818 280; Start-Sleep 1

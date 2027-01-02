@@ -1,5 +1,10 @@
 # Changements
 
+## Version 1.32.14
+
+1. Un clic sur un mot détecté à l’écran ouvre les actions Copier, YouTube, Google et Lire. Les liens peuvent aussi être sélectionnés avant ouverture.
+2. Le menu de sélection utilise des coins arrondis, des couleurs et une typographie cohérentes avec ZonShot.
+
 ## Version 1.32.13
 
 1. Les miniatures vidéo restent en cache local après un redémarrage. Le cache est limité à 64 Mo et se renouvelle lorsque les fichiers changent.

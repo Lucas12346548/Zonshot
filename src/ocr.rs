@@ -57,6 +57,22 @@ impl Act {
     }
 }
 
+unsafe fn menu_font() -> HFONT {
+    CreateFontW(18, 0, 0, 0, FW_SEMIBOLD.0 as i32, 0, 0, 0,
+        DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS,
+        ANTIALIASED_QUALITY, (FF_DONTCARE.0 | VARIABLE_PITCH.0) as u32, w!("Segoe UI"))
+}
+
+unsafe fn rounded(hdc: HDC, area: R, radius: i32, color: COLORREF) {
+    let brush = CreateSolidBrush(color);
+    let old_brush = SelectObject(hdc, brush.into());
+    let old_pen = SelectObject(hdc, GetStockObject(NULL_PEN));
+    let _ = RoundRect(hdc, area.0, area.1, area.2 + 1, area.3 + 1, radius, radius);
+    SelectObject(hdc, old_pen);
+    SelectObject(hdc, old_brush);
+    let _ = DeleteObject(brush.into());
+}
+
 struct Ov {
     dib: Dib,
     w: i32,
@@ -342,6 +358,16 @@ fn nearest<'a>(rs: impl Iterator<Item = &'a R>, x: i32, y: i32) -> Option<usize>
     rs.enumerate().min_by_key(|(_, r)| d(r)).map(|(i, _)| i)
 }
 
+/// Un clic doit viser un mot proche. Sur le fond vide, on ne sélectionne rien.
+fn word_at(lines: &[Line], x: i32, y: i32) -> Option<(usize, usize)> {
+    let l = nearest(lines.iter().map(|l| &l.r), x, y)?;
+    let w = nearest(lines[l].words.iter().map(|w| &w.0), x, y)?;
+    let r = lines[l].words[w].0;
+    let dx = (r.0 - x).max(x - r.2).max(0);
+    let dy = (r.1 - y).max(y - r.3).max(0);
+    (dx <= 8 && dy <= 8).then_some((l, w))
+}
+
 /// Ce que prend la sélection entre `a` et `b`, comme dans un texte : du mot
 /// sous le premier point au mot sous le deuxième, ligne par ligne. Les lignes
 /// d'une autre colonne (un menu à côté, par exemple) ne sont pas prises.
@@ -413,8 +439,9 @@ impl Ov {
         }
 
         let dc = GetDC(Some(hwnd));
-        let old = SelectObject(dc, GetStockObject(DEFAULT_GUI_FONT));
-        let (pad, gap, bh) = (14, 6, 34);
+        let face = menu_font();
+        let old = SelectObject(dc, face.into());
+        let (pad, gap, bh) = (18, 7, 46);
         let mut widths = Vec::new();
         let mut total = gap;
         for a in &self.acts {
@@ -426,6 +453,7 @@ impl Ov {
             total += bw + gap;
         }
         SelectObject(dc, old);
+        let _ = DeleteObject(face.into());
         ReleaseDC(Some(hwnd), dc);
 
         let cx = ((sel.0 + sel.2) / 2).clamp(total / 2 + 4, self.w - total / 2 - 4);
@@ -482,7 +510,7 @@ impl Ov {
         }
     }
 
-    /// Un clic simple : ouvrir un lien ou un QR sous le curseur.
+    /// Un clic sur un QR l'ouvre. Un texte ordinaire est sélectionné au relâchement.
     unsafe fn click(&mut self, x: i32, y: i32, hwnd: HWND) -> bool {
         for q in &self.qrs {
             if inside(q.r, x, y) {
@@ -492,13 +520,6 @@ impl Ov {
                 } else {
                     crate::clipboard::set_text(hwnd, &t);
                 }
-                let _ = DestroyWindow(hwnd);
-                return true;
-            }
-        }
-        for l in &self.lines {
-            if l.link && inside(l.r, x, y) {
-                open_url(hwnd, &target(Act::Open, &l.text));
                 let _ = DestroyWindow(hwnd);
                 return true;
             }
@@ -533,20 +554,15 @@ impl Ov {
 
         // Barre d'actions.
         if self.menu {
-            let bg = CreateSolidBrush(COLORREF(0x0022_2222));
-            let rc = RECT { left: self.bar.0, top: self.bar.1, right: self.bar.2, bottom: self.bar.3 };
-            FillRect(hdc, &rc, bg);
-            let _ = DeleteObject(bg.into());
-            let font = SelectObject(hdc, GetStockObject(DEFAULT_GUI_FONT));
+            rounded(hdc, self.bar, 22, COLORREF(0x0029_1A10));
+            let face = menu_font();
+            let font = SelectObject(hdc, face.into());
             SetBkMode(hdc, TRANSPARENT);
             for (i, b) in self.btns.iter().enumerate() {
-                if i as i32 == self.hover {
-                    let hb = CreateSolidBrush(COLORREF(0x0044_4444));
-                    let rc = RECT { left: b.0, top: b.1, right: b.2, bottom: b.3 };
-                    FillRect(hdc, &rc, hb);
-                    let _ = DeleteObject(hb.into());
+                if self.acts[i] == Act::Copy || i as i32 == self.hover {
+                    rounded(hdc, *b, 16, if self.acts[i] == Act::Copy { COLORREF(0x00C9_B719) } else { COLORREF(0x0043_3021) });
                 }
-                SetTextColor(hdc, COLORREF(0x00FF_FFFF));
+                SetTextColor(hdc, if self.acts[i] == Act::Copy { COLORREF(0x0020_150A) } else { COLORREF(0x00F8_F3E8) });
                 let wide: Vec<u16> = self.acts[i].label().encode_utf16().collect();
                 let mut sz = SIZE::default();
                 let _ = GetTextExtentPoint32W(hdc, &wide, &mut sz);
@@ -555,6 +571,7 @@ impl Ov {
                 let _ = TextOutW(hdc, tx, ty, &wide);
             }
             SelectObject(hdc, font);
+            let _ = DeleteObject(face.into());
         }
 
         // Message central quand il n'y a rien à lire.
@@ -691,6 +708,12 @@ extern "system" fn proc(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
                         // Un vrai glissement, pas un simple clic.
                         if (o.b.0 - o.a.0).abs() > 4 || (o.b.1 - o.a.1).abs() > 4 {
                             o.build_menu(h);
+                        } else if let Some((l, w)) = word_at(&o.lines, o.b.0, o.b.1) {
+                            let r = o.lines[l].words[w].0;
+                            let mid = (r.1 + r.3) / 2;
+                            o.a = (r.0 + 1, mid);
+                            o.b = (r.2 - 1, mid);
+                            o.build_menu(h);
                         }
                     }
                 }
@@ -756,6 +779,14 @@ mod tests {
 
     fn pick(l: &[Line], a: (i32, i32), b: (i32, i32)) -> String {
         selection(l, a, b).into_iter().map(|t| t.1).collect::<Vec<_>>().join("\n")
+    }
+
+    #[test]
+    fn clic_sur_un_mot_sans_selection_lointaine() {
+        let l = page();
+        let (row, word) = word_at(&l, 320, 20).unwrap();
+        assert_eq!(l[row].words[word].1, "deux");
+        assert_eq!(word_at(&l, 600, 400), None);
     }
 
     // Deux lignes de texte et un menu à gauche, données dans le désordre.
